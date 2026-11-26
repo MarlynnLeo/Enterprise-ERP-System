@@ -155,8 +155,8 @@
                   </el-button>
                 </template>
               </el-popconfirm>
-                            <el-button
-                v-if="canUpdate"
+              <el-button
+                v-if="canUpdate && canMaintainMetalPrice"
                 size="small"
                 type="success"
                 @click="openMetalPriceDialog(scope.row)">
@@ -279,6 +279,7 @@ import { supplierApi } from '@/api/supplier';
 import { Plus, Edit, Delete, Download, Upload, Switch } from '@element-plus/icons-vue';
 import { useAuthStore } from '@/stores/auth';
 import { usePageRequestScope } from '@/composables/usePageRequestScope';
+import { canMaintainMaterialPrices } from '@/utils/priceVisibility';
 // 权限store
 const authStore = useAuthStore();
 const canCreate = computed(() => authStore.hasPermission('basedata:suppliers:create'));
@@ -286,6 +287,7 @@ const canUpdate = computed(() => authStore.hasPermission('basedata:suppliers:upd
 const canDelete = computed(() => authStore.hasPermission('basedata:suppliers:delete'));
 const canImport = computed(() => authStore.hasPermission('basedata:suppliers:import'));
 const canExport = computed(() => authStore.hasPermission('basedata:suppliers:export'));
+const canMaintainMetalPrice = computed(() => canMaintainMaterialPrices((code) => authStore.hasPermission(code)));
 const metalPriceDialogVisible = ref(false);
 const metalPriceSupplier = ref(null);
 const openMetalPriceDialog = (row) => {
@@ -394,13 +396,14 @@ const fetchData = async () => {
     const { list: sourceList, total: totalCount } = parsePaginatedData(response, { enableLog: false });
     total.value = totalCount;
 
-    // 标准化数据字段
+    // 标准化数据字段（保持纯 camelCase SSOT，保留账期）
     tableData.value = sourceList.map(item => ({
       id: item.id,
       code: item.code || item.supplierCode || '',
       name: item.name || item.supplierName || '',
-      contact_person: item.contactPerson || item.contact || '',
-      contact_phone: item.contactPhone || item.phone || '',
+      contactPerson: item.contactPerson || item.contact || '',
+      contactPhone: item.contactPhone || item.phone || '',
+      paymentTermDays: item.paymentTermDays ?? 30,
       email: item.email || '',
       address: item.address || '',
       status: item.status !== undefined ? Number(item.status) : (item.isActive !== undefined ? Number(item.isActive) : 1),
@@ -572,8 +575,14 @@ const handleUpload = async () => {
 
     // 拦截器已解包，response.data 就是业务数据
     // 如果业务失败，拦截器会抛出错误
-    ElMessage.success(`导入成功！成功导入 ${response.data.successCount || 0} 条记录`);
-    if (response.data.errors && response.data.errors.length > 0) {
+    const result = response.data || {};
+    const importedCount = Number(result.success ?? result.successCount ?? 0);
+    const failedCount = Number(result.failed ?? 0);
+    const errorItems = result.errorList || result.errors || [];
+    if (failedCount > 0 || errorItems.length > 0) {
+      ElMessage.warning(`导入完成：成功 ${importedCount} 条，失败 ${failedCount || errorItems.length} 条`);
+    } else {
+      ElMessage.success(`导入成功！成功导入 ${importedCount} 条记录`);
     }
     importDialogVisible.value = false;
     selectedFile.value = null;

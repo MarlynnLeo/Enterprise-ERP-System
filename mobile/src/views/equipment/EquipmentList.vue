@@ -19,6 +19,7 @@
 
   const pageConfig = computed(() => ({
     title: '设备台账',
+    showDataYear: false,
     searchPlaceholder: '搜索设备名称或编码',
 
     filterTabs: [
@@ -66,6 +67,7 @@
         icon: 'plus',
         label: '新增设备',
         action: 'create',
+        permission: 'production:equipment:create',
         handler: () => router.push('/equipment/create')
       }
     ]

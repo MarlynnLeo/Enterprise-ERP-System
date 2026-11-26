@@ -169,7 +169,7 @@
       </el-row>
 
       <el-form-item label="检验日期" prop="inspectionDate">
-        <el-date-picker v-model="inspectForm.inspectionDate" type="date" placeholder="选择检验日期" />
+        <el-date-picker v-model="inspectForm.inspectionDate" type="date" value-format="YYYY-MM-DD" placeholder="选择检验日期" />
       </el-form-item>
 
       <el-form-item label="备注" prop="note">
@@ -280,7 +280,7 @@ const inspectForm = reactive({
   qualifiedQuantity: '',
   unqualifiedQuantity: '',
   inspectorName: '',
-  inspectionDate: new Date(),
+  inspectionDate: dayjs().format('YYYY-MM-DD'),
   items: [],
   note: '',
   attachments: [],
@@ -410,7 +410,7 @@ const loadInspectionData = async (id, requestId) => {
     inspectForm.qualifiedQuantity = inspectionData.qualifiedQuantity ?? ''
     inspectForm.unqualifiedQuantity = inspectionData.unqualifiedQuantity ?? ''
     inspectForm.inspectorName = authStore.user?.realName || ''
-    inspectForm.inspectionDate = new Date()
+    inspectForm.inspectionDate = dayjs().format('YYYY-MM-DD')
     inspectForm.note = inspectionData.note || ''
     inspectForm.attachments = Array.isArray(inspectionData.attachments) ? inspectionData.attachments : []
     const isAql = inspectionData.isAql ?? inspectionData.is_aql
@@ -925,7 +925,7 @@ const submitInspection = async () => {
     ElMessage.success('检验提交成功')
 
     // 根据结果处理
-    const receiptAutoCreated = resultData.receipt_auto_created === true
+    const receiptAutoCreated = resultData.receiptAutoCreated === true
     if (status === 'passed') {
       if (isOutsourcedReceipt) ElMessage.success('委外来料检验已完成，请返回委外入库单确认入库（仅合格数量入库）')
       else if (receiptAutoCreated) ElMessage.success('系统已自动创建采购入库单')

@@ -11,6 +11,8 @@ describe('总账业务类型 SSOT 架构治理测试', () => {
     expect(formatDocumentType('outsourced_issue')).toBe('委外发料')
     expect(formatDocumentType('outsourced_receipt')).toBe('委外入库')
     expect(formatDocumentType('purchase_invoice')).toBe('采购发票')
+    expect(formatDocumentType('sales_invoice')).toBe('销售发票')
+    expect(formatDocumentType('sales_collection')).toBe('销售收款')
     expect(formatDocumentType('collection')).toBe('收款单')
     expect(formatDocumentType('转账凭证')).toBe('转账凭证')
   })

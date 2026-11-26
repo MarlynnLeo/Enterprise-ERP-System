@@ -118,6 +118,13 @@ const RESOURCE_POLICIES = Object.freeze({
     requireAllLocations: true,
     deletedAtColumn: 'deleted_at',
   }),
+  manual_transaction: Object.freeze({
+    key: 'manual_transaction',
+    table: 'manual_transactions',
+    ownerColumn: 'created_by',
+    locationColumn: 'location_id',
+    deletedAtColumn: false,
+  }),
   production_plan: Object.freeze({
     key: 'production_plan',
     table: 'production_plans',

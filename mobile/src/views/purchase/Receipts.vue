@@ -147,7 +147,7 @@
 
 <script setup>
   defineOptions({ name: 'PurchaseReceipts' })
-  import { computed, ref, reactive, onMounted, onBeforeUnmount } from 'vue'
+  import { computed, ref, reactive, onMounted, onActivated, onBeforeUnmount } from 'vue'
   import DataYearPicker from '@/components/common/DataYearPicker.vue'
   import { useRouter } from 'vue-router'
   import {
@@ -265,7 +265,7 @@
         ...handoffFilters,
         page: pagination.page,
         pageSize: pagination.limit,
-        receiptNo: searchValue.value || undefined,
+        keyword: searchValue.value || undefined,
         status: statusTabs[activeTab.value].value || undefined
       }
 
@@ -348,7 +348,16 @@
     }
   }
 
+  let activatedOnce = false
   onMounted(() => {
+    loadReceiptList()
+  })
+  onActivated(() => {
+    if (!activatedOnce) {
+      activatedOnce = true
+      return
+    }
+    resetList()
     loadReceiptList()
   })
   watchAiBusinessHandoff(router, next => {

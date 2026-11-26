@@ -60,21 +60,23 @@
             range-separator="至"
             start-placeholder="开始日期"
             end-placeholder="结束日期"
+            format="YYYY-MM-DD"
+            value-format="YYYY-MM-DD"
             @change="() => handleSearch(true)"
           />
         </el-form-item>
       </template>
       <template #actions>
-          <el-dropdown class="ml-sm">
+          <el-dropdown v-if="canImportOrders || canExportOrders" class="ml-sm">
             <el-button type="primary">
               更多操作<el-icon class="el-icon--right"><ArrowDown /></el-icon>
             </el-button>
             <template #dropdown>
               <el-dropdown-menu>
-                <el-dropdown-item @click="handleImport">
+                <el-dropdown-item v-if="canImportOrders" @click="handleImport">
                   <el-icon><Upload /></el-icon> 导入
                 </el-dropdown-item>
-                <el-dropdown-item @click="handleExport">
+                <el-dropdown-item v-if="canExportOrders" @click="handleExport">
                   <el-icon><Download /></el-icon> 导出
                 </el-dropdown-item>
               </el-dropdown-menu>
@@ -265,7 +267,7 @@
                 remote
                 reserve-keyword
                 clearable
-                :remote-method="searchCustomers"
+                :remote-method="debouncedSearchCustomers"
                 :loading="customerSearchLoading"
                 @visible-change="(open) => { if (open && !filteredCustomers.length) searchCustomers('') }"
                 @change="handleCustomerChange"
@@ -625,7 +627,7 @@
       <template #footer>
         <span class="dialog-footer">
           <el-button @click="closeImportDialog">取消</el-button>
-          <el-button v-permission="'sales:orders:create'" type="primary" @click="submitImport" :loading="importing">导入</el-button>
+          <el-button v-if="canImportOrders" type="primary" @click="submitImport" :loading="importing">导入</el-button>
         </span>
       </template>
         </AppDialog>
@@ -636,13 +638,16 @@ import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { useAiBusinessHandoff } from '@/utils/aiBusinessHandoff'
 import { handleTableRowView } from '@/utils/tableRowView'
-import { ref, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
+import { ref, computed, onMounted, onUnmounted, onActivated, onDeactivated, nextTick, watch } from 'vue'
+import { createDebouncedRemoteSearch } from '@/utils/debouncedSearch'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { formatDate } from '@/utils/helpers/dateUtils'
 import { formatCurrency } from '@/utils/format'
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import { moveOrderItemColumn, restoreOrderItemColumns } from '@/utils/orderItemColumns'
 import { salesApi } from '@/api'
+import { useAuthStore } from '@/stores/auth'
+import { canMaintainMaterialPrices, canExportMaterialPrices } from '@/utils/priceVisibility'
 import { usePaginatedFetching } from '@/composables/useDataFetching'
 import { parseListData, parseResponseData } from '@/utils/responseParser'
 import dayjs from 'dayjs'
@@ -757,6 +762,10 @@ const {
   handleSubmit, handleAdd, handleEdit,
   vatRateOptions, financeStore
 } = useOrderForm(refreshSavedOrder, updateParams)
+const authStore = useAuthStore()
+const canImportOrders = computed(() => authStore.hasPermission('sales:orders:create') && canMaintainMaterialPrices(authStore.hasPermission))
+const canExportOrders = computed(() => authStore.hasPermission('sales:orders:export') && canExportMaterialPrices(authStore.hasPermission))
+const debouncedSearchCustomers = createDebouncedRemoteSearch(searchCustomers)
 
 const ORDER_ITEM_COLUMNS_STORAGE_KEY = 'sales-order-item-columns-v1'
 const defaultOrderItemColumns = [
@@ -914,13 +923,17 @@ const fetchOperators = async () => {
     operators.value = []
   }
 }
-const handleOperatorChange = (value) => { fetchData({ operator: value }) }
+const handleOperatorChange = (value) => {
+  updateParams({ page: 1 })
+  fetchData({ operator: value, page: 1 })
+}
 const resetSearch = () => {
   searchQuery.value = ''
   statusFilter.value = ''
   operatorFilter.value = ''
   dateRange.value = []
-  fetchData()
+  updateParams({ page: 1, search: '', status: '', operator: '' })
+  fetchData({ page: 1 })
 }
 let searchTimeout = null
 const handleSearch = (immediate = false) => {
@@ -1018,6 +1031,7 @@ watch(
 );
 
 // ========== 生命周期 ==========
+let activatedOnce = false
 onMounted(async () => {
   try {
     await nextTick()
@@ -1031,9 +1045,26 @@ onMounted(async () => {
     financeStore.loadSettings()
     setTimeout(() => { fetchCustomers() }, 500)
     fetchOperators()
+    activatedOnce = true
   } catch (error) {
     console.error('❌ 组件挂载时出错:', error)
   }
+})
+onActivated(() => {
+  if (!activatedOnce) {
+    activatedOnce = true
+    return
+  }
+  if (searchQuery.value) {
+    updateParams({ search: searchQuery.value })
+  }
+  applyRouteParams()
+  fetchStats()
+  financeStore.loadSettings()
+  fetchOperators()
+})
+onDeactivated(() => {
+  if (searchTimeout) { clearTimeout(searchTimeout); searchTimeout = null }
 })
 onUnmounted(() => {
   if (searchTimeout) { clearTimeout(searchTimeout); searchTimeout = null }

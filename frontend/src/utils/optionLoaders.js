@@ -378,8 +378,19 @@ export const searchCustomerPageOptions = (keyword = '', params = {}) =>
     search: String(keyword || '').trim() || undefined,
   })
 
-export const loadLocationOptions = (params = {}) =>
-  loadCachedList('locations', baseDataApi.getLocations, params, { defaults: { status: 1 } })
+export const loadLocationOptions = (params = {}) => {
+  const normalized = { ...(params || {}) }
+  if (normalized.page !== undefined || normalized.pageSize !== undefined || normalized.limit !== undefined) {
+    return loadCachedList('locations', baseDataApi.getLocations, normalized, { defaults: { status: 1 } })
+  }
+  const base = {
+    ...normalized,
+    status: normalized.status !== undefined && normalized.status !== '' ? normalized.status : 1,
+  }
+  return withOptionCache('locations', stableSerialize(base), (assertSession) =>
+    fetchAllOptionPages(baseDataApi.getLocations, base, assertSession)
+  )
+}
 
 /** 物料下拉：默认启用，分页拉全 */
 export const loadMaterialOptions = (params = {}) => {

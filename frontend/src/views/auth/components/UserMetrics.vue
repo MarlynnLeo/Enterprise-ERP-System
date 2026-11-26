@@ -220,11 +220,11 @@ import {
 const props = defineProps({
   efficiencyScore: {
     type: Number,
-    default: 85
+    default: 0
   },
   averageResponseTime: {
     type: String,
-    default: '2.3小时'
+    default: '暂无'
   },
   daysActive: {
     type: Number,
@@ -237,6 +237,10 @@ const props = defineProps({
   totalTodos: {
     type: Number,
     default: 0
+  },
+  monthlyActivity: {
+    type: Number,
+    default: null
   },
   loginCount: {
     type: Number,
@@ -253,12 +257,12 @@ const todoCompletionRate = computed(() => {
   return Math.round((props.completedTodos / props.totalTodos) * 100)
 })
 
-// 活跃度计算
+// 优先使用后端真实统计的本月活跃度（daysActive / 30 * 100）
 const monthlyActivity = computed(() => {
-  const baseScore = 60
-  const loginScore = Math.min(props.loginCount * 2, 20)
-  const taskScore = Math.min(props.tasksCompleted * 2, 20)
-  return Math.min(baseScore + loginScore + taskScore, 100)
+  if (props.monthlyActivity !== null && props.monthlyActivity !== undefined) {
+    return Math.min(Math.max(Math.round(Number(props.monthlyActivity) || 0), 0), 100)
+  }
+  return Math.min(Math.round(((props.daysActive || 0) / 30) * 100), 100)
 })
 </script>
 
@@ -309,20 +313,37 @@ const monthlyActivity = computed(() => {
   color: var(--color-text-secondary);
 }
 
-/* 核心指标卡片 */
+/* 核心指标卡片（经典紧凑横向摘要条） */
 .core-metrics {
-  margin-bottom: 30px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 !important;
+  margin: 0 0 16px !important;
+  border: 1px solid var(--color-border-base);
+  border-radius: var(--radius-lg, 12px);
+  background: var(--color-bg-base);
+  overflow: hidden;
+}
+
+.core-metrics > :deep(.el-col) {
+  flex: 1 1 180px;
+  max-width: none;
+  padding: 0 !important;
+}
+
+.core-metrics > :deep(.el-col + .el-col) .metric-card {
+  border-left: 1px solid var(--color-border-light, var(--color-border-base));
 }
 
 .metric-card {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  padding: 20px;
-  border-radius: var(--radius-md);
+  padding: 12px 16px;
+  border-radius: 0;
   background: var(--color-bg-base);
-  border: 1px solid var(--color-border-lighter);
-  transition: border-color var(--transition-base), background-color var(--transition-base);
+  border: 0;
+  transition: background-color var(--transition-fast, 0.15s);
   height: 100%;
   box-sizing: border-box;
   position: relative;
@@ -330,94 +351,93 @@ const monthlyActivity = computed(() => {
 }
 
 .metric-card:hover {
-  border-color: color-mix(in srgb, var(--metric-color, var(--color-primary)) 35%, var(--color-border-lighter));
-  background: var(--color-bg-hover);
+  background: var(--color-bg-light, var(--color-bg-hover));
 }
 
-.metric-bg-decoration {
+.metric-bg-decoration,
+.metric-icon-wrapper {
   display: none;
 }
 
-.metric-card-1 { --metric-color: var(--color-primary); color: var(--color-primary); }
-.metric-card-2 { --metric-color: var(--color-success); color: var(--color-success); }
-.metric-card-3 { --metric-color: var(--color-warning); color: var(--color-warning); }
+.metric-card-1 { --metric-color: var(--color-primary); color: var(--color-primary-text, var(--color-primary)); }
+.metric-card-2 { --metric-color: var(--color-success); color: var(--color-success-text, var(--color-success)); }
+.metric-card-3 { --metric-color: var(--color-warning); color: var(--color-warning-text, var(--color-warning)); }
 
 .metric-content {
   display: flex;
-  gap: 16px;
+  gap: 12px;
   z-index: 1;
-}
-
-.metric-icon-wrapper {
-  width: 50px;
-  height: 50px;
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 24px;
-  color: var(--color-on-primary);
-  background: var(--metric-color, var(--color-primary));
 }
 
 .metric-info {
   flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+  min-width: 0;
 }
 
 .metric-label {
-  font-size: 14px;
+  order: 1;
+  font-size: var(--font-size-xs, 12px);
   color: var(--color-text-secondary);
-  margin-bottom: 4px;
+  margin-bottom: 0;
 }
 
 .metric-value {
-  font-size: 28px;
-  font-weight: 700;
+  order: 2;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums lining-nums;
+  font-size: var(--font-size-xl, 18px);
+  font-weight: 600;
   color: var(--color-text-primary);
-  line-height: 1.2;
+  line-height: 1.4;
 }
 
 .metric-unit {
-  font-size: 14px;
+  font-size: var(--font-size-xs, 12px);
   font-weight: 400;
-  margin-left: 4px;
+  margin-left: 2px;
   color: var(--color-text-secondary);
 }
 
 .metric-desc {
+  order: 3;
+  flex-basis: 100%;
   display: flex;
   align-items: center;
   gap: 4px;
-  font-size: 12px;
-  color: var(--color-text-placeholder);
-  margin-top: 4px;
+  font-size: var(--font-size-xs, 12px);
+  color: var(--color-text-muted, var(--color-text-placeholder));
+  margin-top: 2px;
 }
 
 .metric-progress {
-  margin-top: 16px;
+  margin-top: 8px;
 }
 
 .metric-trend {
   display: flex;
   align-items: center;
   gap: 4px;
-  margin-top: 16px;
-  font-size: 13px;
-  color: var(--color-success);
+  margin-top: 8px;
+  font-size: var(--font-size-xs, 12px);
+  color: var(--color-success-text, var(--color-success));
   font-weight: 500;
 }
 
 .metric-badge {
-  position: absolute;
-  bottom: 20px;
-  right: 20px;
-  display: flex;
+  display: inline-flex;
+  align-self: flex-start;
   align-items: center;
   gap: 4px;
-  font-size: 12px;
-  color: var(--color-warning);
+  margin-top: 8px;
+  font-size: var(--font-size-xs, 12px);
+  color: var(--color-warning-text, var(--color-warning));
   background: var(--color-warning-light);
-  padding: 4px 8px;
+  padding: 2px 8px;
   border-radius: var(--radius-sm);
 }
 

@@ -29,8 +29,6 @@ const { mapKeysToSnake } = require('../../../../utils/fieldMap');
  * @returns {number}
  */
 const { safeParseFloat, safeParseInt, sendCashBusinessError } = require('./helpers');
-const { BANK_INFLOW_TYPES } = require('../../../../utils/finance/bankTransactionTypes');
-const INFLOW_SET = new Set(BANK_INFLOW_TYPES);
 
 const reconciliationController = {
   getBankStatementItems: async (req, res) => {
@@ -258,7 +256,7 @@ const reconciliationController = {
         endDate: req.query.endDate,
       };
 
-      // 从数据库获取对账统计
+      // SQL 直接聚合未对账/已对账数量与未对账净额，并复用单次账户查询
       const accountId = filters.accountId;
       const bankTransactionFilters = {
         bank_account_id: accountId,
@@ -267,51 +265,26 @@ const reconciliationController = {
         status: 'approved',
       };
 
-      // 获取未对账和已对账交易统计
-      const [unreconciledResult, reconciledResult] = await Promise.all([
-        BankTransactionModel.getBankTransactions({
-          ...bankTransactionFilters,
-          is_reconciled: false,
-          noPagination: true,
-        }),
-        BankTransactionModel.getBankTransactions({
-          ...bankTransactionFilters,
-          is_reconciled: true,
-          noPagination: true,
-        }),
+      const [summary, account] = await Promise.all([
+        BankTransactionModel.getReconciliationSummary(bankTransactionFilters),
+        accountId ? BankAccountModel.getBankAccountById(accountId) : Promise.resolve(null),
       ]);
 
-      const unreconciledTransactions = unreconciledResult?.transactions || [];
-      const reconciledTransactions = reconciledResult?.transactions || [];
-      const unreconciledItems =
-        unreconciledResult?.pagination?.total || unreconciledTransactions.length || 0;
-      const reconciledItems =
-        reconciledResult?.pagination?.total || reconciledTransactions.length || 0;
-      const calculateNetAmount = (transactions) =>
-        transactions.reduce((sum, transaction) => {
-          const amount = parseFloat(transaction.amount) || 0;
-          const isIncome = INFLOW_SET.has(transaction.transaction_type);
-          return sum + (isIncome ? amount : -amount);
-        }, 0);
+      const unreconciledItems = summary.unreconciledItems || 0;
+      const reconciledItems = summary.reconciledItems || 0;
+      const unreconciledNet = Number(summary.unreconciledNet || 0);
 
-      // 获取账户信息
       let accountInfo = { accountId: accountId || null };
-      if (accountId) {
-        const account = await BankAccountModel.getBankAccountById(accountId);
-        if (account) {
-          accountInfo = {
-            accountId: account.id,
-            accountName: account.account_name,
-            accountNumber: account.account_number,
-            bankName: account.bank_name,
-          };
-        }
+      if (account) {
+        accountInfo = {
+          accountId: account.id,
+          accountName: account.account_name,
+          accountNumber: account.account_number,
+          bankName: account.bank_name,
+        };
       }
 
-      const bookBalance = accountInfo.accountId
-        ? parseFloat((await BankAccountModel.getBankAccountById(accountId))?.current_balance || 0)
-        : 0;
-      const unreconciledNet = calculateNetAmount(unreconciledTransactions);
+      const bookBalance = account ? parseFloat(account.current_balance || 0) : 0;
 
       const stats = {
         bookBalance,

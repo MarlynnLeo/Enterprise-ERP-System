@@ -17,8 +17,8 @@ const printController = {
   // 打印设置管理
   async getAllPrintSettings(req, res) {
     try {
-      const { page = 1, limit = 10, ...filters } = req.query;
-      const pagination = parsePagination(page, limit, {
+      const { page = 1, pageSize, limit, ...filters } = req.query;
+      const pagination = parsePagination(page, pageSize ?? limit ?? 10, {
         defaultPageSize: 10,
         maxPageSize: 100,
       });
@@ -60,7 +60,7 @@ const printController = {
 
   async createPrintSetting(req, res) {
     try {
-      const data = req.body;
+      const data = mapKeysToSnake(req.body || {});
 
       // 添加创建人信息
       data.created_by = req.user.id;
@@ -86,7 +86,7 @@ const printController = {
   async updatePrintSetting(req, res) {
     try {
       const { id } = req.params;
-      const data = req.body;
+      const data = mapKeysToSnake(req.body || {});
 
       // 添加更新人信息
       data.updated_by = req.user.id;

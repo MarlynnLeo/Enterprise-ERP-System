@@ -707,6 +707,7 @@ class FinanceSubscriber {
              FROM tax_invoices
              WHERE related_document_type IN (${placeholders})
                AND related_document_id = ?
+               AND status NOT IN ('已作废', 'void', 'cancelled', '已取消')
              LIMIT 1`,
       [...types, documentId]
     );

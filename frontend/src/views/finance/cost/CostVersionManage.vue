@@ -47,7 +47,7 @@
         </div>
         <div class="journal-actions" role="toolbar" aria-label="列表操作" tabindex="0">
           <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
-            <el-radio-group v-model="filterStatus" @change="fetchVersions" size="small">
+            <el-radio-group v-model="filterStatus" @change="handleFilterStatusChange" size="small">
               <el-radio-button value="">全部状态</el-radio-button>
               <el-radio-button value="draft">草稿</el-radio-button>
               <el-radio-button value="pending">待审核</el-radio-button>
@@ -216,7 +216,7 @@
           :total="pagination.total"
           :page-sizes="[10, 20, 25, 50]"
           layout="total, sizes, prev, pager, next"
-          @size-change="fetchVersions"
+          @size-change="handleSizeChange"
           @current-change="fetchVersions"
         />
       </div>
@@ -302,7 +302,7 @@ import { createFinanceBatchActions } from '@/views/finance/composables/financeBa
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import { formatLocalDate } from '@/utils/format'
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, onActivated } from 'vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { Plus, Refresh, MagicStick, Check, DocumentChecked } from '@element-plus/icons-vue'
@@ -436,7 +436,9 @@ function handleRowClick(row) {
   selectedVersion.value = row || null
 }
 
+let versionsRequestSeq = 0
 const fetchVersions = async () => {
+  const requestSeq = ++versionsRequestSeq
   loading.value = true
   try {
     const params = {
@@ -445,6 +447,7 @@ const fetchVersions = async () => {
       status: filterStatus.value || undefined
     }
     const res = await financeApi.cost.getCostVersions(params)
+    if (requestSeq !== versionsRequestSeq) return
     const data = parseResponseData(res)
     versionList.value = data.list || []
     pagination.total = Number(data.total) || 0
@@ -452,13 +455,24 @@ const fetchVersions = async () => {
       selectedVersion.value = versionList.value.find(v => v.id === selectedVersion.value.id) || null
     }
   } catch {
+    if (requestSeq !== versionsRequestSeq) return
     versionList.value = []
     selectedVersion.value = null
     pagination.total = 0
     ElMessage.error('加载版本列表失败')
   } finally {
-    loading.value = false
+    if (requestSeq === versionsRequestSeq) loading.value = false
   }
+}
+
+const handleFilterStatusChange = () => {
+  pagination.page = 1
+  fetchVersions()
+}
+
+const handleSizeChange = () => {
+  pagination.page = 1
+  fetchVersions()
 }
 
 const openCreateDialog = () => {
@@ -548,8 +562,14 @@ const handleApprove = async (row) => {
   }
 }
 
+let activatedOnce = false
 onMounted(() => {
   fetchVersions()
+  activatedOnce = true
+})
+
+onActivated(() => {
+  if (activatedOnce) fetchVersions()
 })
 
 const { checkedRows, batchBusy, onBatchSelectionChange, onBatchBusyChange, handleBatchComplete } = useFinanceBatchSelection(versionList, versionTableRef)

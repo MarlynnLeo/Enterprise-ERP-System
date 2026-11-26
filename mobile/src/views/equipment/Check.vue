@@ -15,6 +15,7 @@
 
   const pageConfig = computed(() => ({
     title: '日常点检',
+    showDataYear: false,
     searchPlaceholder: '搜索设备名或点检人',
 
     filterTabs: [

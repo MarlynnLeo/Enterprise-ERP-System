@@ -386,15 +386,59 @@ class ThreeWayMatchService {
     try {
       await connection.beginTransaction();
       const [rows] = await connection.execute(
-        `SELECT id, match_no, supplier_id, purchase_order_id, purchase_receipt_id,
+        `SELECT id, match_no, supplier_id, purchase_order_id, purchase_receipt_id, ap_invoice_id,
                 status, match_result, remark
          FROM ap_match_headers WHERE id = ? FOR UPDATE`,
         [matchId]
       );
       if (!rows.length) throw new BusinessError('匹配单不存在', null, 'NOT_FOUND', 404);
-      if (rows[0].status === 'cancelled') {
+      const match = rows[0];
+      if (match.status === 'cancelled') {
         await connection.commit();
         return this.getById(matchId);
+      }
+      if (match.status === 'confirmed') {
+        let alternativeConfirmed = 0;
+        if (match.purchase_receipt_id) {
+          const [otherMatches] = await connection.execute(
+            `SELECT COUNT(*) AS cnt
+               FROM ap_match_headers
+              WHERE purchase_receipt_id = ?
+                AND status = 'confirmed'
+                AND id <> ?`,
+            [match.purchase_receipt_id, matchId]
+          );
+          alternativeConfirmed = Number(otherMatches[0]?.cnt || 0);
+        }
+        if (alternativeConfirmed === 0 && (match.purchase_receipt_id || match.ap_invoice_id)) {
+          const invoiceConds = [];
+          const invoiceParams = [];
+          if (match.ap_invoice_id) {
+            invoiceConds.push('id = ?');
+            invoiceParams.push(match.ap_invoice_id);
+          }
+          if (match.purchase_receipt_id) {
+            invoiceConds.push("(source_type = 'purchase_receipt' AND source_id = ?)");
+            invoiceParams.push(match.purchase_receipt_id);
+          }
+          const [downstreamInvoices] = await connection.execute(
+            `SELECT id, invoice_number, status
+               FROM ap_invoices
+              WHERE (${invoiceConds.join(' OR ')})
+                AND COALESCE(status, '草稿') NOT IN ('draft', '草稿', 'cancelled', '已取消', 'void', '已作废')
+              LIMIT 1`,
+            invoiceParams
+          );
+          if (downstreamInvoices.length > 0) {
+            const inv = downstreamInvoices[0];
+            throw new BusinessError(
+              `关联采购入库单已存在有效应付发票 ${inv.invoice_number || inv.id}（${inv.status}），禁止取消已确认三单匹配`,
+              null,
+              'CONFLICT',
+              409
+            );
+          }
+        }
       }
       await connection.execute(
         `UPDATE ap_match_headers

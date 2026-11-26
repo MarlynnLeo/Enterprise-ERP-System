@@ -6,6 +6,7 @@
 const { logger } = require('../../utils/logger');
 const db = require('../../config/db');
 const BatchManagementService = require('./BatchManagementService');
+const { currentDateString } = require('../../utils/dateUtils');
 
 const toRows = (result) =>
   Array.isArray(result?.rows) ? result.rows : result?.rows ? [result.rows] : [];
@@ -279,7 +280,7 @@ class InventoryTraceabilityService {
    * @returns {Promise<string>} - 批次号
    */
   static async generateBatchNumber(materialCode) {
-    const today = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+    const today = currentDateString().replace(/-/g, '');
     const prefix = materialCode.substring(0, 4).toUpperCase();
 
     // ✅ 从 inventory_ledger 查询当天该物料的批次数量

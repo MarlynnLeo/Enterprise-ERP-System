@@ -26,8 +26,8 @@ const {
 
 async function requireDocumentLinkView(req, res, next) {
   try {
-    const businessType = String(req.query.business_type || '').trim();
-    const businessId = req.query.business_id;
+    const businessType = String(req.query.business_type ?? req.query.businessType ?? '').trim();
+    const businessId = req.query.business_id ?? req.query.businessId;
 
     if (!businessType || businessId === undefined || businessId === null || businessId === '') {
       return ResponseHandler.error(res, '请同时提供业务类型和业务单据', 'VALIDATION_ERROR', 400);

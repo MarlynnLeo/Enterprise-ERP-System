@@ -5,6 +5,7 @@ const express = require('express');
 const router = express.Router();
 const ActivityCostService = require('../../../services/business/ActivityCostService');
 const { ResponseHandler } = require('../../../utils/responseHandler');
+const BusinessError = require('../../../utils/BusinessError');
 const { logger } = require('../../../utils/logger');
 const { authenticateToken } = require('../../../middleware/authEnhanced');
 const { requirePermission } = require('../../../middleware/requirePermission');
@@ -66,7 +67,7 @@ router.post('/activities', requirePermission('finance:cost:create'), async (req,
     ResponseHandler.success(res, data, '创建成功');
   } catch (error) {
     logger.error('创建作业失败:', error);
-    ResponseHandler.error(res, error.message || '创建作业失败');
+    BusinessError.handleError(res, error, error.message || '创建作业失败', ResponseHandler);
   }
 });
 
@@ -77,7 +78,7 @@ router.put('/activities/:id', requirePermission('finance:cost:update'), async (r
     ResponseHandler.success(res, data, '更新成功');
   } catch (error) {
     logger.error('更新作业失败:', error);
-    ResponseHandler.error(res, error.message || '更新作业失败');
+    BusinessError.handleError(res, error, error.message || '更新作业失败', ResponseHandler);
   }
 });
 
@@ -88,7 +89,7 @@ router.delete('/activities/:id', requirePermission('finance:cost:delete'), async
     ResponseHandler.success(res, null, '删除成功');
   } catch (error) {
     logger.error('删除作业失败:', error);
-    ResponseHandler.error(res, error.message || '删除作业失败');
+    BusinessError.handleError(res, error, error.message || '删除作业失败', ResponseHandler);
   }
 });
 
@@ -102,7 +103,7 @@ router.get(
       ResponseHandler.success(res, data);
     } catch (error) {
       logger.error('获取产品作业关联失败:', error);
-      ResponseHandler.error(res, '获取产品作业关联失败');
+      BusinessError.handleError(res, error, '获取产品作业关联失败', ResponseHandler);
     }
   }
 );
@@ -120,7 +121,7 @@ router.post(
       ResponseHandler.success(res, data, '设置成功');
     } catch (error) {
       logger.error('设置产品作业关联失败:', error);
-      ResponseHandler.error(res, '设置产品作业关联失败');
+      BusinessError.handleError(res, error, '设置产品作业关联失败', ResponseHandler);
     }
   }
 );
@@ -135,7 +136,7 @@ router.get(
       ResponseHandler.success(res, data);
     } catch (error) {
       logger.error('计算ABC成本失败:', error);
-      ResponseHandler.error(res, '计算ABC成本失败');
+      BusinessError.handleError(res, error, '计算ABC成本失败', ResponseHandler);
     }
   }
 );

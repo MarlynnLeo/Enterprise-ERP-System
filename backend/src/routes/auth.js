@@ -29,6 +29,11 @@ const {
   saveUserTheme,
   resetUserTheme,
 } = require('../controllers/auth/themeController');
+const {
+  getUserUiPreferences,
+  saveUserUiPreference,
+  resetUserUiPreference,
+} = require('../controllers/auth/uiPreferenceController');
 const { authenticateToken, authenticateRefreshToken } = require('../middleware/authEnhanced');
 const { FileUploadMiddlewares } = require('../middleware/unifiedFileUpload');
 
@@ -192,5 +197,10 @@ router.delete('/theme', authenticateToken, resetUserTheme);
 router.get('/custom-nav', authenticateToken, getUserCustomNav);
 router.post('/custom-nav', authenticateToken, saveUserCustomNav);
 router.delete('/custom-nav', authenticateToken, resetUserCustomNav);
+
+// 表格列与弹窗字段个性化配置路由（按用户隔离持久化）
+router.get('/ui-preferences', authenticateToken, getUserUiPreferences);
+router.put('/ui-preferences', authenticateToken, saveUserUiPreference);
+router.delete('/ui-preferences', authenticateToken, resetUserUiPreference);
 
 module.exports = router;

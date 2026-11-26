@@ -265,6 +265,10 @@ export const inventoryApi = {
     // 从质检单创建入库单
     createInboundFromQuality: (params) => api.post('/inventory/inbound/from-quality', params),
 
+    // 删除草稿入库单
+    deleteInbound: (id) => api.delete(`/inventory/inbound/${id}`),
+    batchDeleteInbound: (ids) => api.delete('/inventory/inbound/batch-delete', { data: { ids } }),
+
     // 更新入库单状态
     updateInboundStatus: (id, data) => {
         // 允许传入整个对象或者简单的状态字符串
@@ -322,7 +326,7 @@ export const inventoryApi = {
         const data = typeof status === 'object' ? status : { newStatus: status };
         return api.put(`/inventory/transfer/${id}/status`, data);
     },
-    getTransferStatistics: () => api.get('/inventory/transfer/statistics'),
+    getTransferStatistics: (params) => api.get('/inventory/transfer/statistics', { params }),
 
     // 库存盘点相关API
     getCheckList: (params) => api.get('/inventory/check', { params }),

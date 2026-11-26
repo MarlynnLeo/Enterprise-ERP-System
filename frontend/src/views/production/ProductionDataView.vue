@@ -299,11 +299,9 @@ const fetchPendingTasks = async () => {
     const res = await productionApi.getPendingTasks()
     pendingTasks.value = parseListData(res, { enableLog: false }).map(t => ({
       ...t,
-      code: t.taskCode,
+      code: t.code || t.taskCode || '-',
       productName: t.productName,
-      startDate: t.startDate ? dayjs(t.startDate).format('YYYY-MM-DD')
-               : t.startDate ? dayjs(t.startDate).format('YYYY-MM-DD')
-               : '-',
+      startDate: t.startDate ? dayjs(t.startDate).format('YYYY-MM-DD') : '-',
     }))
   } catch (e) {
     console.error('获取待处理任务失败:', e)

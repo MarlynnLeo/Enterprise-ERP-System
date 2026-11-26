@@ -14,7 +14,7 @@ class ProductionReturnService {
     if (inbound.reference_type === 'production_task') {
       const taskId = Number(inbound.reference_id);
       if (Number.isInteger(taskId) && taskId > 0) return taskId;
-    } else if (inbound.reference_type === 'outbound') {
+    } else if (['outbound', 'outbound_supplement'].includes(inbound.reference_type)) {
       const [rows] = await connection.execute(
         `SELECT reference_type, reference_id, production_task_id
            FROM inventory_outbound
@@ -104,7 +104,7 @@ class ProductionReturnService {
       `SELECT ii.material_id, COALESCE(ii.location_id, i.location_id) AS location_id,
               ii.batch_number, ii.quantity AS returned_quantity
          FROM inventory_inbound i JOIN inventory_inbound_items ii ON ii.inbound_id = i.id
-         LEFT JOIN inventory_outbound source_outbound ON i.reference_type = 'outbound'
+         LEFT JOIN inventory_outbound source_outbound ON i.reference_type IN ('outbound', 'outbound_supplement')
            AND (source_outbound.id = i.reference_id
              OR (i.reference_id IS NULL AND source_outbound.outbound_no = i.reference_no COLLATE utf8mb4_unicode_ci))
         WHERE i.inbound_type = 'production_return'

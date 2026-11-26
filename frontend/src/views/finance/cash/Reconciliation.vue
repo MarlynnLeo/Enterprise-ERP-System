@@ -69,17 +69,17 @@
       </template>
       <el-descriptions :column="3" border class="mb-md">
         <el-descriptions-item label="账面余额">
-          {{ formatCurrency(balanceSheet.bookBalance) }}
+          {{ formatAccountAmount(balanceSheet.bookBalance) }}
         </el-descriptions-item>
         <el-descriptions-item label="对账单余额">
           {{
             balanceSheet.statementBalance == null
               ? '无对账单'
-              : formatCurrency(balanceSheet.statementBalance)
+              : formatAccountAmount(balanceSheet.statementBalance)
           }}
         </el-descriptions-item>
         <el-descriptions-item label="未达合计">
-          {{ formatCurrency(balanceSheet.outstandingSum) }}
+          {{ formatAccountAmount(balanceSheet.outstandingSum) }}
         </el-descriptions-item>
         <el-descriptions-item label="调节后差异" :span="3">
           <span
@@ -89,7 +89,7 @@
             }"
           >
             {{
-              balanceSheet.difference == null ? '—' : formatCurrency(balanceSheet.difference)
+              balanceSheet.difference == null ? '—' : formatAccountAmount(balanceSheet.difference)
             }}
           </span>
         </el-descriptions-item>
@@ -102,7 +102,7 @@
         <el-table-column prop="date" label="日期" width="110" />
         <el-table-column prop="type" label="类型" width="90" />
         <el-table-column prop="amount" label="金额" width="120" align="right">
-          <template #default="{ row }">{{ formatCurrency(row.amount) }}</template>
+          <template #default="{ row }">{{ formatAccountAmount(row.amount) }}</template>
         </el-table-column>
         <el-table-column prop="description" label="摘要" min-width="160" show-overflow-tooltip />
         <el-table-column prop="reference" label="参考号" width="120" show-overflow-tooltip />
@@ -114,15 +114,15 @@
       <!-- 银行对账统计 -->
       <div class="statistics-row">
         <el-card class="stat-card" shadow="hover">
-          <div class="stat-value">{{ formatCurrency(reconciliationStats.bookBalance) }}</div>
+          <div class="stat-value">{{ formatAccountAmount(reconciliationStats.bookBalance) }}</div>
           <div class="stat-label">账面余额</div>
         </el-card>
         <el-card class="stat-card" shadow="hover">
-          <div class="stat-value">{{ formatCurrency(reconciliationStats.bankBalance) }}</div>
+          <div class="stat-value">{{ formatAccountAmount(reconciliationStats.bankBalance) }}</div>
           <div class="stat-label">对账单余额</div>
         </el-card>
         <el-card class="stat-card" shadow="hover">
-          <div class="stat-value">{{ formatCurrency(reconciliationStats.difference) }}</div>
+          <div class="stat-value">{{ formatAccountAmount(reconciliationStats.difference) }}</div>
           <div class="stat-label">调节后差异</div>
         </el-card>
         <el-card class="stat-card" shadow="hover">
@@ -210,7 +210,7 @@
             <el-table-column prop="amount" label="金额" width="120" align="right">
               <template #default="scope">
                 <span :class="getAmountClass(scope.row.type)">
-                  {{ formatCurrency(scope.row.amount) }}
+                  {{ formatAccountAmount(scope.row.amount) }}
                 </span>
               </template>
             </el-table-column>
@@ -227,7 +227,7 @@
               :page-sizes="PAGE_SIZE_OPTIONS"
               layout="total, sizes, prev, pager, next, jumper"
               :total="unreconciledTotal"
-              @size-change="searchReconciliation"
+              @size-change="handleUnreconciledSizeChange"
               @current-change="searchReconciliation"
             />
           </div>
@@ -299,14 +299,14 @@
             <el-table-column prop="amount" label="金额" width="120" align="right">
               <template #default="scope">
                 <span :class="getAmountClass(scope.row.type)">
-                  {{ formatCurrency(scope.row.amount) }}
+                  {{ formatAccountAmount(scope.row.amount) }}
                 </span>
               </template>
             </el-table-column>
             <el-table-column prop="summary" label="摘要" min-width="200"></el-table-column>
             <el-table-column prop="balance" label="余额" width="120" align="right">
               <template #default="scope">
-                {{ formatCurrency(scope.row.balance) }}
+                {{ formatAccountAmount(scope.row.balance) }}
               </template>
             </el-table-column>
             <el-table-column prop="status" label="状态" width="100" align="center">
@@ -321,7 +321,7 @@
           <el-pagination
             v-if="statementTotal > 0" v-model:current-page="statementPage" v-model:page-size="statementPageSize"
             :page-sizes="PAGE_SIZE_OPTIONS" :total="statementTotal" layout="total, sizes, prev, pager, next"
-            @current-change="searchReconciliation" @size-change="searchReconciliation"
+            @current-change="searchReconciliation" @size-change="handleStatementSizeChange"
           />
         </el-tab-pane>
 
@@ -384,7 +384,7 @@
             <el-table-column prop="amount" label="金额" width="120" align="right">
               <template #default="scope">
                 <span :class="getAmountClass(scope.row.type)">
-                  {{ formatCurrency(scope.row.amount) }}
+                  {{ formatAccountAmount(scope.row.amount) }}
                 </span>
               </template>
             </el-table-column>
@@ -401,7 +401,7 @@
               :page-sizes="PAGE_SIZE_OPTIONS"
               layout="total, sizes, prev, pager, next, jumper"
               :total="reconciledTotal"
-              @size-change="searchReconciliation"
+              @size-change="handleReconciledSizeChange"
               @current-change="searchReconciliation"
             />
           </div>
@@ -431,7 +431,7 @@
             <el-descriptions-item label="银行流水号">{{ selectedStatementItem.referenceNumber }}</el-descriptions-item>
             <el-descriptions-item label="交易日期">{{ selectedStatementItem.transactionDate }}</el-descriptions-item>
             <el-descriptions-item label="交易类型">{{ getTransactionTypeText(selectedStatementItem.type) }}</el-descriptions-item>
-            <el-descriptions-item label="金额">{{ formatCurrency(selectedStatementItem.amount) }}</el-descriptions-item>
+            <el-descriptions-item label="金额">{{ formatAccountAmount(selectedStatementItem.amount) }}</el-descriptions-item>
             <el-descriptions-item label="摘要">{{ selectedStatementItem.summary }}</el-descriptions-item>
           </el-descriptions>
         </div>
@@ -454,7 +454,7 @@
             <el-table-column prop="amount" label="金额" width="120">
               <template #default="scope">
                 <span :class="[scope.row.type === 'income' ? 'positive-value' : 'negative-value']">
-                  {{ formatCurrency(scope.row.amount) }}
+                  {{ formatAccountAmount(scope.row.amount) }}
                 </span>
               </template>
             </el-table-column>
@@ -479,9 +479,11 @@ import TableInteractionHelp from '@/components/common/TableInteractionHelp.vue'
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { getApiErrorMessage } from '@/utils/errorHandler'
 
-import { formatCurrency, formatLocalDate } from '@/utils/format'
+import { formatLocalDate } from '@/utils/format'
+import { formatSettlementAmount, settlementCurrency } from '../components/settlementCurrency'
+import { parsePaginatedData, parseListData } from '@/utils/responseParser'
 
-import { ref, reactive, onMounted, nextTick, watch } from 'vue';
+import { ref, reactive, computed, onMounted, onActivated, nextTick, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index';
@@ -674,14 +676,26 @@ const handleUnreconciledSelect = (selection) => {
 // 加载账户选项
 const loadAccountOptions = async () => {
   try {
-    const response = await financeApi.getBankAccounts({ status: 'active' });
-    // 拦截器已解包，response.data 就是业务数据
-    accountOptions.value = response.data?.list || [];
+    const response = await financeApi.getBankAccounts({ status: 'active', pageSize: 200 });
+    const parsed = parsePaginatedData(response, { enableLog: false });
+    accountOptions.value = parsed.list.length ? parsed.list : parseListData(response, { enableLog: false });
+    if (parsed.total > accountOptions.value.length) {
+      ElMessage.warning(`银行账户数量超过 ${accountOptions.value.length} 个，部分账户未完整展示，请联系管理员检查`);
+    }
   } catch (error) {
     console.error('加载账户列表失败:', error);
     ElMessage.error('加载账户列表失败');
   }
 };
+
+const selectedAccountCurrency = computed(() => {
+  const sheetAccount = balanceSheet.value?.account;
+  if (sheetAccount) return settlementCurrency(sheetAccount);
+  const matched = accountOptions.value.find(a => String(a.id) === String(selectedAccount.value));
+  return matched ? settlementCurrency(matched) : 'CNY';
+});
+
+const formatAccountAmount = (value) => formatSettlementAmount(value, selectedAccountCurrency.value);
 
 // 处理账户变更
 const handleAccountChange = () => {
@@ -723,12 +737,30 @@ const resetSearch = () => {
 };
 
 // 搜索对账
+let reconciliationRequestSeq = 0;
+
+const handleUnreconciledSizeChange = () => {
+  unreconciledPage.value = 1;
+  searchReconciliation();
+};
+
+const handleStatementSizeChange = () => {
+  statementPage.value = 1;
+  searchReconciliation();
+};
+
+const handleReconciledSizeChange = () => {
+  reconciledPage.value = 1;
+  searchReconciliation();
+};
+
 const searchReconciliation = async () => {
   if (!selectedAccount.value || !dateRange.value || dateRange.value.length !== 2) {
     ElMessage.warning('请选择账户和日期范围');
     return;
   }
 
+  const requestSeq = ++reconciliationRequestSeq;
   loading.value = true;
   try {
     const params = {
@@ -736,20 +768,37 @@ const searchReconciliation = async () => {
       startDate: dateRange.value[0],
       endDate: dateRange.value[1]
     };
-    const statementsResponse = await financeApi.reconciliation.getStatementItems({
-      ...params, page: statementPage.value, pageSize: statementPageSize.value,
-    });
+    const [
+      statementsResponse,
+      unreconciledResponse,
+      reconciledResponse,
+      sheetResponse,
+    ] = await Promise.all([
+      financeApi.reconciliation.getStatementItems({
+        ...params, page: statementPage.value, pageSize: statementPageSize.value,
+      }),
+      financeApi.bankTransactions.getList({
+        ...params,
+        isReconciled: false,
+        status: 'approved',
+        page: unreconciledPage.value,
+        limit: unreconciledPageSize.value
+      }),
+      financeApi.bankTransactions.getList({
+        ...params,
+        isReconciled: true,
+        page: reconciledPage.value,
+        limit: reconciledPageSize.value
+      }),
+      financeApi.getBankReconciliationBalanceSheet({
+        accountId: selectedAccount.value, asOfDate: dateRange.value[1],
+      }),
+    ]);
+    if (requestSeq !== reconciliationRequestSeq) return;
+
     importedStatement.value = statementsResponse.data.list;
     statementTotal.value = statementsResponse.data.total;
 
-    // 加载未对账项目 - 使用bank-transactions API
-    const unreconciledResponse = await financeApi.bankTransactions.getList({
-      ...params,
-      isReconciled: false,
-      status: 'approved',
-      page: unreconciledPage.value,
-      limit: unreconciledPageSize.value
-    });
     const unreconciledData = unreconciledResponse.data?.list || unreconciledResponse.data?.transactions || unreconciledResponse.data || [];
     unreconciledTotal.value = unreconciledResponse.data?.pagination?.total || unreconciledResponse.data?.total || unreconciledData.length || 0;
     unreconciledItems.value = unreconciledData.map(item => ({
@@ -763,13 +812,6 @@ const searchReconciliation = async () => {
       referenceNumber: item.referenceNumber || ''
     }));
 
-    // 加载已对账项目
-    const reconciledResponse = await financeApi.bankTransactions.getList({
-      ...params,
-      isReconciled: true,
-      page: reconciledPage.value,
-      limit: reconciledPageSize.value
-    });
     const reconciledData = reconciledResponse.data?.list || reconciledResponse.data?.transactions || reconciledResponse.data || [];
     reconciledTotal.value = reconciledResponse.data?.pagination?.total || reconciledResponse.data?.total || reconciledData.length || 0;
     reconciledItems.value = reconciledData.map(item => ({
@@ -784,10 +826,6 @@ const searchReconciliation = async () => {
       reconciliationDate: item.reconciliationDate?.split('T')[0] || ''
     }));
 
-    // 汇总全量已审核流水，余额使用实际导入的银行对账单。
-    const sheetResponse = await financeApi.getBankReconciliationBalanceSheet({
-      accountId: selectedAccount.value, asOfDate: dateRange.value[1],
-    });
     const sheet = sheetResponse.data;
     Object.assign(reconciliationStats, {
       bookBalance: sheet.bookBalance,
@@ -798,10 +836,13 @@ const searchReconciliation = async () => {
 
     isReconciling.value = true;
   } catch (error) {
+    if (requestSeq !== reconciliationRequestSeq) return;
     console.error('加载对账数据失败:', error);
     ElMessage.error('加载对账数据失败');
   } finally {
-    loading.value = false;
+    if (requestSeq === reconciliationRequestSeq) {
+      loading.value = false;
+    }
   }
 };
 
@@ -1008,34 +1049,43 @@ const confirmMatch = async () => {
   }
 };
 
-// 页面加载时执行
+// 页面加载时执行（账户下拉与跳转期间列表并发获取）
+let activatedOnce = false;
 onMounted(async () => {
-  await loadAccountOptions();
-
   if (route.query.accountId) {
     const parsedId = Number(route.query.accountId);
     selectedAccount.value = Number.isFinite(parsedId) && parsedId > 0 ? parsedId : route.query.accountId;
   }
 
-  // 从期末结转页面跳转过来时，自动设置对账期间的日期范围
+  const accountTask = loadAccountOptions();
   const periodId = route.query.periodId;
-  if (periodId) {
-    try {
-      const res = await financeApi.periods.getList({ pageSize: 200 });
-      const periods = res.data?.periods || res.data?.list || [];
-      const period = periods.find(p => String(p.id) === String(periodId));
-      if (period) {
-        const startDate = period.startDate?.slice(0, 10);
-        const endDate = period.endDate?.slice(0, 10);
-        if (startDate && endDate) {
-          dateRange.value = [startDate, endDate];
-          showAdvancedSearch.value = true;
-          ElMessage.info(`已自动设置对账期间：${period.periodName || startDate + ' ~ ' + endDate}`);
+  const periodTask = periodId
+    ? financeApi.periods.getList({ pageSize: 200 }).then((res) => {
+        const periods = res.data?.periods || res.data?.list || [];
+        const period = periods.find(p => String(p.id) === String(periodId));
+        if (period) {
+          const startDate = period.startDate?.slice(0, 10);
+          const endDate = period.endDate?.slice(0, 10);
+          if (startDate && endDate) {
+            dateRange.value = [startDate, endDate];
+            showAdvancedSearch.value = true;
+            ElMessage.info(`已自动设置对账期间：${period.periodName || startDate + ' ~ ' + endDate}`);
+          }
         }
-      }
-    } catch (e) {
-      console.warn('自动设置对账期间失败:', e);
-    }
+      }).catch((e) => {
+        console.warn('自动设置对账期间失败:', e);
+      })
+    : Promise.resolve();
+
+  await Promise.allSettled([accountTask, periodTask]);
+  activatedOnce = true;
+});
+
+onActivated(() => {
+  if (!activatedOnce) return;
+  loadAccountOptions();
+  if (isReconciling.value && selectedAccount.value && Array.isArray(dateRange.value) && dateRange.value.length === 2) {
+    searchReconciliation();
   }
 });
 

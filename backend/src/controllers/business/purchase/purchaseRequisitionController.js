@@ -94,16 +94,22 @@ const getRequisitions = async (req, res) => {
   try {
     const {
       page = 1,
-      pageSize = 10,
+      pageSize,
+      limit,
       requisitionNo,
       contractCode,
-      keyword,
+      keyword: rawKeyword,
+      search,
       requester,
       startDate,
       endDate,
       status,
     } = req.query;
-    const pagination = parsePagination(page, pageSize, { defaultPageSize: 10, maxPageSize: 100 });
+    const keyword = rawKeyword || search;
+    const pagination = parsePagination(page, pageSize ?? limit ?? 10, {
+      defaultPageSize: 10,
+      maxPageSize: 100,
+    });
 
     const ScopeGuard = require('../../../authorization/ScopeGuard');
     const scopeClause = await ScopeGuard.applyListScope(req, 'purchase_requisition', {
@@ -121,13 +127,13 @@ const getRequisitions = async (req, res) => {
 
     const queryParams = [];
 
-    // 关键字同时匹配单号、合同和物料，物料多行只返回一个申请单。
+    // 关键字同时匹配单号、合同、申请人与物料，物料多行只返回一个申请单。
     if (keyword) {
-      query += ` AND (r.requisition_number LIKE ? OR r.contract_code LIKE ? OR EXISTS (
+      query += ` AND (r.requisition_number LIKE ? OR r.contract_code LIKE ? OR r.requester LIKE ? OR u.real_name LIKE ? OR EXISTS (
         SELECT 1 FROM purchase_requisition_items ri
         WHERE ri.requisition_id = r.id AND (ri.material_name LIKE ? OR ri.material_code LIKE ?)
       ))`;
-      queryParams.push(...Array(4).fill(`%${keyword}%`));
+      queryParams.push(...Array(6).fill(`%${keyword}%`));
     } else {
       // 兼容旧的独立参数
       if (requisitionNo) {
@@ -727,7 +733,7 @@ const updateRequisitionStatus = async (req, res) => {
     await connection.beginTransaction();
 
     const { id } = req.params;
-    const { newStatus } = req.body;
+    const newStatus = req.body?.newStatus ?? req.body?.status;
 
     // 提交是唯一的状态操作，完成状态由实际生成的订单数量决定。
     if (newStatus !== 'submitted') {

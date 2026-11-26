@@ -146,7 +146,7 @@
         :total="pagination.total"
         :page-sizes="PAGE_SIZE_OPTIONS"
         layout="total, sizes, prev, pager, next, jumper"
-        @size-change="fetchData"
+        @size-change="(val) => { pagination.current = 1; pagination.pageSize = val; fetchData() }"
         @current-change="fetchData"
         class="pagination"
       />

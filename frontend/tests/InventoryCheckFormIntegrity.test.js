@@ -220,7 +220,7 @@ describe('inventory check statistics truthfulness', () => {
     } })
     await vm.loadCheckStats()
     await flushPromises()
-    expect(wrapper.findAll('.stat-value').map(card => card.text())).toEqual(['1', '0', '1', '0.00%', '0'])
+    expect(wrapper.findAll('.stat-value').map(card => card.text())).toEqual(['1', '0', '1', '0.00%', '¥0.00'])
     mocks.stats.mockResolvedValueOnce({ data: {
       total: 1, inProgressCount: 0, completedCount: 1, accuracyRate: 'invalid', profitLossAmount: null
     } })

@@ -15,6 +15,14 @@ const InventoryService = require('../../../services/InventoryService');
 const businessConfig = require('../../../config/businessConfig');
 const { CodeGenerators } = require('../../../utils/codeGenerator');
 const { parsePagination, appendPaginationSQL } = require('../../../utils/safePagination');
+const { softDelete, softDeleteBatch } = require('../../../utils/softDelete');
+
+const MAX_BATCH_INBOUND_IDS = 100;
+const VALID_FINANCE_STATUSES = new Set(['pending', 'approved', 'rejected', 'reversed']);
+const INBOUND_FINANCE_STATUS_SUBQUERY = `SELECT posting.finance_status FROM inventory_posting_documents posting
+  WHERE posting.source_type = 'inbound' AND posting.posting_kind = 'movement'
+    AND (posting.source_id = i.id OR (posting.source_id IS NULL AND posting.source_no = i.inbound_no COLLATE utf8mb4_unicode_ci))
+  ORDER BY posting.posting_sequence DESC, posting.id DESC LIMIT 1`;
 
 // 统一库存查询子查询（基于 inventory_ledger 单表架构聚合计算当前库存）
 const STOCK_SUBQUERY = `(SELECT material_id, location_id, COALESCE(SUM(quantity), 0) as quantity, MAX(created_at) as updated_at FROM inventory_ledger GROUP BY material_id, location_id)`;
@@ -72,21 +80,73 @@ const toRequiredQuantity = (value) => {
  * @returns {Promise<string>} 批次号
  */
 
+const buildInboundFilters = (query = {}, scopeClause = { where: '', params: [] }) => {
+  const { inboundNo, startDate, endDate, locationId, inboundType, materialName, status, financeStatus } =
+    query || {};
+  const search = String(query?.search || query?.keyword || '').trim();
+  let whereClause = 'WHERE i.is_deleted = 0 AND i.deleted_at IS NULL';
+  const params = [];
+
+  if (inboundNo) {
+    whereClause += ' AND i.inbound_no LIKE ?';
+    params.push(`%${inboundNo}%`);
+  }
+  if (startDate) {
+    whereClause += ' AND i.inbound_date >= ?';
+    params.push(startDate);
+  }
+  if (endDate) {
+    whereClause += ' AND i.inbound_date <= ?';
+    params.push(endDate);
+  }
+  if (locationId) {
+    whereClause += ' AND i.location_id = ?';
+    params.push(parseInt(locationId, 10));
+  }
+  if (inboundType) {
+    whereClause += ' AND i.inbound_type = ?';
+    params.push(inboundType);
+  }
+  if (status) {
+    whereClause += ' AND i.status = ?';
+    params.push(status);
+  }
+  const normalizedFinanceStatus = String(financeStatus || '').trim();
+  if (VALID_FINANCE_STATUSES.has(normalizedFinanceStatus)) {
+    whereClause += ` AND i.status = 'completed' AND (${INBOUND_FINANCE_STATUS_SUBQUERY}) = ?`;
+    params.push(normalizedFinanceStatus);
+  }
+  if (materialName) {
+    whereClause += ` AND EXISTS (
+        SELECT 1
+        FROM inventory_inbound_items ii_search
+        LEFT JOIN materials m_search ON ii_search.material_id = m_search.id
+        WHERE ii_search.inbound_id = i.id
+          AND (m_search.name LIKE ? OR m_search.code LIKE ? OR m_search.specs LIKE ?)
+      )`;
+    params.push(`%${materialName}%`, `%${materialName}%`, `%${materialName}%`);
+  }
+  if (search) {
+    whereClause += ` AND (i.inbound_no LIKE ? OR EXISTS (
+        SELECT 1
+        FROM inventory_inbound_items ii_kw
+        LEFT JOIN materials m_kw ON ii_kw.material_id = m_kw.id
+        WHERE ii_kw.inbound_id = i.id
+          AND (m_kw.name LIKE ? OR m_kw.code LIKE ? OR m_kw.specs LIKE ?)
+      ))`;
+    params.push(`%${search}%`, `%${search}%`, `%${search}%`, `%${search}%`);
+  }
+
+  whereClause += scopeClause.where || '';
+  params.push(...(scopeClause.params || []));
+  return { whereClause, params };
+};
+
 const getInboundList = async (req, res) => {
   const startTime = Date.now();
   const connection = await db.pool.getConnection();
   try {
-    const {
-      page = 1,
-      pageSize = 10,
-      inboundNo,
-      startDate,
-      endDate,
-      locationId,
-      inboundType,
-      materialName,
-      status,
-    } = req.query;
+    const { page = 1, pageSize, limit } = req.query;
 
     // 开始查询入库单列表
     const ScopeGuard = require('../../../authorization/ScopeGuard');
@@ -95,56 +155,10 @@ const getInboundList = async (req, res) => {
       ownerAlias: 'inbound_owner_scope',
     });
 
-    // 构建查询条件（兼容 is_deleted + deleted_at）
-    let whereClause = 'WHERE i.is_deleted = 0 AND i.deleted_at IS NULL';
-    const params = [];
-
-    if (inboundNo) {
-      whereClause += ' AND i.inbound_no LIKE ?';
-      params.push(`%${inboundNo}%`);
-    }
-
-    if (startDate) {
-      whereClause += ' AND i.inbound_date >= ?';
-      params.push(startDate);
-    }
-
-    if (endDate) {
-      whereClause += ' AND i.inbound_date <= ?';
-      params.push(endDate);
-    }
-
-    if (locationId) {
-      whereClause += ' AND i.location_id = ?';
-      params.push(parseInt(locationId));
-    }
-
-    if (inboundType) {
-      whereClause += ' AND i.inbound_type = ?';
-      params.push(inboundType);
-    }
-
-    if (status) {
-      whereClause += ' AND i.status = ?';
-      params.push(status);
-    }
-
-    if (materialName) {
-      whereClause += ` AND EXISTS (
-        SELECT 1
-        FROM inventory_inbound_items ii_search
-        LEFT JOIN materials m_search ON ii_search.material_id = m_search.id
-        WHERE ii_search.inbound_id = i.id
-          AND (m_search.name LIKE ? OR m_search.code LIKE ? OR m_search.specs LIKE ?)
-      )`;
-      params.push(`%${materialName}%`, `%${materialName}%`, `%${materialName}%`);
-    }
-
-    whereClause += scopeClause.where;
-    params.push(...scopeClause.params);
+    const { whereClause, params } = buildInboundFilters(req.query, scopeClause);
 
     // 计算分页
-    const pagination = parsePagination(page, pageSize, {
+    const pagination = parsePagination(page, pageSize ?? limit ?? 10, {
       defaultPageSize: 20,
       maxPageSize: 100,
     });
@@ -178,6 +192,7 @@ const getInboundList = async (req, res) => {
         i.location_id,
         l.name as location_name,
         i.status,
+        (${INBOUND_FINANCE_STATUS_SUBQUERY}) AS finance_status,
         i.operator,
         CASE
           WHEN i.operator = 'system' THEN '系统'
@@ -252,54 +267,12 @@ const getInboundList = async (req, res) => {
 const getInboundStatistics = async (req, res) => {
   const connection = await db.pool.getConnection();
   try {
-    const { inboundNo, startDate, endDate, locationId, inboundType, materialName, status } =
-      req.query;
     const ScopeGuard = require('../../../authorization/ScopeGuard');
     const scopeClause = await ScopeGuard.applyListScope(req, 'inventory_inbound', {
       tableAlias: 'i',
       ownerAlias: 'inbound_stats_owner_scope',
     });
-    let whereClause = 'WHERE i.is_deleted = 0 AND i.deleted_at IS NULL';
-    const params = [];
-
-    if (inboundNo) {
-      whereClause += ' AND i.inbound_no LIKE ?';
-      params.push(`%${inboundNo}%`);
-    }
-    if (startDate) {
-      whereClause += ' AND i.inbound_date >= ?';
-      params.push(startDate);
-    }
-    if (endDate) {
-      whereClause += ' AND i.inbound_date <= ?';
-      params.push(endDate);
-    }
-    if (locationId) {
-      whereClause += ' AND i.location_id = ?';
-      params.push(parseInt(locationId, 10));
-    }
-    if (inboundType) {
-      whereClause += ' AND i.inbound_type = ?';
-      params.push(inboundType);
-    }
-    if (status) {
-      whereClause += ' AND i.status = ?';
-      params.push(status);
-    }
-
-    if (materialName) {
-      whereClause += ` AND EXISTS (
-        SELECT 1
-        FROM inventory_inbound_items ii_search
-        LEFT JOIN materials m_search ON ii_search.material_id = m_search.id
-        WHERE ii_search.inbound_id = i.id
-          AND (m_search.name LIKE ? OR m_search.code LIKE ? OR m_search.specs LIKE ?)
-      )`;
-      params.push(`%${materialName}%`, `%${materialName}%`, `%${materialName}%`);
-    }
-
-    whereClause += scopeClause.where || '';
-    params.push(...(scopeClause.params || []));
+    const { whereClause, params } = buildInboundFilters(req.query, scopeClause);
 
     const [rows] = await connection.execute(
       `SELECT
@@ -307,6 +280,7 @@ const getInboundStatistics = async (req, res) => {
         SUM(CASE WHEN i.status = 'draft' THEN 1 ELSE 0 END) as draftCount,
         SUM(CASE WHEN i.status = 'confirmed' THEN 1 ELSE 0 END) as confirmedCount,
         SUM(CASE WHEN i.status = 'completed' THEN 1 ELSE 0 END) as completedCount,
+        SUM(CASE WHEN i.status = 'reversed' THEN 1 ELSE 0 END) as reversedCount,
         SUM(CASE WHEN i.status = 'cancelled' THEN 1 ELSE 0 END) as cancelledCount
        FROM inventory_inbound i
        ${scopeClause.join || ''}
@@ -355,10 +329,7 @@ const getInboundDetail = async (req, res) => {
     const [inboundResult] = await connection.execute(
       `SELECT
         i.*,
-        (SELECT posting.finance_status FROM inventory_posting_documents posting
-          WHERE posting.source_type = 'inbound' AND posting.posting_kind = 'movement'
-            AND (posting.source_id = i.id OR (posting.source_id IS NULL AND posting.source_no = i.inbound_no COLLATE utf8mb4_unicode_ci))
-          ORDER BY posting.posting_sequence DESC, posting.id DESC LIMIT 1) AS finance_status,
+        (${INBOUND_FINANCE_STATUS_SUBQUERY}) AS finance_status,
         l.name as location_name,
         DATE_FORMAT(i.inbound_date, '%Y-%m-%d') as inbound_date,
         DATE_FORMAT(i.created_at, '%Y-%m-%d %H:%i:%s') as created_at,
@@ -1205,7 +1176,8 @@ const updateInboundStatus = async (req, res) => {
           id,
           getRequestActorLabel(req),
           inboundData[0],
-          toRequiredInteger(req.user?.id)
+          toRequiredInteger(req.user?.id),
+          { skipSideEffects: Boolean(canRetryRejectedPosting) }
         );
       }
 
@@ -1306,6 +1278,171 @@ const updateInboundStatus = async (req, res) => {
   );
 };
 
+const assertInboundDeletable = async (connection, res, req, inbounds, isBatch = false) => {
+  const ScopeGuard = require('../../../authorization/ScopeGuard');
+  const taskIds = Array.from(
+    new Set(
+      inbounds
+        .filter((row) => row.reference_type === 'production_task' && toRequiredInteger(row.reference_id))
+        .map((row) => toRequiredInteger(row.reference_id))
+    )
+  );
+  if (
+    taskIds.length > 0 &&
+    !(await ScopeGuard.denyUnlessAllAccess(
+      res,
+      connection,
+      req,
+      'production_task',
+      taskIds,
+      isBatch ? '批量删除包含无权访问的生产任务入库单' : '无权删除该生产任务关联的入库单'
+    ))
+  ) {
+    return false;
+  }
+
+  const nonDrafts = inbounds.filter((row) => row.status !== STATUS.INBOUND.DRAFT);
+  if (nonDrafts.length > 0) {
+    ResponseHandler.error(
+      res,
+      isBatch
+        ? `以下入库单不是草稿状态，无法删除: ${nonDrafts.map((row) => row.inbound_no).join(', ')}`
+        : '只能删除草稿状态的入库单',
+      'VALIDATION_ERROR',
+      400
+    );
+    return false;
+  }
+  return true;
+};
+
+const deleteInbound = async (req, res) => {
+  const id = toRequiredInteger(req.params.id);
+  if (!id) {
+    return ResponseHandler.error(res, '无效的入库单ID', 'VALIDATION_ERROR', 400);
+  }
+
+  const connection = await db.pool.getConnection();
+  try {
+    const ScopeGuard = require('../../../authorization/ScopeGuard');
+    if (
+      !(await ScopeGuard.denyUnlessAccess(
+        res,
+        connection,
+        req,
+        'inventory_inbound',
+        id,
+        '无权删除该入库单'
+      ))
+    ) {
+      return;
+    }
+
+    await connection.beginTransaction();
+    const [rows] = await connection.execute(
+      `SELECT id, inbound_no, status, reference_type, reference_id
+         FROM inventory_inbound
+        WHERE id = ? AND is_deleted = 0 AND deleted_at IS NULL
+        FOR UPDATE`,
+      [id]
+    );
+    if (rows.length === 0) {
+      await connection.rollback();
+      return ResponseHandler.error(res, '入库单不存在', 'NOT_FOUND', 404);
+    }
+    if (!(await assertInboundDeletable(connection, res, req, rows, false))) {
+      await connection.rollback();
+      return;
+    }
+
+    await connection.execute('DELETE FROM inventory_inbound_items WHERE inbound_id = ?', [id]);
+    await softDelete(connection, 'inventory_inbound', 'id', id);
+    await connection.commit();
+    return ResponseHandler.success(res, null, '入库单删除成功');
+  } catch (error) {
+    try {
+      await connection.rollback();
+    } catch {
+      // ignore
+    }
+    logger.error('删除入库单失败:', error);
+    return ResponseHandler.error(res, '删除入库单失败', 'SERVER_ERROR', 500, error);
+  } finally {
+    connection.release();
+  }
+};
+
+const batchDeleteInbound = async (req, res) => {
+  const { ids } = req.body || {};
+  const normalizedIds = Array.isArray(ids) ? [...new Set(ids.map((id) => Number(id)))] : [];
+  if (
+    normalizedIds.length === 0 ||
+    (Array.isArray(ids) && ids.length > MAX_BATCH_INBOUND_IDS) ||
+    normalizedIds.length !== (Array.isArray(ids) ? ids.length : 0) ||
+    normalizedIds.some((id) => !Number.isInteger(id) || id <= 0)
+  ) {
+    return ResponseHandler.error(res, '请选择至少一个有效入库单', 'VALIDATION_ERROR', 400);
+  }
+
+  const connection = await db.pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    const ScopeGuard = require('../../../authorization/ScopeGuard');
+    if (
+      !(await ScopeGuard.denyUnlessAllAccess(
+        res,
+        connection,
+        req,
+        'inventory_inbound',
+        normalizedIds,
+        '批量删除包含无权访问的入库单'
+      ))
+    ) {
+      await connection.rollback();
+      return;
+    }
+
+    const placeholders = normalizedIds.map(() => '?').join(',');
+    const [inbounds] = await connection.execute(
+      `SELECT id, inbound_no, status, reference_type, reference_id
+         FROM inventory_inbound
+        WHERE id IN (${placeholders}) AND is_deleted = 0 AND deleted_at IS NULL
+        FOR UPDATE`,
+      normalizedIds
+    );
+    if (inbounds.length !== normalizedIds.length) {
+      await connection.rollback();
+      return ResponseHandler.error(res, '部分入库单不存在或已删除', 'NOT_FOUND', 404);
+    }
+    if (!(await assertInboundDeletable(connection, res, req, inbounds, true))) {
+      await connection.rollback();
+      return;
+    }
+
+    await connection.execute(
+      `DELETE FROM inventory_inbound_items WHERE inbound_id IN (${placeholders})`,
+      normalizedIds
+    );
+    await softDeleteBatch(connection, 'inventory_inbound', 'id', normalizedIds);
+    await connection.commit();
+    return ResponseHandler.success(
+      res,
+      { affectedRows: inbounds.length },
+      `成功删除 ${inbounds.length} 个入库单`
+    );
+  } catch (error) {
+    try {
+      await connection.rollback();
+    } catch {
+      // ignore
+    }
+    logger.error('批量删除入库单失败:', error);
+    return ResponseHandler.error(res, '批量删除入库单失败', 'SERVER_ERROR', 500, error);
+  } finally {
+    connection.release();
+  }
+};
+
 // 获取物料列表 - 从baseData获取
 
 module.exports = {
@@ -1316,4 +1453,6 @@ module.exports = {
   updateInbound,
   createInboundFromQuality,
   updateInboundStatus,
+  deleteInbound,
+  batchDeleteInbound,
 };

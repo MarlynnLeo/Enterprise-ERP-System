@@ -26,42 +26,6 @@ module.exports = {
     }
   },
 
-  /**
-   * 生成领料凭证
-   * Dr: 生产成本-直接材料
-   * Cr: 原材料
-   *
-   * @param {number} taskId 生产任务ID
-   * @param {Object} connection 数据库连接（用于事务）
-   * @param {number} outboundId 可选，指定出库单ID（用于补料等场景，只计算该出库单的成本）
-   * @returns {Promise<Object>} 凭证信息
-   */
-  async generateMaterialVoucher(_taskId, _connection = null, _outboundId = null) {
-    // 已废弃：生产领料/成本统一由 calculateActualCost 使用 document_type=PRODUCTION_MATERIAL 生成。
-    throw new Error(
-      'generateMaterialVoucher 已废弃。请使用 CostAccountingService.calculateActualCost(taskId) 作为唯一成本过账入口。'
-    );
-  },
-
-  /**
-   * 生成销售成本结转凭证
-   * 借: 主营业务成本 (MAIN_BUSINESS_COST)
-   * 贷: 库存商品 (INVENTORY_GOODS)
-   *
-   * @param {number} salesId 销售单ID
-   * @param {number} productId 产品ID
-   * @param {number} quantity 数量
-   * @param {number} unitCost 单位成本
-   * @param {Object} connection 数据库连接
-   * @returns {Promise<Object>} 凭证信息
-   */
-  async generateSalesCostVoucher(_salesId, _productId, _quantity, _unitCost, _connection = null) {
-    // 已废弃：销售成本统一由 FinanceIntegrationService.generateCostEntryFromSalesOutbound 生成。
-    throw new Error(
-      'generateSalesCostVoucher 已废弃。请使用 FinanceIntegrationService.generateCostEntryFromSalesOutbound。'
-    );
-  },
-
   async assertOpenPeriod(connection, periodId) {
     if (!periodId) {
       throw new Error('缺少会计期间');

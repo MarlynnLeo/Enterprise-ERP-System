@@ -75,6 +75,7 @@
           <List
             v-model:loading="loading"
             :finished="finished"
+            :immediate-check="false"
             finished-text="没有更多了"
             @load="onLoad"
           >
@@ -150,12 +151,13 @@
 
 <script setup>
   defineOptions({ name: 'InventoryTransaction' })
-  import { ref, reactive, onMounted } from 'vue'
+  import { ref, reactive, onMounted, onActivated } from 'vue'
   import DataYearPicker from '@/components/common/DataYearPicker.vue'
   import { useRouter } from 'vue-router'
-  import { NavBar, Search, Icon, Empty, PullRefresh, List } from 'vant'
+  import { NavBar, Search, Icon, Empty, PullRefresh, List, showToast } from 'vant'
   import SvgIcon from '@/components/icons/index.vue'
   import { inventoryApi } from '@/api'
+  import { getApiErrorMessage } from '@/utils/errorHandler'
 
   const router = useRouter()
   const searchValue = ref('')
@@ -273,16 +275,20 @@
     refreshing.value = true
     resetAndLoad()
   }
+  let listRequestSeq = 0
   const onLoad = () => loadTransactions()
   const resetAndLoad = () => {
+    listRequestSeq += 1
     transactionList.value = []
     pagination.page = 1
+    pagination.total = 0
     finished.value = false
     loadTransactions()
   }
 
   // 加载流水记录
   const loadTransactions = async () => {
+    const token = ++listRequestSeq
     loading.value = true
     try {
       const params = {
@@ -292,28 +298,45 @@
         transactionType: activeType.value || undefined
       }
       const response = await inventoryApi.getTransactionList(params)
+      if (token !== listRequestSeq) return
       let responseData = response.data !== undefined ? response.data : response
       let items =
         responseData.items || responseData.list || (Array.isArray(responseData) ? responseData : [])
 
       const ids = new Set(transactionList.value.map((i) => i.id))
       transactionList.value.push(...items.filter((i) => !ids.has(i.id)))
-      pagination.total = responseData.total || items.length
+      const rawTotal = responseData.total
+      const hasTotal = rawTotal !== undefined && rawTotal !== null && Number.isFinite(Number(rawTotal))
+      pagination.total = hasTotal ? Number(rawTotal) : transactionList.value.length
 
       if (responseData.statistics) Object.assign(statistics, responseData.statistics)
 
-      finished.value = transactionList.value.length >= pagination.total || items.length === 0
+      finished.value =
+        items.length === 0 ||
+        (hasTotal ? transactionList.value.length >= Number(rawTotal) : items.length < pagination.pageSize)
       pagination.page++
     } catch (error) {
+      if (token !== listRequestSeq) return
       console.error('获取库存流水失败:', error)
+      showToast(getApiErrorMessage(error, '获取库存流水失败'))
       finished.value = true
     } finally {
-      loading.value = false
-      refreshing.value = false
+      if (token === listRequestSeq) {
+        loading.value = false
+        refreshing.value = false
+      }
     }
   }
 
+  let activatedOnce = false
   onMounted(() => loadTransactions())
+  onActivated(() => {
+    if (!activatedOnce) {
+      activatedOnce = true
+      return
+    }
+    resetAndLoad()
+  })
 </script>
 
 <style lang="scss" scoped>

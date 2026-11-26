@@ -97,4 +97,18 @@ describe('theme CSS contracts', () => {
     }
     expect(violations).toEqual([])
   })
+
+  test('query card button groups expand to intrinsic single-line width under themes', () => {
+    const shared = readStyles('theme-components')
+    expect(hasRuleDeclarations(
+      shared,
+      ':root[data-theme] .finance-query-card .el-form-item:not(.finance-query-card__actions) .el-form-item__content:has(.el-button-group)',
+      { width: 'auto', flex: '0 0 auto' }
+    )).toBe(true)
+    expect(hasRuleDeclarations(
+      shared,
+      ':root[data-theme] .finance-query-card .el-form-item__content .el-button-group',
+      { display: 'inline-flex', 'flex-wrap': 'nowrap', 'white-space': 'nowrap' }
+    )).toBe(true)
+  })
 })

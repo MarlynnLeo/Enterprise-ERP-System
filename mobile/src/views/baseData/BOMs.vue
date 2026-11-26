@@ -26,6 +26,7 @@
 
   const pageConfig = computed(() => ({
     title: 'BOM管理',
+    showDataYear: false,
     searchPlaceholder: '搜索BOM名称或编码',
     stats: [
       { label: '总BOM数', field: 'total', icon: 'cog', iconClass: 'bg-blue' }

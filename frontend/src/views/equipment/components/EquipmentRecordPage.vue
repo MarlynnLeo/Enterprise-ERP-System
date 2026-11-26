@@ -73,6 +73,7 @@ import EquipmentRecordEditor from './EquipmentRecordEditor.vue'
 import EquipmentRecordCreate from './EquipmentRecordCreate.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useListDetailNavigation } from '@/composables/useListDetailNavigation'
+import { usePageRequestScope } from '@/composables/usePageRequestScope'
 
 const props = defineProps({
   recordKind: { type: String, default: '' },
@@ -133,6 +134,8 @@ const loadData = async () => {
     return
   }
 
+  const isCurrent = recordRequests.start('list')
+  if (!isCurrent()) return
   loading.value = true
   try {
     const response = await request({
@@ -141,16 +144,22 @@ const loadData = async () => {
       search: query.search || undefined,
       status: query.status || undefined
     })
+    if (!isCurrent()) return
     const data = extractData(response)
     rows.value = data.list
     total.value = data.total
   } catch (error) {
+    if (!isCurrent()) return
     console.error('加载设备记录失败:', error)
     ElMessage.error('加载设备记录失败')
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
+const recordRequests = usePageRequestScope({
+  onLeave: () => { loading.value = false },
+  onResume: () => { void loadData() }
+})
 
 const handleSearch = () => {
   query.page = 1

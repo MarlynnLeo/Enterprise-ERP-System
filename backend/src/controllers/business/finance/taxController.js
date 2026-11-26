@@ -467,10 +467,24 @@ const taxController = {
   getTaxReturns: async (req, res) => {
     try {
       const q = mapKeysToSnake(req.query || {});
+      const startDate = q.start_date || req.query.startDate;
+      const endDate = q.end_date || req.query.endDate;
+      const rawYear = q.year || req.query.year;
+      const inferredYear =
+        !rawYear && req.dataYear?.year
+          ? String(req.dataYear.year)
+          : !rawYear &&
+              startDate &&
+              endDate &&
+              String(startDate).slice(0, 4) === String(endDate).slice(0, 4)
+            ? String(startDate).slice(0, 4)
+            : undefined;
       const filters = {
         return_type: q.return_type || req.query.return_type || req.query.returnType,
         status: q.status || req.query.status,
-        year: q.year || req.query.year,
+        year: rawYear || inferredYear,
+        startDate,
+        endDate,
         limit: q.limit || req.query.limit || 50,
         offset: q.offset || req.query.offset || 0,
       };

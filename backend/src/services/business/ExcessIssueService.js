@@ -105,7 +105,7 @@ class ExcessIssueService {
 
     const { rows } = await db.query(
       `
-      SELECT SUM(quantity) AS unit_usage
+      SELECT SUM(quantity / COALESCE(NULLIF(base_quantity, 0), 1)) AS unit_usage
       FROM bom_details
       WHERE bom_id = ?
         AND material_id = ?
@@ -120,18 +120,32 @@ class ExcessIssueService {
   async _getIssuedQuantity(productionTaskId, materialId) {
     const { rows } = await db.query(
       `
-      SELECT SUM(COALESCE(ioi.actual_quantity, ioi.quantity, 0)) AS total
+      SELECT GREATEST(
+        0,
+        COALESCE(SUM(COALESCE(ioi.actual_quantity, ioi.quantity, 0)), 0) - COALESCE((
+          SELECT SUM(ii.quantity)
+            FROM inventory_inbound i
+            JOIN inventory_inbound_items ii ON ii.inbound_id = i.id
+           WHERE i.inbound_type = 'production_return'
+             AND COALESCE(i.is_deleted, 0) = 0
+             AND i.deleted_at IS NULL
+             AND i.status IN ('confirmed', 'completed')
+             AND ii.material_id = ?
+             AND i.reference_type = 'production_task'
+             AND i.reference_id = ?
+        ), 0)
+      ) AS total
       FROM inventory_outbound io
       JOIN inventory_outbound_items ioi ON io.id = ioi.outbound_id
       WHERE (
           io.production_task_id = ?
-          OR (io.reference_type = 'production_task' AND io.reference_id = ?)
+          OR (io.reference_type IN ('production_task', 'outbound_supplement') AND io.reference_id = ?)
         )
         AND ioi.material_id = ?
         AND io.status IN ('completed', 'confirmed', 'partial_completed')
         AND io.deleted_at IS NULL
       `,
-      [productionTaskId, productionTaskId, materialId]
+      [materialId, productionTaskId, productionTaskId, productionTaskId, materialId]
     );
 
     return parseFloat(rows[0]?.total || 0);

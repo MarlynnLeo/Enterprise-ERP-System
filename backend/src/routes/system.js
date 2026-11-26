@@ -129,8 +129,18 @@ router.get(
 
 // ========== 角色管理路由 ==========
 // ✅ 安全修复：添加权限检查
+const ROLE_OPTION_PERMISSIONS = [
+  'system:permissions',
+  'system:users:view',
+  'system:users:create',
+  'system:users:update',
+  'system:workflow:view',
+  'system:workflow:create',
+  'system:workflow:update',
+];
+
 // 获取角色列表（无分页，用于下拉选择）
-router.get('/roles/list', requirePermission('system:permissions'), systemController.getRolesList);
+router.get('/roles/list', requirePermission(ROLE_OPTION_PERMISSIONS), systemController.getRolesList);
 
 router.get(
   '/role-access-profiles',
@@ -149,7 +159,7 @@ router.post(
   systemController.applyRoleAccessProfile
 );
 
-router.get('/roles', requirePermission('system:permissions'), systemController.getAllRoles);
+router.get('/roles', requirePermission(ROLE_OPTION_PERMISSIONS), systemController.getAllRoles);
 router.get(
   '/roles/:id',
   validateIdParam,

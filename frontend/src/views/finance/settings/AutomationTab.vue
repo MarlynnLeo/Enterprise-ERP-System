@@ -203,7 +203,7 @@
             </el-table-column>
             <el-table-column label="错误" min-width="240" show-overflow-tooltip>
               <template #default="{ row }">
-                {{ row.error_message || '-' }}
+                {{ row.errorMessage || '-' }}
               </template>
             </el-table-column>
             <el-table-column prop="attempts" label="次数" width="70" />
@@ -216,7 +216,7 @@
             </el-table-column>
             <el-table-column label="下次重试" width="170">
               <template #default="{ row }">
-                {{ formatDateTime(row.next_retry_at) }}
+                {{ formatDateTime(row.nextRetryAt) }}
               </template>
             </el-table-column>
             <el-table-column v-if="failedCheckedRows.length < 2 && !failedBatchBusy" label="操作" min-width="130" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header">
@@ -560,9 +560,13 @@
             <el-select
               v-model="productionForm.taskId"
               :disabled="automationBusy"
-              placeholder="选择已完成的生产任务"
+              placeholder="搜索已完成的生产任务编码或产品"
               filterable
-              @focus="loadProductionTasks"
+              remote
+              clearable
+              :remote-method="searchProductionTasks"
+              :loading="productionTasksLoading"
+              @focus="handleProductionSelectFocus"
             >
               <el-option
                 v-for="task in productionTasks"
@@ -571,6 +575,9 @@
                 :value="task.id"
               />
             </el-select>
+            <div v-if="productionTasksTotal > productionTasks.length" class="form-hint">
+              已显示前 {{ productionTasks.length }} / 共 {{ productionTasksTotal }} 条，请输入任务编码或产品名搜索
+            </div>
           </el-form-item>
           <el-form-item>
             <el-button
@@ -602,7 +609,7 @@
           </el-button>
         </div>
       </template>
-      <el-table :data="executionHistory" class="w-full" :empty-text="'暂无执行记录'">
+      <el-table v-loading="historyLoading" :data="executionHistory" class="w-full" :empty-text="'暂无执行记录'">
         <el-table-column type="selection" width="45" fixed="left" />
         <el-table-column prop="type" label="任务类型" width="150">
           <template #default="scope">
@@ -623,6 +630,17 @@
         <el-table-column prop="executedAt" label="执行时间" width="160" />
         <el-table-column prop="executedBy" label="执行人" width="100" />
       </el-table>
+      <div class="history-pagination mt-md flex justify-end">
+        <el-pagination
+          v-model:current-page="historyPage"
+          v-model:page-size="historyPageSize"
+          :page-sizes="[20, 50, 100]"
+          :total="historyTotal"
+          layout="total, sizes, prev, pager, next"
+          @size-change="handleHistorySizeChange"
+          @current-change="handleHistoryCurrentChange"
+        />
+      </div>
     </el-card>
   </div>
 </template>
@@ -667,6 +685,9 @@ const canExecuteCostAutomation = computed(() => authStore.hasPermission('finance
 const taskStatus = ref({});
 const depreciationLoading = ref(false);
 const productionLoading = ref(false);
+const productionTasksLoading = ref(false);
+const productionTasksTotal = ref(0);
+let productionTaskRequestSeq = 0;
 const taskActionLoading = ref(false);
 const financeYearEndLoading = ref(false);
 const inventoryYearEndLoading = ref(false);
@@ -676,6 +697,11 @@ const retryFailedJobsLoading = ref(false);
 const repairLoading = ref(false);
 const resolveJobLoadingId = ref(null);
 const executionHistory = ref([]);
+const historyLoading = ref(false);
+const historyPage = ref(1);
+const historyPageSize = ref(20);
+const historyTotal = ref(0);
+let historyRequestSeq = 0;
 const productionTasks = ref([]);
 const failedJobs = ref([]);
 const failedJobTableRef = ref(null);
@@ -961,14 +987,23 @@ const executeDepreciation = async () => {
 };
 
 // 加载生产任务列表
-const loadProductionTasks = async () => {
+const loadProductionTasks = async (keyword = '') => {
+  const requestSeq = ++productionTaskRequestSeq;
+  productionTasksLoading.value = true;
   try {
+    const trimmedKeyword = typeof keyword === 'string' ? keyword.trim() : '';
     const response = await productionApi.getProductionTasks({
-      status: 'completed', pageSize: 50, page: 1,
+      status: 'completed',
+      allYears: '1',
+      keyword: trimmedKeyword || undefined,
+      pageSize: 50,
+      page: 1,
     });
+    if (requestSeq !== productionTaskRequestSeq) return;
     const responseData = response?.data;
     const taskList =
       responseData?.items || responseData?.list || (Array.isArray(responseData) ? responseData : []);
+    productionTasksTotal.value = Number(responseData?.total ?? taskList.length) || 0;
 
     if (Array.isArray(taskList) && taskList.length > 0) {
       productionTasks.value = taskList.map((task) => ({
@@ -980,12 +1015,30 @@ const loadProductionTasks = async () => {
       }));
     } else {
       productionTasks.value = [];
-      ElMessage.info('暂无已完成的生产任务');
+      if (!trimmedKeyword) {
+        ElMessage.info('暂无已完成的生产任务');
+      }
     }
   } catch (error) {
+    if (requestSeq !== productionTaskRequestSeq) return;
     console.error('加载生产任务失败:', error);
     ElMessage.warning('加载生产任务失败，可能没有已完成的任务');
     productionTasks.value = [];
+    productionTasksTotal.value = 0;
+  } finally {
+    if (requestSeq === productionTaskRequestSeq) {
+      productionTasksLoading.value = false;
+    }
+  }
+};
+
+const searchProductionTasks = (query) => {
+  loadProductionTasks(query);
+};
+
+const handleProductionSelectFocus = () => {
+  if (!productionTasks.value.length) {
+    loadProductionTasks();
   }
 };
 
@@ -1097,10 +1150,11 @@ const executeFinanceYearEnd = async () => {
       { confirmButtonText: '确定', cancelButtonText: '取消', type: 'warning' }
     );
     const response = await financeApi.automation.executeFinanceYearEnd(year);
-    if (response?.data) {
-      ElMessage.success(response.data.message || '年度结转执行成功！');
+    if (response?.success === true || response?.data) {
+      const msg = response._message || response.data?.message || '年度结转执行成功！';
+      ElMessage.success(msg);
       financeYearStatus.value.isTransferred = true;
-      addToHistory('financeYearEnd', `${yearEndForm.year}年度`, 'success', response.data.message);
+      addToHistory('financeYearEnd', `${yearEndForm.year}年度`, 'success', msg);
       await loadYearEndStatus();
     } else {
       ElMessage.error('年度结转执行失败');
@@ -1136,9 +1190,10 @@ const reverseFinanceYearEnd = async () => {
       { confirmButtonText: '确定冲回', cancelButtonText: '取消', type: 'warning' }
     );
     const response = await financeApi.automation.reverseFinanceYearEnd(year, `${year}年度结转受控反冲`);
-    if (response?.data) {
-      ElMessage.success(response.data.message || '年度结转已冲回');
-      addToHistory('financeYearEnd', `${year}年度`, 'success', response.data.message || '年度结转已冲回');
+    if (response?.success === true || response?.data) {
+      const msg = response._message || response.data?.message || '年度结转已冲回';
+      ElMessage.success(msg);
+      addToHistory('financeYearEnd', `${year}年度`, 'success', msg);
       await loadYearEndStatus();
     }
   } catch (error) {
@@ -1194,9 +1249,10 @@ const executeInventoryYearEnd = async () => {
       return;
     }
     const response = await inventoryApi.executeYearEnd({ year });
-    if (response?.data) {
-      ElMessage.success(response.data.message || '库存结存执行成功！');
-      addToHistory('inventoryYearEnd', `${inventoryYearEndForm.year}年度`, 'success', response.data.message);
+    if (response?.success === true || response?.data) {
+      const msg = response._message || response.data?.message || '库存结存执行成功！';
+      ElMessage.success(msg);
+      addToHistory('inventoryYearEnd', `${inventoryYearEndForm.year}年度`, 'success', msg);
       await loadInventoryYearEndStatus();
     } else {
       ElMessage.error('库存结存执行失败');
@@ -1226,8 +1282,8 @@ const freezeInventoryYearEnd = async () => {
       { confirmButtonText: '确定冻结', cancelButtonText: '取消', type: 'warning' }
     );
     const response = await inventoryApi.freezeYearEnd({ year });
-    if (response?.data) {
-      ElMessage.success(response.data.message || '结存冻结成功！');
+    if (response?.success === true || response?.data) {
+      ElMessage.success(response._message || response.data?.message || '结存冻结成功！');
       inventoryYearStatus.value.isFrozen = true;
       addToHistory('inventoryYearFreeze', `${inventoryYearEndForm.year}年度`, 'success', '结存已冻结');
       await loadInventoryYearEndStatus();
@@ -1246,17 +1302,39 @@ const freezeInventoryYearEnd = async () => {
 
 // 刷新执行历史
 const refreshHistory = async () => {
+  const requestSeq = ++historyRequestSeq;
+  historyLoading.value = true;
   try {
-    const response = await financeApi.automation.getHistory({ page: 1, pageSize: 50 });
-    if (response?.data?.items) {
-      executionHistory.value = response.data.items.map((item) => ({
-        ...item,
-        executedAt: item.executedAt ? new Date(item.executedAt).toLocaleString() : '',
-      }));
-    }
+    const response = await financeApi.automation.getHistory({
+      page: historyPage.value,
+      pageSize: historyPageSize.value,
+    });
+    if (requestSeq !== historyRequestSeq) return;
+    const items = response?.data?.items || response?.data?.list || [];
+    executionHistory.value = items.map((item) => ({
+      ...item,
+      executedAt: item.executedAt ? new Date(item.executedAt).toLocaleString() : '',
+    }));
+    historyTotal.value = Number(response?.data?.total ?? items.length) || 0;
   } catch (error) {
+    if (requestSeq !== historyRequestSeq) return;
     console.error('获取执行历史失败:', error);
+  } finally {
+    if (requestSeq === historyRequestSeq) {
+      historyLoading.value = false;
+    }
   }
+};
+
+const handleHistorySizeChange = (size) => {
+  historyPageSize.value = size;
+  historyPage.value = 1;
+  refreshHistory();
+};
+
+const handleHistoryCurrentChange = (page) => {
+  historyPage.value = page;
+  refreshHistory();
 };
 
 const loadPeriodYears = async () => {

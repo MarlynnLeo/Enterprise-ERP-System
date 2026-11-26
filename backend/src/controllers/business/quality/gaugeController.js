@@ -13,6 +13,7 @@ const CodeGeneratorService = require('../../../services/business/CodeGeneratorSe
 const { parsePagination, appendPaginationSQL } = require('../../../utils/safePagination');
 const { mapKeysToSnake } = require('../../../utils/fieldMap');
 const { createRecordWriter } = require('../../../utils/recordWriter');
+const { addDaysToDateString } = require('../../../utils/dateUtils');
 
 const GAUGE_FIELDS = [
   'gauge_no',
@@ -109,6 +110,15 @@ const gaugeController = {
       );
       const total = (countResult.rows && countResult.rows[0]?.total) || 0;
 
+      const statsResult = await db.query(
+        `SELECT COUNT(*) as total,
+                COUNT(CASE WHEN status = 'in_use' THEN 1 END) as in_use,
+                COUNT(CASE WHEN next_calibration_date IS NOT NULL AND DATEDIFF(next_calibration_date, CURDATE()) < 0 AND status != 'scrapped' THEN 1 END) as overdue,
+                COUNT(CASE WHEN next_calibration_date IS NOT NULL AND DATEDIFF(next_calibration_date, CURDATE()) >= 0 AND DATEDIFF(next_calibration_date, CURDATE()) <= 30 AND status != 'scrapped' THEN 1 END) as due_soon
+         FROM gauges`
+      );
+      const statsRow = (statsResult.rows && statsResult.rows[0]) || {};
+
       const result = await db.query(
         appendPaginationSQL(
           `
@@ -130,7 +140,15 @@ const gaugeController = {
         parseInt(total),
         pagination.page,
         pagination.pageSize,
-        '获取量具列表成功'
+        '获取量具列表成功',
+        {
+          statistics: {
+            total: Number(statsRow.total) || 0,
+            inUse: Number(statsRow.in_use) || 0,
+            overdue: Number(statsRow.overdue) || 0,
+            dueSoon: Number(statsRow.due_soon) || 0,
+          },
+        }
       );
     } catch (error) {
       logger.error('获取量具列表失败:', error);
@@ -189,9 +207,10 @@ const gaugeController = {
 
       // 计算下次校准日期
       if (data.last_calibration_date && data.calibration_cycle_days) {
-        const lastCal = new Date(data.last_calibration_date);
-        lastCal.setDate(lastCal.getDate() + parseInt(data.calibration_cycle_days));
-        data.next_calibration_date = lastCal.toISOString().split('T')[0];
+        data.next_calibration_date = addDaysToDateString(
+          data.last_calibration_date,
+          parseInt(data.calibration_cycle_days, 10)
+        );
       }
 
       const result = await insertRecord('gauges', data, GAUGE_FIELDS);
@@ -218,9 +237,10 @@ const gaugeController = {
 
       // 重新计算下次校准日期
       if (data.last_calibration_date && data.calibration_cycle_days) {
-        const lastCal = new Date(data.last_calibration_date);
-        lastCal.setDate(lastCal.getDate() + parseInt(data.calibration_cycle_days));
-        data.next_calibration_date = lastCal.toISOString().split('T')[0];
+        data.next_calibration_date = addDaysToDateString(
+          data.last_calibration_date,
+          parseInt(data.calibration_cycle_days, 10)
+        );
       }
 
       delete data.id; // 防止覆盖主键
@@ -274,14 +294,15 @@ const gaugeController = {
    */
   async getCalibrationRecords(req, res) {
     try {
+      const q = req.query || {};
       const {
         page = 1,
         pageSize = 20,
-        gauge_id,
         result: calResult,
         startDate,
         endDate,
-      } = req.query;
+      } = q;
+      const gauge_id = q.gauge_id ?? q.gaugeId;
       const pagination = parsePagination(page, pageSize, {
         defaultPageSize: 20,
         maxPageSize: 100,
@@ -400,9 +421,10 @@ const gaugeController = {
       // 计算下次到期日期
       const gaugeData = gauges[0];
       if (!data.next_due_date && gaugeData.calibration_cycle_days) {
-        const calDate = new Date(`${data.calibration_date}T00:00:00Z`);
-        calDate.setUTCDate(calDate.getUTCDate() + Number(gaugeData.calibration_cycle_days));
-        data.next_due_date = calDate.toISOString().split('T')[0];
+        data.next_due_date = addDaysToDateString(
+          data.calibration_date,
+          Number(gaugeData.calibration_cycle_days)
+        );
       }
 
       const result = await insertRecord(

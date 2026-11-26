@@ -102,6 +102,18 @@ export const inventoryApi = {
     return api.put(`/inventory/inbound/status/${id}`, { newStatus })
   },
 
+  deleteInbound(id) {
+    return api.delete(`/inventory/inbound/${id}`)
+  },
+
+  getTaskReleaseSources(taskId) {
+    return api.get(`/inventory/task/${taskId}/release-sources`)
+  },
+
+  getTaskMaterialIssueRecords(taskId, params) {
+    return api.get(`/inventory/task/${taskId}/material-issues`, { params })
+  },
+
   // 库存调拨
   getTransferList(params) {
     return api.get('/inventory/transfer', { params })
@@ -182,12 +194,12 @@ export const inventoryApi = {
     return api.get('/inventory/transactions', { params })
   },
 
-  getTransactionStats() {
-    return api.get('/inventory/transactions/stats')
+  getTransactionStats(params) {
+    return api.get('/inventory/transactions/stats', { params })
   },
 
   exportTransactionReport(params) {
-    return api.get('/inventory/transactions/export', { params })
+    return api.get('/inventory/transactions/export', { params, responseType: 'blob' })
   },
 
   // 库存报表
@@ -196,7 +208,7 @@ export const inventoryApi = {
   },
 
   exportInventoryReport(params) {
-    return api.get('/inventory/report/export', { params })
+    return api.get('/inventory/report/export', { params, responseType: 'blob' })
   },
 
   getInventoryLedger(params) {
@@ -205,7 +217,7 @@ export const inventoryApi = {
 
   // 导出功能
   exportStocks(data) {
-    return api.post('/inventory/stock/export', data)
+    return api.post('/inventory/stock/export', data, { responseType: 'blob' })
   },
 
   // 获取库位列表

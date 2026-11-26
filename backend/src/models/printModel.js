@@ -75,15 +75,15 @@ const printModel = {
         data.name,
         data.default_paper_size || 'A4',
         data.default_orientation || 'portrait',
-        data.default_margin_top || 10,
-        data.default_margin_right || 10,
-        data.default_margin_bottom || 10,
-        data.default_margin_left || 10,
-        data.header_content || null,
-        data.footer_content || null,
-        data.company_logo || null,
+        data.default_margin_top ?? 10,
+        data.default_margin_right ?? 10,
+        data.default_margin_bottom ?? 10,
+        data.default_margin_left ?? 10,
+        data.header_content ?? null,
+        data.footer_content ?? null,
+        data.company_logo ?? null,
         data.status !== undefined ? data.status : 1,
-        data.created_by || null,
+        data.created_by ?? null,
       ]
     );
     return { id: result.insertId, ...data };
@@ -104,20 +104,20 @@ const printModel = {
         company_logo = ?,
         status = ?,
         updated_by = ?
-      WHERE id = ?`,
+      WHERE id = ? AND deleted_at IS NULL`,
       [
-        data.name,
-        data.default_paper_size,
-        data.default_orientation,
-        data.default_margin_top,
-        data.default_margin_right,
-        data.default_margin_bottom,
-        data.default_margin_left,
-        data.header_content,
-        data.footer_content,
-        data.company_logo,
-        data.status,
-        data.updated_by,
+        data.name ?? null,
+        data.default_paper_size ?? 'A4',
+        data.default_orientation ?? 'portrait',
+        data.default_margin_top ?? 10,
+        data.default_margin_right ?? 10,
+        data.default_margin_bottom ?? 10,
+        data.default_margin_left ?? 10,
+        data.header_content ?? null,
+        data.footer_content ?? null,
+        data.company_logo ?? null,
+        data.status !== undefined ? data.status : 1,
+        data.updated_by ?? null,
         id,
       ]
     );
@@ -218,8 +218,9 @@ const printModel = {
     try {
       await connection.beginTransaction();
 
+      const isDefaultFlag = data.is_default === true || Number(data.is_default) === 1 ? 1 : 0;
       // 如果设置为默认模板，先将同类型的其他模板设置为非默认
-      if (data.is_default === 1) {
+      if (isDefaultFlag === 1) {
         await connection.execute(
           'UPDATE print_templates SET is_default = 0 WHERE module = ? AND template_type = ? AND deleted_at IS NULL',
           [data.module, data.template_type]
@@ -240,13 +241,13 @@ const printModel = {
           data.content,
           data.paper_size || 'A4',
           data.orientation || 'portrait',
-          data.margin_top || 10,
-          data.margin_right || 10,
-          data.margin_bottom || 10,
-          data.margin_left || 10,
-          data.is_default || 0,
+          data.margin_top ?? 10,
+          data.margin_right ?? 10,
+          data.margin_bottom ?? 10,
+          data.margin_left ?? 10,
+          isDefaultFlag,
           data.status !== undefined ? data.status : 1,
-          data.created_by || null,
+          data.created_by ?? null,
         ]
       );
 
@@ -265,8 +266,9 @@ const printModel = {
     try {
       await connection.beginTransaction();
 
+      const isDefaultFlag = data.is_default === true || Number(data.is_default) === 1 ? 1 : 0;
       // 如果设置为默认模板，先将同类型的其他模板设置为非默认
-      if (data.is_default === 1) {
+      if (isDefaultFlag === 1) {
         await connection.execute(
           'UPDATE print_templates SET is_default = 0 WHERE module = ? AND template_type = ? AND id <> ? AND deleted_at IS NULL',
           [data.module, data.template_type, id]
@@ -290,21 +292,21 @@ const printModel = {
           status = ?,
           updated_by = ?,
           updated_at = NOW()
-        WHERE id = ?`,
+        WHERE id = ? AND deleted_at IS NULL`,
         [
-          data.name,
-          data.module,
-          data.template_type,
-          data.content,
-          data.paper_size,
-          data.orientation,
-          data.margin_top,
-          data.margin_right,
-          data.margin_bottom,
-          data.margin_left,
-          data.is_default,
-          data.status,
-          data.updated_by,
+          data.name ?? null,
+          data.module ?? null,
+          data.template_type ?? null,
+          data.content ?? null,
+          data.paper_size ?? 'A4',
+          data.orientation ?? 'portrait',
+          data.margin_top ?? 10,
+          data.margin_right ?? 10,
+          data.margin_bottom ?? 10,
+          data.margin_left ?? 10,
+          isDefaultFlag,
+          data.status !== undefined ? data.status : 1,
+          data.updated_by ?? null,
           id,
         ]
       );

@@ -48,12 +48,13 @@ const open = async () => {
   wrapper = shallowMount(Entries, { global: { directives: { permission() {}, loading() {} }, stubs: {
     PageHeader: true,
     FinanceQueryCard: { name: 'FinanceQueryCard', props: ['model'], emits: ['search', 'reset'], template: '<div />' },
+    BatchActionBar: { name: 'BatchActionBar', props: ['rows', 'actions', 'refresh', 'loading'], template: '<div class="batch-action-bar"><slot :busy="false" /></div>' },
     EmptyState: true, EntryVoucherSheet: false,
     AppDialog: { name: 'AppDialog', props: ['modelValue', 'title', 'loading'], emits: ['update:modelValue'], template: '<section v-if="modelValue" :data-dialog="title"><slot name="header" /><slot /></section>' },
     ElAlert: { props: ['title'], template: '<aside>{{ title }}<slot /></aside>' },
     ElButton: { props: ['disabled'], emits: ['click'], template: '<button :disabled="disabled" @click="$emit(\'click\')"><slot /></button>' },
     ElCard: { template: '<section><slot /></section>' },
-    ElTable: { name: 'ElTable', props: ['data'], emits: ['row-click', 'row-dblclick'], template: '<div><slot /></div>' },
+    ElTable: { name: 'ElTable', props: ['data'], emits: ['row-click', 'row-dblclick', 'selection-change'], template: '<div><slot /></div>' },
     ElTableColumn: true,
     ElPagination: { name: 'ElPagination', props: ['total', 'currentPage', 'pageSize'], emits: ['current-change', 'size-change'], template: '<div />' },
     ElInput: true, ElFormItem: true, ElDatePicker: true, ElOption: true,
@@ -395,4 +396,27 @@ test.each(['search', 'refresh'])('%s clears the selected line as soon as reloadi
   await flushPromises()
   expect(grid().props('data')).toHaveLength(2)
   expect(button('查看凭证').attributes('disabled')).toBeDefined()
+})
+
+test('search sends trimmed search param for voucher numbers and counts checked lines by distinct voucher', async () => {
+  state.api.getEntries.mockResolvedValue({ data: { entries: [voucher(11), voucher(12)], pagination: { total: 2 } } })
+  await open()
+  wrapper.vm.searchForm.entryNumber = ' 付-11 '
+  wrapper.findComponent({ name: 'FinanceQueryCard' }).vm.$emit('search')
+  await flushPromises()
+  const searchParams = state.api.getEntries.mock.calls.at(-1)[0]
+  expect(searchParams.search).toBe('付-11')
+  expect(searchParams.entryNumber).toBeUndefined()
+
+  const rows = grid().props('data')
+  grid().vm.$emit('selection-change', [rows[0], rows[1]])
+  await flushPromises()
+  expect(button('查看凭证').attributes('disabled')).toBeUndefined()
+  expect(wrapper.find('.batch-action-bar').attributes('style')).toContain('display: none')
+
+  grid().vm.$emit('selection-change', [rows[0], rows[1], rows[2]])
+  await flushPromises()
+  expect(button('查看凭证')).toBeUndefined()
+  expect(wrapper.find('.batch-action-bar').attributes('style') || '').not.toContain('display: none')
+  expect(wrapper.find('.batch-action-bar').text()).toContain('已勾选 2 张凭证（3 条分录）')
 })

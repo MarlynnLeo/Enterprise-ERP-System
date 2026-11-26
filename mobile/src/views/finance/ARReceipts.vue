@@ -25,6 +25,8 @@
   import { useAuthStore } from '@/stores/auth'
   import { financeCurrency, formatFinanceMoney } from '@/utils/financeCurrency'
 
+  defineOptions({ name: 'FinanceARReceipts' })
+
   const router = useRouter()
   const auth = useAuthStore()
   const openCreate = () => {

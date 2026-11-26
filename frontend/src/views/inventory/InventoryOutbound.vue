@@ -42,8 +42,18 @@
         </el-form-item>
 
         <el-form-item label="状态">
-          <el-select v-model="statusFilter" placeholder="状态" clearable>
+          <el-select v-model="statusFilter" placeholder="单据状态" clearable>
             <el-option v-for="item in statusOptions" :key="item.value" :label="item.label" :value="item.value" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="出库类型">
+          <el-select v-model="outboundTypeFilter" placeholder="全部类型" clearable>
+            <el-option v-for="item in outboundTypeOptions" :key="item.value" :label="item.label" :value="item.value" />
+          </el-select>
+        </el-form-item>
+        <el-form-item v-if="authStore.canViewInventoryApproval" label="财务审核">
+          <el-select v-model="financeStatusFilter" placeholder="全部审核状态" clearable>
+            <el-option v-for="item in financeStatusOptions" :key="item.value" :label="item.label" :value="item.value" />
           </el-select>
         </el-form-item>
         <el-form-item label="时间范围">
@@ -120,28 +130,18 @@
           </template>
         </el-table-column>
 
-        <el-table-column prop="status" label="状态" column-key="status" :width="outboundColumnWidths.status"
+        <el-table-column prop="status" label="状态" column-key="status" :width="outboundColumnWidths.status" min-width="96"
           align="center" header-align="center" class-name="content-fit-column" header-class-name="content-fit-column">
           <template #default="scope">
-            <el-tag :type="getStatusType(scope.row.status)">
-              {{ getStatusText(scope.row.status) }}
+            <el-tag :type="getSingleStatusDisplay(scope.row).type">
+              {{ getSingleStatusDisplay(scope.row).text }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column v-if="authStore.canViewInventoryApproval" prop="financeStatus" label="审核状态" min-width="110" align="center">
+        <el-table-column label="出库类型" column-key="type" min-width="92"
+          align="center" header-align="center" show-overflow-tooltip>
           <template #default="scope">
-            <el-tag v-if="scope.row.financeStatus" :type="getOutboundStatusDisplay(scope.row).type">
-              {{ getOutboundStatusDisplay(scope.row).text }}
-            </el-tag>
-            <span v-else>-</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="类型" column-key="type" :width="outboundColumnWidths.type"
-          align="center" header-align="center" class-name="content-fit-column" header-class-name="content-fit-column">
-          <template #default="scope">
-            <el-tag size="small" :type="getOutboundTypeTag(scope.row)">
-              {{ getOutboundTypeText(scope.row) }}
-            </el-tag>
+            <span class="outbound-type-label">{{ getOutboundTypeText(scope.row) }}</span>
           </template>
         </el-table-column>
         <el-table-column prop="firstItemQuantity" label="首项数量" width="90" show-overflow-tooltip>
@@ -163,13 +163,6 @@
         <el-table-column prop="createdAtFormatted" label="创建时间" min-width="110" show-overflow-tooltip>
           <template #default="scope">
             {{ formatDate(scope.row.createdAt) }}
-          </template>
-        </el-table-column>
-        <el-table-column label="倒计时" min-width="100" show-overflow-tooltip>
-          <template #default="scope">
-            <el-tag :type="getCountdownType(scope.row.outboundDate, scope.row.status)" size="small">
-              {{ getCountdownText(scope.row.outboundDate, scope.row.status) }}
-            </el-tag>
           </template>
         </el-table-column>
         <el-table-column prop="remarks" label="备注" min-width="200" show-overflow-tooltip></el-table-column>
@@ -464,6 +457,11 @@
             {{ getStatusText(currentOutbound.status) }}
           </el-tag>
         </el-descriptions-item>
+        <el-descriptions-item v-if="authStore.canViewInventoryApproval && currentOutbound.financeStatus" label="财务审核">
+          <el-tag size="small" :type="getOutboundStatusDisplay(currentOutbound).type">
+            {{ getOutboundStatusDisplay(currentOutbound).text }}
+          </el-tag>
+        </el-descriptions-item>
         <el-descriptions-item label="操作人">{{ currentOutbound.operatorName || currentOutbound.operator
           }}</el-descriptions-item>
         <el-descriptions-item label="生产计划" v-if="currentOutbound.productionTaskCode || currentOutbound.productionPlanCode">
@@ -545,41 +543,6 @@
         </div>
       </template>
     </AppDialog>
-
-    <!-- 选择物料对话框 -->
-    <AppDialog
-      v-model="materialDialogVisible"
-      :loading="loadingMaterials"
-      title="选择物料"
-      mode="form"
-      wide
-    >
-      <div class="material-search">
-        <el-input v-model="materialSearchKeyword" placeholder="搜索物料编码/名称" @keyup.enter="searchMaterialsInDialog">
-          <template #append>
-            <el-button @click="searchMaterialsInDialog" aria-label="搜索物料">
-              <el-icon>
-                <SearchIcon />
-              </el-icon>
-            </el-button>
-          </template>
-        </el-input>
-      </div>
-
-      <el-table :data="materialList" border class="w-full" height="400px" @row-click="handleSelectMaterial"
-        :aria-busy="loadingMaterials">
-        <el-table-column prop="code" label="物料编码" width="120" />
-        <el-table-column prop="name" label="物料名称" />
-        <el-table-column prop="specification" label="规格" width="240" />
-        <el-table-column prop="unitName" label="单位" width="80" />
-        <el-table-column label="默认库位" width="120">
-          <template #default="scope">
-            <span>{{ scope.row.locationName || '' }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column prop="stockQuantity" label="库存数量" width="100" />
-      </el-table>
-        </AppDialog>
 
     <!-- 打印预览对话框 -->
     <AppDialog
@@ -663,7 +626,7 @@
           <span>已选中 <strong>{{ selectedOutbounds.length }}</strong> 个出库单</span>
         </div>
         <div class="batch-buttons">
-          <el-button type="primary" v-permission="'inventory:outbound:view'" @click="handleBatchPrint">
+          <el-button type="primary" v-permission="'inventory:outbound:view'" :loading="batchPrinting" @click="handleBatchPrint">
             <el-icon>
               <Printer />
             </el-icon> 批量打印
@@ -699,7 +662,6 @@ import { handleTableRowView } from '@/utils/tableRowView'
 import { useListDetailNavigation } from '@/composables/useListDetailNavigation'
 import { useTableColumnWidths } from '@/composables/useTableColumnWidths'
 import {
-  Search as SearchIcon,
   Plus,
   Printer,
   Select as SelectIcon,
@@ -729,13 +691,15 @@ import { useDictionaryStore } from '@/stores/dictionary'
 import { usePageRequestScope } from '@/composables/usePageRequestScope'
 import InventoryApprovalPanel from '@/components/inventory/InventoryApprovalPanel.vue'
 import InventoryBatchApproval from '@/components/inventory/InventoryBatchApproval.vue'
-import { getOutboundDisplayStatus as resolveOutboundDisplayStatus } from '@/utils/inventory/outboundDisplayStatus'
+import {
+  getOutboundDisplayStatus as resolveOutboundDisplayStatus,
+  getOutboundSingleStatus
+} from '@/utils/inventory/outboundDisplayStatus'
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import { loadLocationOptions } from '@/utils/optionLoaders'
 export default {
   name: 'InventoryOutbound',
   components: {
-    SearchIcon,
     Plus,
     Printer,
     SelectIcon,
@@ -781,17 +745,43 @@ export default {
     const currentPage = ref(1)
     const pageSize = ref(getThemeDefaultPageSize(10))
     const total = ref(0) // 确保是数字类型
-    const searchForm = reactive({ materialName: '', outboundNo: '', locationId: '', status: '', productionGroupId: '', dateRange: [] })
+    const searchForm = reactive({
+      materialName: '',
+      outboundNo: '',
+      locationId: '',
+      status: '',
+      outboundType: '',
+      financeStatus: '',
+      productionGroupId: '',
+      dateRange: []
+    })
     const searchKeyword = toRef(searchForm, 'materialName')
     const statusFilter = toRef(searchForm, 'status')
+    const outboundTypeFilter = toRef(searchForm, 'outboundType')
+    const financeStatusFilter = toRef(searchForm, 'financeStatus')
     const productionGroupFilter = toRef(searchForm, 'productionGroupId')
     const dateRange = toRef(searchForm, 'dateRange')
+
+    const outboundTypeOptions = [
+      { value: 'manual', label: '手工出库' },
+      { value: 'sales', label: '销售出库' },
+      { value: 'production', label: '生产出库' },
+      { value: 'bom_issue', label: '生产领料' },
+      { value: 'outsourced', label: '委外出库' }
+    ]
+    const financeStatusOptions = [
+      { value: 'pending', label: '待财审' },
+      { value: 'approved', label: '财审已审' },
+      { value: 'rejected', label: '财审驳回' },
+      { value: 'reversed', label: '财审反审' }
+    ]
     const locations = ref([])
     const productionGroupList = ref([])
     const tableHeight = ref('500px')
     const cancellingOutboundId = ref(null)
     const updatingOutboundId = ref(null)
     const deletingOutboundId = ref(null)
+    const batchPrinting = ref(false)
 
     const statusOptions = computed(() => {
       const configured = dictionaryStore.getOptions('inbound_outbound_status')
@@ -815,7 +805,7 @@ export default {
     // 批量选择相关
     const outboundTableRef = ref(null)
     const outboundColumnWidths = useTableColumnWidths(outboundTableRef, {
-      status: undefined, type: undefined, operations: 420,
+      status: undefined, operations: 420,
     })
     const selectedOutbounds = ref([])
 
@@ -846,12 +836,6 @@ export default {
       remarks: '',
       items: []
     })
-
-    // 选择物料相关
-    const materialDialogVisible = ref(false)
-    const materialSearchKeyword = ref('')
-    const materialList = ref([])
-    const loadingMaterials = ref(false)
 
     // 打印相关
     const printDialogVisible = ref(false)
@@ -942,42 +926,13 @@ export default {
     const getOutboundTypeTag = (rowOrType) =>
       getInventoryTransactionTypeColor(resolveOutboundTransactionType(rowOrType)) || 'info'
 
-    // 倒计时核心计算（单一职责，消除重复日期计算）
-    const _calcCountdown = (outboundDate, status) => {
-      if (status === 'completed') return { diffDays: null, terminal: 'completed' }
-      if (status === 'reversed') return { diffDays: null, terminal: 'reversed' }
-      if (status === 'cancelled') return { diffDays: null, terminal: 'cancelled' }
-      if (!outboundDate) return { diffDays: null, terminal: 'unset' }
-
-      const today = new Date()
-      const outbound = new Date(outboundDate)
-      today.setHours(0, 0, 0, 0)
-      outbound.setHours(0, 0, 0, 0)
-      return { diffDays: Math.ceil((outbound - today) / (1000 * 60 * 60 * 24)), terminal: null }
-    }
-
-    // 倒计时文本
-    const getCountdownText = (outboundDate, status) => {
-      const { diffDays, terminal } = _calcCountdown(outboundDate, status)
-      if (terminal === 'completed') return '已完成'
-      if (terminal === 'reversed') return '已冲销'
-      if (terminal === 'cancelled') return '已取消'
-      if (terminal === 'unset') return '未设置'
-      if (diffDays < 0) return `逾${Math.abs(diffDays)}天`
-      if (diffDays === 0) return '今天'
-      if (diffDays === 1) return '明天'
-      return `剩${diffDays}天`
-    }
-
-    // 倒计时标签颜色
-    const getCountdownType = (outboundDate, status) => {
-      const { diffDays, terminal } = _calcCountdown(outboundDate, status)
-      if (terminal === 'completed') return 'success'
-      if (terminal === 'reversed' || terminal === 'cancelled' || terminal === 'unset') return 'info'
-      if (diffDays < 0) return 'danger'
-      if (diffDays <= 3) return 'warning'
-      return 'success'
-    }
+    // 列表单列单状态展示：同一行只显示 1 个状态标签
+    const getSingleStatusDisplay = (row) =>
+      getOutboundSingleStatus(
+        row,
+        (status) => ({ text: getStatusText(status), type: getStatusType(status) }),
+        authStore.canViewInventoryApproval
+      )
 
     // 加载生产任务列表
     const loadProductionPlans = async () => {
@@ -1035,100 +990,6 @@ export default {
       ]
     }
 
-    // 搜索物料（对话框中的搜索）
-    const searchMaterialsInDialog = async () => {
-      loadingMaterials.value = true
-      try {
-        const params = {
-          keyword: materialSearchKeyword.value,
-          include_stock: true,  // 添加参数，确保返回库存信息
-          include_location: true  // 包含物料的默认库位信息
-        }
-
-        const res = await inventoryApi.getMaterialsWithStock(params)
-
-        // 确保每个物料都有正确的库存数量和ID，以及默认库位信息（纯 camel）
-        materialList.value = res.data.map(item => {
-          const materialId = item.id || item.materialId
-          const stockQuantity = item.stockQuantity !== undefined
-            ? parseFloat(item.stockQuantity)
-            : (item.quantity !== undefined ? parseFloat(item.quantity) : 0)
-
-          return {
-            ...item,
-            id: materialId,
-            materialId,
-            stockQuantity,
-            unitName: item.unitName,
-            unitId: item.unitId,
-            locationId: item.locationId,
-            locationName: item.locationName,
-            specification: item.specification || item.specs || ''
-          }
-        })
-      } catch (error) {
-        console.error('搜索物料失败:', error)
-        ElMessage.error('搜索物料失败')
-      } finally {
-        loadingMaterials.value = false
-      }
-    }
-
-    // 选择物料
-    const handleSelectMaterial = async (row) => {
-      const materialId = row.id || row.materialId
-
-      // 检查是否已添加
-      const existingIndex = outboundForm.items.findIndex(item => item.materialId === materialId)
-      if (existingIndex !== -1) {
-        ElMessage.warning('该物料已添加')
-        return
-      }
-
-      const defaultLocationId = row.locationId
-      if (!defaultLocationId) {
-        ElMessage.warning('该物料没有设置默认库位，无法获取库存信息')
-        return
-      }
-
-      // 先使用行数据中的库存量作为默认值
-      let stockQuantity = row.stockQuantity !== undefined
-        ? parseFloat(row.stockQuantity)
-        : (row.quantity !== undefined ? parseFloat(row.quantity) : 0)
-
-      // 尝试从Lean API获取最新库存
-      try {
-        const stockRes = await inventoryApi.getMaterialStock(materialId, defaultLocationId)
-        if (stockRes?.data) {
-          stockQuantity = (stockRes.data.quantity !== undefined && stockRes.data.quantity !== null)
-            ? parseFloat(stockRes.data.quantity)
-            : (stockRes.data.stockQuantity !== undefined && stockRes.data.stockQuantity !== null)
-              ? parseFloat(stockRes.data.stockQuantity)
-              : stockQuantity
-        }
-      } catch (error) {
-        console.error('获取物料库存失败，使用列表数据:', error)
-      }
-
-      // 统一推送物料（纯 camel）
-      outboundForm.items.push({
-        materialId,
-        materialCode: row.code,
-        materialName: row.name,
-        specification: row.specification || row.specs || '',
-        unitId: row.unitId,
-        unitName: row.unitName,
-        stockQuantity,
-        quantity: Math.min(1, stockQuantity),
-        locationId: defaultLocationId,
-        locationName: row.locationName,
-        isFromPlan: false
-      })
-
-      ElMessage.success(`物料添加成功${row.locationName ? '，将从 ' + row.locationName + ' 出库' : ''}`)
-      materialDialogVisible.value = false
-    }
-
     // 处理搜索
     const handleSearch = () => {
       currentPage.value = 1
@@ -1137,7 +998,16 @@ export default {
 
     // 重置搜索
     const handleResetSearch = () => {
-      Object.assign(searchForm, { materialName: '', outboundNo: '', locationId: '', status: '', productionGroupId: '', dateRange: [] })
+      Object.assign(searchForm, {
+        materialName: '',
+        outboundNo: '',
+        locationId: '',
+        status: '',
+        outboundType: '',
+        financeStatus: '',
+        productionGroupId: '',
+        dateRange: []
+      })
       currentPage.value = 1
       fetchOutboundList()
     }
@@ -1171,6 +1041,13 @@ export default {
           status: statusFilter.value,
           statusMode: 'business',
           productionGroupId: productionGroupFilter.value
+        }
+
+        if (outboundTypeFilter.value) {
+          params.outboundType = outboundTypeFilter.value
+        }
+        if (financeStatusFilter.value) {
+          params.financeStatus = financeStatusFilter.value
         }
 
         // 添加时间范围参数
@@ -1802,7 +1679,7 @@ export default {
     // 处理数量输入框回车
     const handleQuantityEnter = (index) => {
       // 如果是最后一行，添加新行
-      if (index === outboundForm.items.filter(item => !item.isFromPlan).length - 1) {
+      if (index === outboundForm.items.length - 1) {
         handleAddItem()
       } else {
         // 否则跳转到下一行的物料输入框
@@ -1824,7 +1701,7 @@ export default {
       }
 
       // 保留两位小数
-      row.quantity = Number(quantity.toFixed(2))
+      row.quantity = Number(quantity.toFixed(6))
 
       // 补发模式下只检查不能超过缺料数量
       if (dialogType.value === 'supplement') {
@@ -2183,14 +2060,22 @@ export default {
       }
     }
 
+    let productionPlanRequestSeq = 0
     // 处理生产任务变化
     const handleProductionPlanChange = async (taskId) => {
       if (dialogType.value === 'supplement' || submitting.value) return
       if (!taskId) {
+        productionPlanRequestSeq += 1
         outboundForm.items = []
         outboundForm.productionTaskId = null
         return
       }
+
+      const requestSeq = ++productionPlanRequestSeq
+      const isStalePlanRequest = () =>
+        requestSeq !== productionPlanRequestSeq ||
+        !dialogVisible.value ||
+        outboundForm.productionTaskId !== taskId
 
       // 设置生产任务ID
       outboundForm.productionTaskId = taskId
@@ -2214,8 +2099,11 @@ export default {
         let bomData, details
         try {
           bomData = await fetchBomData(selectedTask.productId)
+          if (isStalePlanRequest()) return
           details = await fetchBomDetails(bomData, selectedTask.productId, selectedTask.quantity)
+          if (isStalePlanRequest()) return
         } catch (error) {
+          if (isStalePlanRequest()) return
           ElMessage({
             message: getApiErrorMessage(error, '获取BOM信息失败'),
             type: 'warning',
@@ -2243,6 +2131,7 @@ export default {
           const materialsInfo = []
           for (const chunk of chunkArray(materialIds, BATCH_MATERIAL_QUERY_LIMIT)) {
             const materialInfoRes = await baseDataApi.getMaterialsByIds(chunk)
+            if (isStalePlanRequest()) return
             materialsInfo.push(...parseListData(materialInfoRes))
           }
           if (!materialsInfo.length) {
@@ -2262,6 +2151,7 @@ export default {
           if (stockQueries.length > 0) {
             for (const chunk of chunkArray(stockQueries, BATCH_STOCK_QUERY_LIMIT)) {
               const stockRes = await inventoryApi.getBatchMaterialStock(chunk)
+              if (isStalePlanRequest()) return
               stockResults.push(...(stockRes?.data || []))
             }
           }
@@ -2291,11 +2181,14 @@ export default {
           })
 
         } catch (error) {
+          if (isStalePlanRequest()) return
           console.error('批量获取物料信息和库存失败:', error)
           ElMessage.error('获取物料信息失败，请重试')
           outboundForm.items = []
           return
         }
+
+        if (isStalePlanRequest()) return
 
         // 更新出库单明细（纯 camel）
         outboundForm.items = details.map(detail => {
@@ -2351,6 +2244,7 @@ export default {
         }
 
       } catch (error) {
+        if (isStalePlanRequest()) return
         console.error('获取生产计划相关信息失败:', error)
         ElMessage.error(getApiErrorMessage(error, '获取生产计划相关信息失败'))
         outboundForm.items = []
@@ -2407,20 +2301,21 @@ export default {
 
     // 批量打印
     const handleBatchPrint = async () => {
+      if (batchPrinting.value) return
       if (selectedOutbounds.value.length === 0) {
         ElMessage.warning('请先选择要打印的出库单')
         return
       }
 
+      batchPrinting.value = true
       try {
         ElMessage.info('正在准备打印...')
 
-        // 收集所有出库单的详情
-        const outboundDetails = []
-        for (const outbound of selectedOutbounds.value) {
-          const res = await inventoryApi.getOutbound(outbound.id)
-          outboundDetails.push(parseResponseData(res, {}))
-        }
+        // 并发收集所有出库单的详情
+        const detailResponses = await Promise.all(
+          selectedOutbounds.value.map((outbound) => inventoryApi.getOutbound(outbound.id))
+        )
+        const outboundDetails = detailResponses.map((res) => parseResponseData(res, {}))
 
         // 合并物料
         const materialMap = new Map()
@@ -2477,6 +2372,8 @@ export default {
       } catch (error) {
         console.error('批量打印失败:', error)
         ElMessage.error('批量打印失败')
+      } finally {
+        batchPrinting.value = false
       }
     }
 
@@ -2488,7 +2385,6 @@ export default {
       getTooltipContent,
       handleTableRowView,
       // 图标组件
-      SearchIcon,
       Plus,
       Printer,
       SelectIcon,
@@ -2509,7 +2405,11 @@ export default {
       locations,
       searchKeyword,
       statusFilter,
+      outboundTypeFilter,
+      financeStatusFilter,
       statusOptions,
+      outboundTypeOptions,
+      financeStatusOptions,
       productionGroupFilter,
       dateRange,
       productionGroupList,
@@ -2525,16 +2425,13 @@ export default {
       currentOutbound,
       productionPlanOptions,
       selectedPlan,
-      materialDialogVisible,
-      materialSearchKeyword,
-      materialList,
-      loadingMaterials,
       printDialogVisible,
       printContent,
       printData,
       printLoading,
       handleSearch,
       handleResetSearch,
+      fetchOutboundList,
       handleSizeChange,
       handleCurrentChange,
       handleAdd,
@@ -2553,16 +2450,13 @@ export default {
       handlePrint,
       handlePrintDetail,
       printOutbound,
-      searchMaterialsInDialog,
-      handleSelectMaterial,
       formatDate,
       getStatusType,
       getStatusText,
       getOutboundStatusDisplay,
+      getSingleStatusDisplay,
       getOutboundTypeText,
       getOutboundTypeTag,
-      getCountdownText,
-      getCountdownType,
       tableHeight,
       handleProductionPlanChange,
       outboundStats,
@@ -2588,6 +2482,7 @@ export default {
       handleSelectionChange,
       clearSelection,
       handleBatchPrint,
+      batchPrinting,
       cancellingOutboundId,
       updatingOutboundId,
       authStore,
@@ -2703,5 +2598,10 @@ export default {
 /* 操作列样式 - 与采购申请页面保持一致 */
 .el-table .el-button+.el-button {
   margin-left: 8px;
+}
+
+.outbound-type-label {
+  color: var(--color-text-secondary);
+  font-size: 13px;
 }
 </style>

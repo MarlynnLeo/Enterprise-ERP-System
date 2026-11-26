@@ -189,8 +189,21 @@ const {
 
 exports.getSalesExchanges = async (req, res) => {
   try {
-    const { page = 1, pageSize = 10, search, startDate, endDate, status } = req.query;
-    const pagination = parsePagination(page, pageSize, { maxPageSize: 100, defaultPageSize: 10 });
+    const {
+      page = 1,
+      pageSize,
+      limit,
+      search: rawSearch,
+      keyword,
+      startDate,
+      endDate,
+      status,
+    } = req.query;
+    const search = rawSearch || keyword;
+    const pagination = parsePagination(page, pageSize ?? limit ?? 10, {
+      maxPageSize: 100,
+      defaultPageSize: 10,
+    });
 
     // 构建查询条件
     const ScopeGuard = require('../../../authorization/ScopeGuard');
@@ -462,7 +475,17 @@ exports.updateSalesExchange = async (req, res) => {
   try {
     const { id } = req.params;
     const body = mapKeysToSnake(req.body || {});
-    const statusOnly = Object.keys(body).length === 1 && body.status !== undefined;
+    if (body.status === undefined && body.new_status !== undefined) {
+      body.status = body.new_status;
+      delete body.new_status;
+    }
+    if (body.remarks === undefined && body.remark !== undefined) {
+      body.remarks = body.remark;
+      delete body.remark;
+    }
+    const statusOnly =
+      body.status !== undefined &&
+      Object.keys(body).every((k) => k === 'status' || k === 'remarks' || k === 'remark');
     connection = await db.pool.getConnection();
     const ScopeGuard = require('../../../authorization/ScopeGuard');
     if (
@@ -665,7 +688,18 @@ exports.deleteSalesExchange = async (req, res) => {
 // 更新换货单状态（前端 salesApi.updateExchangeStatus 对应接口）
 
 exports.updateExchangeStatus = (req, res) =>
-  exports.updateSalesExchange({ ...req, body: { status: req.body?.status } }, res);
+  exports.updateSalesExchange(
+    {
+      ...req,
+      body: {
+        status: req.body?.status ?? req.body?.newStatus,
+        ...(req.body?.remarks !== undefined || req.body?.remark !== undefined
+          ? { remarks: req.body?.remarks ?? req.body?.remark }
+          : {}),
+      },
+    },
+    res
+  );
 
 async function processExchangeInventory(connection, exchangeId, operator) {
   const [[exchange]] = await connection.query(
@@ -838,10 +872,24 @@ async function guardedSalesOrderFollowUp(salesOrderId, userInfo, outcome, expect
       suggestedStatus = 'shortage';
     }
 
-    await connection.execute(
-      'UPDATE sales_orders SET status = ?, updated_at = NOW() WHERE id = ? AND deleted_at IS NULL',
-      [suggestedStatus, salesOrderId]
-    );
+    if (suggestedStatus === 'ready_to_ship') {
+      await connection.execute(
+        `UPDATE sales_orders
+         SET status = ?,
+             is_locked = TRUE,
+             locked_at = COALESCE(locked_at, NOW()),
+             locked_by = COALESCE(locked_by, ?),
+             lock_reason = COALESCE(lock_reason, 'Auto reserved by fulfillment flow'),
+             updated_at = NOW()
+         WHERE id = ? AND deleted_at IS NULL`,
+        [suggestedStatus, userInfo.id || userInfo.userId || initial.record.created_by || null, salesOrderId]
+      );
+    } else {
+      await connection.execute(
+        'UPDATE sales_orders SET status = ?, updated_at = NOW() WHERE id = ? AND deleted_at IS NULL',
+        [suggestedStatus, salesOrderId]
+      );
+    }
     const saved = await readLockedFollowUpSnapshot(connection, salesOrderId);
     if (!saved.record || saved.record.status !== suggestedStatus) {
       throw new Error('备货后的销售订单状态读取失败，请重新读取订单');

@@ -157,7 +157,9 @@
 
       <!-- 主表格（彻底移除可见操作列） -->
       <div class="table-container">
+        <TableSkeleton v-if="pricing.loading.value && pricing.tableData.value.length === 0" />
         <el-table
+          v-show="!(pricing.loading.value && pricing.tableData.value.length === 0)"
           ref="pricingTableRef"
           :data="pricing.tableData.value"
           row-key="productId"
@@ -369,6 +371,7 @@
 
     <!-- BOM Preview Dialog -->
     <BomPreviewDialog
+      v-if="bomPreviewEverOpened"
       v-model="bom.bomVisible.value"
       :loading="bom.bomLoading.value"
       :data="bom.bomData.value"
@@ -380,6 +383,7 @@
 
     <!-- BOM Price Dialog -->
     <BomPriceDialog
+      v-if="bomPriceEverOpened"
       v-model="bom.bomPriceDialogVisible.value"
       :loading="bom.bomPriceLoading.value"
       :data="bom.bomPriceData.value"
@@ -389,6 +393,7 @@
 
     <!-- Price Adjust Dialog -->
     <PriceAdjustDialog
+      v-if="priceAdjustEverOpened"
       v-model="bom.priceAdjustDialogVisible.value"
       :form="bom.priceAdjustForm"
       :submitting="bom.priceAdjustSubmitting.value"
@@ -398,6 +403,7 @@
 
     <!-- Price History Dialog -->
     <PriceHistoryDialog
+      v-if="priceHistoryEverOpened"
       v-model="bom.priceHistoryDialogVisible.value"
       :loading="bom.priceHistoryLoading.value"
       :history="bom.priceHistory.value"
@@ -406,6 +412,7 @@
 
     <!-- Pricing History Dialog -->
     <PricingHistoryDialog
+      v-if="pricingHistoryEverOpened"
       v-model="bom.historyVisible.value"
       :loading="bom.historyLoading.value"
       :history="bom.historyData.value"
@@ -413,6 +420,7 @@
 
     <!-- Settings Drawer -->
     <SettingsDrawer
+      v-if="settingsEverOpened"
       v-model="settingsVisible"
       v-model:active-tab="settingsActiveTab"
       :form="pricing.settingsForm"
@@ -478,8 +486,9 @@
 
 <script setup>
 import TableInteractionHelp from '@/components/common/TableInteractionHelp.vue'
+import TableSkeleton from '@/components/common/TableSkeleton.vue'
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
-import { ref, onMounted, watch, computed } from 'vue'
+import { ref, onMounted, onActivated, watch, computed, defineAsyncComponent } from 'vue'
 import { Search, Refresh, List, Download, Setting, Money, Edit, Clock } from '@element-plus/icons-vue'
 
 // Utils
@@ -493,12 +502,12 @@ import { useStrategyFields } from './composables/useStrategyFields'
 import { useFinanceBatchSelection } from '@/views/finance/composables/useFinanceBatchSelection'
 
 // Components
-import BomPreviewDialog from './components/BomPreviewDialog.vue'
-import BomPriceDialog from './components/BomPriceDialog.vue'
-import PriceAdjustDialog from './components/PriceAdjustDialog.vue'
-import PriceHistoryDialog from './components/PriceHistoryDialog.vue'
-import PricingHistoryDialog from './components/PricingHistoryDialog.vue'
-import SettingsDrawer from './components/SettingsDrawer.vue'
+const BomPreviewDialog = defineAsyncComponent(() => import('./components/BomPreviewDialog.vue'))
+const BomPriceDialog = defineAsyncComponent(() => import('./components/BomPriceDialog.vue'))
+const PriceAdjustDialog = defineAsyncComponent(() => import('./components/PriceAdjustDialog.vue'))
+const PriceHistoryDialog = defineAsyncComponent(() => import('./components/PriceHistoryDialog.vue'))
+const PricingHistoryDialog = defineAsyncComponent(() => import('./components/PricingHistoryDialog.vue'))
+const SettingsDrawer = defineAsyncComponent(() => import('./components/SettingsDrawer.vue'))
 
 const pricingTableRef = ref(null)
 const selectedProduct = ref(null)
@@ -512,6 +521,18 @@ const refreshStrategyFields = () => Promise.all([strategy.loadFields(), strategy
 
 // ========== 设置 ==========
 const settingsVisible = ref(false)
+const bomPreviewEverOpened = ref(false)
+const bomPriceEverOpened = ref(false)
+const priceAdjustEverOpened = ref(false)
+const priceHistoryEverOpened = ref(false)
+const pricingHistoryEverOpened = ref(false)
+const settingsEverOpened = ref(false)
+watch(() => bom.bomVisible.value, (visible) => { if (visible) bomPreviewEverOpened.value = true }, { immediate: true })
+watch(() => bom.bomPriceDialogVisible.value, (visible) => { if (visible) bomPriceEverOpened.value = true }, { immediate: true })
+watch(() => bom.priceAdjustDialogVisible.value, (visible) => { if (visible) priceAdjustEverOpened.value = true }, { immediate: true })
+watch(() => bom.priceHistoryDialogVisible.value, (visible) => { if (visible) priceHistoryEverOpened.value = true }, { immediate: true })
+watch(() => bom.historyVisible.value, (visible) => { if (visible) pricingHistoryEverOpened.value = true }, { immediate: true })
+watch(settingsVisible, (visible) => { if (visible) settingsEverOpened.value = true }, { immediate: true })
 const settingsActiveTab = ref('thresholds')
 const showAdvancedSearch = ref(false)
 
@@ -651,10 +672,18 @@ watch(settingsActiveTab, (newTab) => {
 })
 
 // ========== Lifecycle ==========
+let activatedOnce = false
 onMounted(() => {
   pricing.loadSettings()
   pricing.fetchData()
   strategy.loadAvailableFields()
+  activatedOnce = true
+})
+
+onActivated(() => {
+  if (activatedOnce) {
+    pricing.fetchData()
+  }
 })
 </script>
 

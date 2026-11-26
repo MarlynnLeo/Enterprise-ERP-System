@@ -32,6 +32,7 @@
   // 页面配置
   const pageConfig = computed(() => ({
     title: '物料管理',
+    showDataYear: false,
     filterField: 'materialType',
     filterParam: 'materialType',
     searchPlaceholder: '搜索物料编码或名称',

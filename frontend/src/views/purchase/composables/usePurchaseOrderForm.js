@@ -416,7 +416,17 @@ export function usePurchaseOrderForm(loadOrdersCallback) {
     if (!row || !orderDialog.visible || orderDialog.loading || orderDialog.saving) return
     assignMaterialFields(row, item)
     if (item.taxRate !== undefined && item.taxRate !== null) row.taxRate = parseFloat(item.taxRate)
-    if (!orderForm.supplierId && item.supplierId) orderForm.supplierId = item.supplierId
+    if (!orderForm.supplierId && item.supplierId) {
+      const nextSupplierId = String(item.supplierId)
+      orderForm.supplierId = nextSupplierId
+      await ensureSupplierExists(nextSupplierId)
+      const matched = suppliers.value.find(s => String(s.id) === nextSupplierId) || filteredSuppliers.value.find(s => String(s.id) === nextSupplierId)
+      if (matched) {
+        orderForm.supplierName = matched.name || ''
+        orderForm.contactPerson = matched.contactPerson || ''
+        orderForm.contactPhone = matched.contactPhone || ''
+      }
+    }
     applyRowPrice(row, null)
     row.totalPrice = null
     row.taxAmount = null
@@ -777,7 +787,17 @@ export function usePurchaseOrderForm(loadOrdersCallback) {
           let latestTaxRate = defaultVATRate.value
           if (item.latestDetail) {
             latestTaxRate = normalizeTaxRate(item.latestDetail.taxRate, defaultVATRate.value)
-            if (!orderForm.supplierId && item.latestDetail.supplierId) orderForm.supplierId = item.latestDetail.supplierId
+            if (!orderForm.supplierId && item.latestDetail.supplierId) {
+              const nextSupplierId = String(item.latestDetail.supplierId)
+              orderForm.supplierId = nextSupplierId
+              await ensureSupplierExists(nextSupplierId)
+              const matched = suppliers.value.find(s => String(s.id) === nextSupplierId) || filteredSuppliers.value.find(s => String(s.id) === nextSupplierId)
+              if (matched) {
+                orderForm.supplierName = matched.name || ''
+                orderForm.contactPerson = matched.contactPerson || ''
+                orderForm.contactPhone = matched.contactPhone || ''
+              }
+            }
           }
           if (existingIndex >= 0) {
             orderForm.items[existingIndex].quantity = (toNumberOrNull(orderForm.items[existingIndex].quantity) ?? 0) + Number(item.quantity)

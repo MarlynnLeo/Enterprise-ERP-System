@@ -205,7 +205,7 @@
 
 <script setup>
   defineOptions({ name: 'ProductionTasks' })
-  import { ref, computed, reactive, onMounted } from 'vue'
+  import { ref, computed, reactive, onMounted, onActivated } from 'vue'
   import DataYearPicker from '@/components/common/DataYearPicker.vue'
   import { useRouter } from 'vue-router'
   import {
@@ -304,7 +304,15 @@
     searchValue.value = ''
     onRefresh()
   }
+  let activatedOnce = false
   onMounted(onLoad)
+  onActivated(() => {
+    if (!activatedOnce) {
+      activatedOnce = true
+      return
+    }
+    onRefresh()
+  })
   watchAiBusinessHandoff(router, next => {
     handoff = next
     handoffFilters = getAiBusinessFilterParams(next)

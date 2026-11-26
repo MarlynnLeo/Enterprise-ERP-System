@@ -91,11 +91,19 @@
           <Search v-model="customerSearchValue" placeholder="搜索客户名称或编码" @update:model-value="scheduleCustomerSearch" @search="searchCustomers" />
         </div>
         <div class="picker-content">
-          <div v-for="c in customerList" :key="c.id" class="picker-item" :class="{ active: tempCustomer?.id === c.id }" @click="tempCustomer = c">
-            <div class="picker-item-name">{{ c.name }}</div>
-            <div class="picker-item-sub">{{ c.contact }} · {{ c.phone }}</div>
-          </div>
-          <Empty v-if="customerList.length === 0" description="暂无客户数据" />
+          <VanList
+            v-model:loading="customerLoading"
+            :finished="customerFinished"
+            :immediate-check="false"
+            finished-text="没有更多客户"
+            @load="loadCustomers(false)"
+          >
+            <div v-for="c in customerList" :key="c.id" class="picker-item" :class="{ active: tempCustomer?.id === c.id }" @click="tempCustomer = c">
+              <div class="picker-item-name">{{ c.name }}</div>
+              <div class="picker-item-sub">{{ c.contact }} · {{ c.phone }}</div>
+            </div>
+            <Empty v-if="customerList.length === 0 && !customerLoading" description="暂无客户数据" />
+          </VanList>
         </div>
       </div>
     </Popup>
@@ -131,11 +139,19 @@
           <Search v-model="materialSearchValue" placeholder="搜索产品名称或编码" @update:model-value="scheduleMaterialSearch" @search="searchMaterials" />
         </div>
         <div class="picker-content">
-          <div v-for="m in materialList" :key="m.id" class="picker-item" :class="{ active: tempMaterial?.id === m.id }" @click="tempMaterial = m">
-            <div class="picker-item-name">{{ m.name }}</div>
-            <div class="picker-item-sub">{{ m.code }} · {{ m.specs || '' }}</div>
-          </div>
-          <Empty v-if="materialList.length === 0" description="暂无产品数据" />
+          <VanList
+            v-model:loading="materialLoading"
+            :finished="materialFinished"
+            :immediate-check="false"
+            finished-text="没有更多产品"
+            @load="loadMaterials(false)"
+          >
+            <div v-for="m in materialList" :key="m.id" class="picker-item" :class="{ active: tempMaterial?.id === m.id }" @click="tempMaterial = m">
+              <div class="picker-item-name">{{ m.name }}</div>
+              <div class="picker-item-sub">{{ m.code }} · {{ m.specs || '' }}</div>
+            </div>
+            <Empty v-if="materialList.length === 0 && !materialLoading" description="暂无产品数据" />
+          </VanList>
         </div>
       </div>
     </Popup>
@@ -147,8 +163,9 @@ import { getBusinessDate } from '@/utils/format'
 
   import { ref, reactive, computed, watch, onMounted, onBeforeUnmount } from 'vue'
   import { useRouter } from 'vue-router'
-  import { NavBar, Button, Form, Field, Popup, Search, Empty, Icon as VanIcon, showToast, showLoadingToast, closeToast } from 'vant'
+  import { NavBar, Button, Form, Field, Popup, Search, List as VanList, Empty, Icon as VanIcon, showToast, showLoadingToast, closeToast } from 'vant'
   import { salesApi, baseDataApi } from '@/api'
+  import { extractApiPaginated } from '@/utils/apiHelper'
   import { getApiErrorMessage } from '@/utils/errorHandler'
   import { createIdempotencyKey } from '@/utils/idempotency'
 
@@ -171,13 +188,19 @@ import { getBusinessDate } from '@/utils/format'
   // 客户
   const customerList = ref([])
   const customerSearchValue = ref('')
-  const selectedCustomer = ref(null)
+  const customerLoading = ref(false)
+  const customerFinished = ref(false)
+  let customerPage = 1
   const tempCustomer = ref(null)
+  const selectedCustomer = ref(null)
   const selectedCustomerName = computed(() => selectedCustomer.value ? selectedCustomer.value.name : '')
 
   // 产品
   const materialList = ref([])
   const materialSearchValue = ref('')
+  const materialLoading = ref(false)
+  const materialFinished = ref(false)
+  let materialPage = 1
   const tempMaterial = ref(null)
   const selectedMaterial = ref(null)
   const selectedMaterialName = computed(() => selectedMaterial.value ? `${selectedMaterial.value.name} (${selectedMaterial.value.code})` : '')
@@ -190,28 +213,52 @@ import { getBusinessDate } from '@/utils/format'
 
   const formatAmount = (v) => v ? parseFloat(v).toFixed(2) : '0.00'
 
-  // 客户操作
+  // 客户操作（分页加载）
   let customerSearchTimer = null
   let customerSearchRequest = 0
-  const searchCustomers = async () => {
+  const loadCustomers = async (reset = false) => {
+    if (!reset && (customerLoading.value || customerFinished.value)) return
     const requestId = ++customerSearchRequest
+    if (reset) {
+      customerPage = 1
+      customerFinished.value = false
+    }
+    customerLoading.value = true
     try {
       const keyword = customerSearchValue.value.trim()
+      const pageSize = 50
       const res = await baseDataApi.getCustomers({
-        page: 1,
-        pageSize: 50,
+        page: customerPage,
+        pageSize,
         status: 1,
         search: keyword || undefined
       })
       if (requestId !== customerSearchRequest) return
-      customerList.value = res.data?.items || res.data?.list || res.data || []
+      const { list, total } = extractApiPaginated(res)
+      if (reset) {
+        customerList.value = list
+      } else {
+        const seen = new Set(customerList.value.map((c) => c.id))
+        customerList.value.push(...list.filter((c) => !seen.has(c.id)))
+      }
+      if (list.length < pageSize || (total >= 0 && customerList.value.length >= total)) {
+        customerFinished.value = true
+      } else {
+        customerPage += 1
+      }
     } catch (e) {
-      if (requestId === customerSearchRequest) console.error(e)
+      if (requestId === customerSearchRequest) {
+        console.error(e)
+        customerFinished.value = true
+      }
+    } finally {
+      if (requestId === customerSearchRequest) customerLoading.value = false
     }
   }
+  const searchCustomers = () => loadCustomers(true)
   const scheduleCustomerSearch = () => {
     clearTimeout(customerSearchTimer)
-    customerSearchTimer = setTimeout(() => { void searchCustomers() }, 250)
+    customerSearchTimer = setTimeout(() => { void loadCustomers(true) }, 250)
   }
   const confirmCustomer = () => {
     if (tempCustomer.value) {
@@ -228,29 +275,52 @@ import { getBusinessDate } from '@/utils/format'
     showCustomerPicker.value = false
   }
 
-  // 产品操作
+  // 产品操作（分页加载）
   let materialSearchTimer = null
   let materialSearchRequest = 0
-  const searchMaterials = async () => {
+  const loadMaterials = async (reset = false) => {
+    if (!reset && (materialLoading.value || materialFinished.value)) return
     const requestId = ++materialSearchRequest
+    if (reset) {
+      materialPage = 1
+      materialFinished.value = false
+    }
+    materialLoading.value = true
     try {
       const keyword = materialSearchValue.value.trim()
+      const pageSize = 50
       const res = await baseDataApi.getMaterials({
-        page: 1,
-        pageSize: 50,
+        page: materialPage,
+        pageSize,
         status: 1,
         search: keyword || undefined
       })
       if (requestId !== materialSearchRequest) return
-      const d = res.data || res
-      materialList.value = Array.isArray(d) ? d : d.list || d.items || []
+      const { list, total } = extractApiPaginated(res)
+      if (reset) {
+        materialList.value = list
+      } else {
+        const seen = new Set(materialList.value.map((m) => m.id))
+        materialList.value.push(...list.filter((m) => !seen.has(m.id)))
+      }
+      if (list.length < pageSize || (total >= 0 && materialList.value.length >= total)) {
+        materialFinished.value = true
+      } else {
+        materialPage += 1
+      }
     } catch (e) {
-      if (requestId === materialSearchRequest) console.error(e)
+      if (requestId === materialSearchRequest) {
+        console.error(e)
+        materialFinished.value = true
+      }
+    } finally {
+      if (requestId === materialSearchRequest) materialLoading.value = false
     }
   }
+  const searchMaterials = () => loadMaterials(true)
   const scheduleMaterialSearch = () => {
     clearTimeout(materialSearchTimer)
-    materialSearchTimer = setTimeout(() => { void searchMaterials() }, 250)
+    materialSearchTimer = setTimeout(() => { void loadMaterials(true) }, 250)
   }
   const confirmMaterial = () => {
     if (tempMaterial.value) {
@@ -258,7 +328,7 @@ import { getBusinessDate } from '@/utils/format'
       currentItem.materialId = tempMaterial.value.id
       currentItem.materialName = tempMaterial.value.name
       currentItem.materialCode = tempMaterial.value.code
-      currentItem.unit = tempMaterial.value.unit || '件'
+      currentItem.unit = tempMaterial.value.unitName || tempMaterial.value.unit || '件'
     }
     showMaterialPicker.value = false
   }

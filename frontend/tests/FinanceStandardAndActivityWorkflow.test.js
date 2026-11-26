@@ -136,8 +136,8 @@ test('专属费率继承camel模板分摊基础和成本中心，非法金额/�
   await fillField(form, '生效日期', '2026-10-24')
   const pending = deferred(); mocks.cost.saveAllocationRule.mockReturnValueOnce(pending.promise)
   await doubleClick(form, '保存')
-  expect(mocks.cost.saveAllocationRule).toHaveBeenCalledExactlyOnceWith({ name: '模具费', allocation_base: 'quantity',
-    rate: 7.25, product_id: 501, product_category: null, cost_center_id: 8, priority: 99, effective_date: '2026-10-24', is_active: true })
+  expect(mocks.cost.saveAllocationRule).toHaveBeenCalledExactlyOnceWith({ name: '模具费', allocationBase: 'quantity',
+    rate: 7.25, productId: 501, productCategory: null, costCenterId: 8, priority: 99, effectiveDate: '2026-10-24', isActive: true })
   expect(button(form, '取消').element.disabled).toBe(true)
   pending.reject(new Error('费率保存连接失败')); await flushPromises()
   expect(button(form, '取消').element.disabled).toBe(false)

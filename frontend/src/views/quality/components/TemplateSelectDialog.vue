@@ -23,7 +23,7 @@
               <span class="template-desc">{{ tmpl.description || '无描述' }}</span>
               <span class="template-items">
                 检验项: {{ (tmpl.items || tmpl.InspectionItems || []).length }} 项
-                <el-tag v-if="tmpl.is_general" size="small" type="info" class="ml-4">通用</el-tag>
+                <el-tag v-if="tmpl.isGeneral" size="small" type="info" class="ml-4">通用</el-tag>
               </span>
             </div>
           </el-radio>

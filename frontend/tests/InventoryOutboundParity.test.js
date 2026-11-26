@@ -4,7 +4,11 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { computed, defineComponent, h, inject, provide } from 'vue'
 import InventoryOutbound from '@/views/inventory/InventoryOutbound.vue'
 import AppDialog from '@/components/ui/AppDialog.vue'
-import { getInboundOutboundStatusColor, getInboundOutboundStatusText } from '@/constants/systemConstants'
+import {
+  getInboundOutboundStatusColor,
+  getInboundOutboundStatusText,
+  getInventoryTransactionTypeText
+} from '@/constants/systemConstants'
 
 const mocks = vi.hoisted(() => ({
   get: vi.fn(), put: vi.fn(), post: vi.fn(), delete: vi.fn(), confirm: vi.fn(), prompt: vi.fn(),
@@ -299,6 +303,87 @@ describe('outbound interaction parity with inbound', () => {
     expect(mainTable().text()).not.toContain('不应显示的生产成品')
   })
 
+  test('renders single-line unified status without stacked audit/countdown subtext or red danger type tags', async () => {
+    rows = [
+      { id: 21, status: 'confirmed', outboundType: 'sales', outboundDate: '2026-08-01' },
+      { id: 22, status: 'completed', outboundType: 'sales', outboundDate: '2026-08-01', financeStatus: 'approved' },
+    ]
+    await openPage()
+
+    // 已移除独立“审核状态”和“倒计时”列
+    expect(mainTable().find('[data-column="financeStatus"]').exists()).toBe(false)
+    expect(mainTable().find('[data-column="倒计时"]').exists()).toBe(false)
+
+    // 出库类型为纯文本，不再使用 danger 红色标签
+    const typeCell = mainTable().find('[data-column="出库类型"]')
+    expect(typeCell.find('[data-row-id="21"]').text()).toBe(getInventoryTransactionTypeText('sales_outbound'))
+    expect(typeCell.find('[data-tag-type]').exists()).toBe(false)
+
+    // 同一行状态列仅显示 1 个状态标签，不上下叠加倒计时或第二个状态
+    const statusCell = mainTable().find('[data-column="status"]')
+    expect(statusCell.find('[data-row-id="21"]').text()).toBe(getInboundOutboundStatusText('confirmed'))
+    expect(statusCell.find('[data-row-id="21"]').text()).not.toContain('逾')
+    expect(statusCell.find('[data-row-id="22"]').text()).toBe(getInboundOutboundStatusText('completed'))
+    expect(statusCell.find('[data-row-id="22"]').text()).not.toContain('财审')
+  })
+
+  test('passes optional outboundType and financeStatus filters when selected', async () => {
+    await openPage()
+    wrapper.vm.outboundTypeFilter = 'sales'
+    wrapper.vm.financeStatusFilter = 'pending'
+    wrapper.vm.handleSearch()
+    await flushPromises()
+    expect(latestQuery()).toMatchObject({
+      statusMode: 'business',
+      outboundType: 'sales',
+      financeStatus: 'pending',
+    })
+
+    wrapper.vm.handleResetSearch()
+    await flushPromises()
+    expect(latestQuery().outboundType).toBeUndefined()
+    expect(latestQuery().financeStatus).toBeUndefined()
+  })
+
+  test('renders complete non-empty text for every possible business and finance status state with one badge per row', async () => {
+    const cases = [
+      { id: 101, status: 'draft', expectedText: getInboundOutboundStatusText('draft'), expectedType: 'info' },
+      { id: 102, status: 'confirmed', expectedText: getInboundOutboundStatusText('confirmed'), expectedType: 'warning' },
+      { id: 103, status: 'partial_completed', expectedText: getInboundOutboundStatusText('partial_completed'), expectedType: 'warning' },
+      { id: 104, status: 'completed', expectedText: getInboundOutboundStatusText('completed'), expectedType: 'success' },
+      { id: 105, status: 'reversed', expectedText: '已冲销', expectedType: 'info' },
+      { id: 106, status: 'cancelled', expectedText: getInboundOutboundStatusText('cancelled'), expectedType: 'danger' },
+      // 有财审权限时：completed 依次映射到单行财审终态；未授权角色则统一保持“完成”
+      { id: 107, status: 'completed', financeStatus: 'pending', expectedText: getInboundOutboundStatusText('completed'), approvalText: '未审核', expectedType: 'success', approvalType: 'warning' },
+      { id: 108, status: 'completed', financeStatus: 'approved', expectedText: getInboundOutboundStatusText('completed'), approvalText: '已审', expectedType: 'success', approvalType: 'success' },
+      { id: 109, status: 'completed', financeStatus: 'rejected', expectedText: getInboundOutboundStatusText('completed'), approvalText: '已驳回', expectedType: 'success', approvalType: 'danger' },
+      { id: 110, status: 'completed', financeStatus: 'reversed', expectedText: getInboundOutboundStatusText('completed'), approvalText: '已反审', expectedType: 'success', approvalType: 'info' },
+    ]
+    rows = cases.map(({ id, status, financeStatus }) => ({ id, status, financeStatus }))
+    await openPage()
+
+    const statusCol = mainTable().find('[data-column="status"]')
+    for (const item of cases) {
+      const rowEl = statusCol.find(`[data-row-id="${item.id}"]`)
+      const tags = rowEl.findAll('[data-tag-type]')
+      expect(tags).toHaveLength(1)
+      expect(tags[0].text().trim()).toBe(item.expectedText)
+      expect(tags[0].attributes('data-tag-type')).toBe(item.expectedType)
+      expect(rowEl.text().trim()).toBe(item.expectedText)
+    }
+
+    // 同步核验后端导出 / 财审权限视角（canViewApproval = true）对 107~110 的单行展示完整性
+    const { getOutboundSingleStatus } = await import('@/utils/inventory/outboundDisplayStatus')
+    for (const item of cases.filter(c => c.approvalText)) {
+      const res = getOutboundSingleStatus(
+        { status: item.status, financeStatus: item.financeStatus },
+        (s) => ({ text: getInboundOutboundStatusText(s), type: getInboundOutboundStatusColor(s) }),
+        true
+      )
+      expect(res).toEqual({ text: item.approvalText, type: item.approvalType })
+    }
+  })
+
   test('keeps business status text and colors consistent with inbound regardless of finance status', async () => {
     rows = ['pending', 'approved', 'rejected'].flatMap((financeStatus, index) => [
       { id: index * 2 + 1, status: 'completed', financeStatus },
@@ -521,5 +606,19 @@ describe('outbound interaction parity with inbound', () => {
     expect(mocks.previewDocument).toHaveBeenCalledExactlyOnceWith('<html>出库单</html>')
     expect(wrapper.vm.printLoading).toBe(false)
     expect(mocks.error).not.toHaveBeenCalled()
+  })
+
+  test('exposes fetchOutboundList to the table batch-refresh prop without render warnings', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      await openPage()
+      const fetchCallsBefore = mocks.get.mock.calls.filter(([url]) => url === '/inventory/outbound').length
+      expect(typeof wrapper.vm.fetchOutboundList).toBe('function')
+      await wrapper.vm.fetchOutboundList()
+      expect(mocks.get.mock.calls.filter(([url]) => url === '/inventory/outbound').length).toBeGreaterThan(fetchCallsBefore)
+      expect(warnSpy.mock.calls.flat().join('\n')).not.toContain('fetchOutboundList')
+    } finally {
+      warnSpy.mockRestore()
+    }
   })
 })

@@ -34,8 +34,11 @@
         </el-table-column>
         <el-table-column prop="employmentStatus" label="状态" width="100">
           <template #default="{ row }">
-            <el-tag :type="row.employmentStatus === 'active' ? 'success' : 'danger'" size="small">
-              {{ row.employmentStatus === 'active' ? '在职' : '离职' }}
+            <el-tag
+              :type="row.employmentStatus === 'active' ? 'success' : row.employmentStatus === 'probation' ? 'warning' : 'danger'"
+              size="small"
+            >
+              {{ row.employmentStatus === 'active' ? '在职' : row.employmentStatus === 'probation' ? '试用期' : '离职' }}
             </el-tag>
           </template>
         </el-table-column>
@@ -104,12 +107,14 @@
             <el-form-item label="在职状态">
               <el-select v-model="formData.employmentStatus" class="w-full">
                 <el-option label="在职" value="active" />
+                <el-option label="试用期" value="probation" />
                 <el-option label="离职" value="left" />
               </el-select>
             </el-form-item>
           </el-col>
         </el-row>
 
+        <template v-if="canEditSalary">
         <el-divider content-position="left">薪酬基数</el-divider>
         <el-row :gutter="20">
           <el-col :span="12">
@@ -149,6 +154,7 @@
             </el-form-item>
           </el-col>
         </el-row>
+        </template>
       </el-form>
       <template #footer>
         <el-button :disabled="saving" @click="dialogVisible = false">取消</el-button>
@@ -160,7 +166,7 @@
 
 <script setup>
 import { getApiErrorMessage } from '@/utils/errorHandler'
-import { ref, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { hrApi } from '@/api/hr'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
@@ -171,6 +177,19 @@ import { loadDepartmentOptions } from '@/utils/optionLoaders'
 import { useAuthStore } from '@/stores/auth'
 
 const authStore = useAuthStore()
+const SALARY_FIELDS = [
+  'baseSalary',
+  'splitBaseSalary',
+  'positionAllowance',
+  'housingAllowance',
+  'mealAllowance',
+  'overtimeRate',
+]
+const canEditSalary = computed(() =>
+  ['hr:salary:view', 'hr:salary', 'finance:salary:approve'].some((code) =>
+    authStore.hasPermission(code)
+  )
+)
 let disposed = false
 onBeforeUnmount(() => { disposed = true })
 
@@ -233,6 +252,9 @@ const handleSave = async () => {
     if (!(await formRef.value.validate().catch(() => false))) return
     if (disposed || !dialogVisible.value || !authStore.hasPermission(isEdit.value ? 'hr:employees:update' : 'hr:employees:create')) return
     const payload = { ...formData.value }
+    if (!canEditSalary.value) {
+      for (const field of SALARY_FIELDS) delete payload[field]
+    }
     if (isEdit.value) {
       await hrApi.updateEmployee(payload.id, payload)
       ElMessage.success('更新成功')
@@ -269,7 +291,7 @@ const handleSyncDingtalk = async () => {
     await ElMessageBox.confirm('从钉钉全量拉取通讯录成员，自动插入未建档人员。确认执行？', '确认同步', { type: 'warning' })
     if (disposed || !authStore.hasPermission('hr:employees:create')) return
     const res = await hrApi.syncDingtalk()
-    ElMessage.success(res.data.message || '同步完毕')
+    ElMessage.success(res._message || res.data?.message || '同步完毕')
     fetchEmployees()
   } catch (error) {
     if (error !== 'cancel' && error !== 'close') ElMessage.error(getApiErrorMessage(error, '同步失败'))

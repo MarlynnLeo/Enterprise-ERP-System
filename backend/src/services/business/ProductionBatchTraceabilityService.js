@@ -22,7 +22,7 @@ class ProductionBatchTraceabilityService {
              LEFT JOIN inventory_posting_documents d ON d.id = il.posting_document_id
             WHERE (o.production_task_id = ? OR (o.reference_type = 'production_task' AND o.reference_id = ?))
               AND o.deleted_at IS NULL AND o.status = 'completed'
-              AND il.transaction_type IN ('production_outbound', 'outbound')
+              AND il.transaction_type IN ('production_outbound', 'outbound', 'outbound_supplement')
               AND il.quantity < 0
               AND (il.posting_document_id IS NULL OR (d.finance_status = 'approved' AND d.posting_kind = 'movement'))
            UNION ALL
@@ -34,7 +34,7 @@ class ProductionBatchTraceabilityService {
              JOIN inventory_outbound o ON BINARY o.outbound_no = BINARY l.reference_no
             WHERE (o.production_task_id = ? OR (o.reference_type = 'production_task' AND o.reference_id = ?))
               AND o.deleted_at IS NULL AND o.status = 'completed'
-              AND l.transaction_type IN ('production_outbound', 'outbound')
+              AND l.transaction_type IN ('production_outbound', 'outbound', 'outbound_supplement')
               AND l.signed_quantity < 0
               AND d.finance_status = 'pending' AND d.posting_kind = 'movement'
               AND l.posted_quantity IS NULL

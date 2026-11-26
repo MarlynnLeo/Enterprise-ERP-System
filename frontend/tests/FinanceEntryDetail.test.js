@@ -1,6 +1,6 @@
 import { createRequire } from 'node:module'
-import { reactive, ref } from 'vue'
-import { flushPromises, shallowMount } from '@vue/test-utils'
+import { defineComponent, h, KeepAlive, reactive, ref } from 'vue'
+import { flushPromises, mount, shallowMount } from '@vue/test-utils'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import Entries from '@/views/finance/gl/Entries.vue'
 
@@ -127,4 +127,41 @@ test('a malformed header cannot request items with an undefined identifier', asy
   await open()
   expect(state.api.getEntryItems).not.toHaveBeenCalled()
   expect(wrapper.text()).toContain('凭证详情数据不完整')
+})
+
+test('opens the requested voucher detail when reactivated from KeepAlive with a new route entryId', async () => {
+  state.route = reactive({ query: {} })
+  const active = ref(true)
+  const OtherPage = defineComponent({ name: 'OtherPage', setup: () => () => h('div', 'other') })
+  const Host = defineComponent({
+    setup: () => () => h(KeepAlive, null, { default: () => (active.value ? h(Entries) : h(OtherPage)) }),
+  })
+  wrapper = mount(Host, {
+    global: {
+      directives: { permission() {}, loading() {} },
+      stubs: {
+        PageHeader: true, FinanceQueryCard: true, EmptyState: true, EntryVoucherSheet: false,
+        AppDialog: { name: 'AppDialog', props: ['modelValue', 'title', 'loading'], emits: ['update:modelValue'], template: '<section v-if="modelValue" :data-dialog="title"><slot name="header" /><slot /></section>' },
+        ElAlert: { props: ['title'], template: '<aside>{{ title }}<slot /></aside>' },
+        ElButton: { props: ['disabled'], emits: ['click'], template: '<button :disabled="disabled" @click="$emit(\'click\')"><slot /></button>' },
+        ElCard: true, ElTable: true, ElTableColumn: true, ElPagination: true,
+        ElInput: true, ElFormItem: true, ElDatePicker: true, ElOption: true,
+        ElSelect: true, ElTag: { template: '<span><slot /></span>' }, ElIcon: true,
+        ElDescriptionsItem: true, ElDescriptions: true, ElForm: true,
+      },
+    },
+  })
+  await flushPromises()
+  expect(state.api.getEntry).not.toHaveBeenCalled()
+
+  active.value = false
+  await flushPromises()
+  state.route.query.entryId = '905'
+  await flushPromises()
+  expect(state.api.getEntry).not.toHaveBeenCalled()
+
+  active.value = true
+  await flushPromises()
+  expect(state.api.getEntry).toHaveBeenCalledExactlyOnceWith('905')
+  expect(wrapper.text()).toContain('GL-905')
 })

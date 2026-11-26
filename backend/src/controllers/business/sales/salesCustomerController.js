@@ -53,7 +53,8 @@ exports.getProductsList = async (req, res) => {
 
 exports.getCustomers = async (req, res) => {
   try {
-    const { keyword, limit = 50 } = req.query;
+    const keyword = req.query.keyword ?? req.query.search;
+    const limit = req.query.limit ?? req.query.pageSize ?? 50;
 
     let query =
       'SELECT id, name, code, contact_person, COALESCE(contact_phone, phone) AS contact_phone, address FROM customers WHERE deleted_at IS NULL';
@@ -232,7 +233,18 @@ exports.getCustomerOrderProducts = async (req, res) => {
     SELECT
           sobi.product_id AS material_id,
     COALESCE(sobi.source_order_id, sob.order_id) AS order_id,
-    SUM(sobi.quantity) as shipped_quantity
+    GREATEST(
+      0,
+      SUM(sobi.quantity) - COALESCE((
+        SELECT SUM(sri.quantity)
+          FROM sales_return_items sri
+          INNER JOIN sales_returns sr ON sri.return_id = sr.id
+         WHERE sr.order_id = COALESCE(sobi.source_order_id, sob.order_id)
+           AND sr.deleted_at IS NULL
+           AND sr.status = 'completed'
+           AND sri.product_id = sobi.product_id
+      ), 0)
+    ) as shipped_quantity
         FROM sales_outbound_items sobi
         INNER JOIN sales_outbound sob ON sobi.outbound_id = sob.id
         WHERE sob.deleted_at IS NULL

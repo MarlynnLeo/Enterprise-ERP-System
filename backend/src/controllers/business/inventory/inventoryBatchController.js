@@ -346,7 +346,9 @@ const getBatchInventoryDetail = async (req, res) => {
 
 const getBatchTransactionsDetail = async (req, res) => {
   try {
-    const { material_id, batch_number } = req.query;
+    const q = req.query || {};
+    const material_id = q.material_id ?? q.materialId;
+    const batch_number = q.batch_number ?? q.batchNumber ?? q.batchNo ?? q.batch_no;
 
     if (!material_id || !batch_number) {
       return ResponseHandler.error(res, '物料和批次号不能为空', 'BAD_REQUEST', 400);

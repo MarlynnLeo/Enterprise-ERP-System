@@ -69,6 +69,8 @@ async function ensureBindingAccess(req, files) {
 
 const UPLOAD_PERMISSIONS = [
   'system:files:upload',
+  'system:documents:create',
+  'system:documents:update',
   'quality:inspections:update',
   'quality:inspections:create',
   'quality:incoming:update',

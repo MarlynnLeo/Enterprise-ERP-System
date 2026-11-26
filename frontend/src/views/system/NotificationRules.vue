@@ -521,6 +521,7 @@ function openForm(row) {
     ? {
         ...createEmptyForm(),
         ...row,
+        isActive: row.isActive === undefined || row.isActive === null ? 1 : (Number(row.isActive) === 1 || row.isActive === true ? 1 : 0),
         recipientConfig: Array.isArray(row.recipientConfig) ? [...row.recipientConfig] : [],
       }
     : createEmptyForm()

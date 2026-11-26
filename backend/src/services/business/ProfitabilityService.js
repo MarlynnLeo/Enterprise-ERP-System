@@ -5,6 +5,7 @@
 
 const db = require('../../config/db');
 const { logger } = require('../../utils/logger');
+const { buildDateRangeSql } = require('../../middleware/dataYearScope');
 
 function parseLimit(value, fallback = 20) {
   const parsed = parseInt(value, 10);
@@ -14,12 +15,18 @@ function parseLimit(value, fallback = 20) {
 
 const EXCLUDED_ORDER_STATUS_SQL = `so.status NOT IN ('draft', 'cancelled', 'rejected', '草稿', '已取消', '已驳回') AND so.deleted_at IS NULL`;
 const ACTIVE_STANDARD_COST_SUBQUERY = `
-  SELECT COALESCE(sc.product_id, sc.material_id) AS item_id,
-         SUM(sc.standard_price) AS unit_cost
-    FROM standard_costs sc
-   WHERE sc.is_active = 1
-     AND COALESCE(sc.product_id, sc.material_id) IS NOT NULL
-   GROUP BY COALESCE(sc.product_id, sc.material_id)
+  SELECT item_id, SUM(unit_cost) AS unit_cost
+    FROM (
+      SELECT COALESCE(sc.product_id, sc.material_id) AS item_id,
+             COALESCE(sc.cost_element, '__total__') AS cost_element,
+             MAX(sc.standard_price) AS unit_cost
+        FROM standard_costs sc
+       WHERE sc.is_active = 1
+         AND (sc.status IS NULL OR sc.status = 'active')
+         AND COALESCE(sc.product_id, sc.material_id) IS NOT NULL
+       GROUP BY COALESCE(sc.product_id, sc.material_id), COALESCE(sc.cost_element, '__total__')
+    ) deduped_sc
+   GROUP BY item_id
 `;
 
 class ProfitabilityService {
@@ -31,14 +38,10 @@ class ProfitabilityService {
   async getProductProfitability(params = {}) {
     const { startDate, endDate, limit = 20 } = params;
 
-    let dateCondition = '';
-    const queryParams = [];
+    const dateRange = buildDateRangeSql('so.created_at', startDate, endDate, { isDateTime: true });
+    const dateCondition = dateRange.sql;
+    const queryParams = [...dateRange.params];
     const safeLimit = parseLimit(limit);
-
-    if (startDate && endDate) {
-      dateCondition = 'AND so.created_at BETWEEN ? AND ?';
-      queryParams.push(startDate, `${endDate} 23:59:59`);
-    }
 
     const query = `
       SELECT
@@ -83,14 +86,10 @@ class ProfitabilityService {
   async getCustomerProfitability(params = {}) {
     const { startDate, endDate, limit = 20 } = params;
 
-    let dateCondition = '';
-    const queryParams = [];
+    const dateRange = buildDateRangeSql('so.created_at', startDate, endDate, { isDateTime: true });
+    const dateCondition = dateRange.sql;
+    const queryParams = [...dateRange.params];
     const safeLimit = parseLimit(limit);
-
-    if (startDate && endDate) {
-      dateCondition = 'AND so.created_at BETWEEN ? AND ?';
-      queryParams.push(startDate, `${endDate} 23:59:59`);
-    }
 
     const query = `
       SELECT
@@ -164,9 +163,10 @@ class ProfitabilityService {
     let dateCondition;
     const queryParams = [];
 
-    if (startDate && endDate) {
-      dateCondition = 'AND so.created_at BETWEEN ? AND ?';
-      queryParams.push(startDate, `${endDate} 23:59:59`);
+    if (startDate || endDate) {
+      const dateRange = buildDateRangeSql('so.created_at', startDate, endDate, { isDateTime: true });
+      dateCondition = dateRange.sql;
+      queryParams.push(...dateRange.params);
     } else {
       // 默认最近12个月
       dateCondition = 'AND so.created_at >= DATE_SUB(NOW(), INTERVAL 12 MONTH)';
@@ -211,13 +211,9 @@ class ProfitabilityService {
   async getProfitSummary(params = {}) {
     const { startDate, endDate } = params;
 
-    let dateCondition = '';
-    const queryParams = [];
-
-    if (startDate && endDate) {
-      dateCondition = 'AND so.created_at BETWEEN ? AND ?';
-      queryParams.push(startDate, `${endDate} 23:59:59`);
-    }
+    const dateRange = buildDateRangeSql('so.created_at', startDate, endDate, { isDateTime: true });
+    const dateCondition = dateRange.sql;
+    const queryParams = [...dateRange.params];
 
     const query = `
       SELECT

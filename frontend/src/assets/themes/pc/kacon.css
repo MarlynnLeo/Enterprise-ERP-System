@@ -25,22 +25,26 @@
   --color-success-light: #F0FDF4;
   --color-success-dark: #166534;
   --color-success-gradient-end: #166534;
+  --color-on-success: #FFFFFF;
 
   --color-warning: #B45309;
   --color-warning-light: #FFFBEB;
   --color-warning-dark: #92400E;
   --color-warning-gradient-end: #92400E;
+  --color-on-warning: #FFFFFF;
 
   --color-danger: #DC2626;
   --color-danger-light: #FEF2F2;
   --color-danger-dark: #B91C1C;
   --color-danger-hover: #B91C1C;
   --color-danger-gradient-end: #B91C1C;
+  --color-on-danger: #FFFFFF;
 
   --color-info: #475569;
   --color-info-light: #F1F5F9;
   --color-info-dark: #334155;
   --color-info-gradient-end: #475569;
+  --color-on-info: #FFFFFF;
 
   --ds-indigo: var(--color-primary);
   --ds-cyan: var(--color-primary);
@@ -168,11 +172,20 @@
   --el-component-size: max(32px, calc(var(--font-size-base) + 18px));
   --el-component-size-large: max(36px, calc(var(--font-size-base) + 22px));
   --el-component-size-small: max(28px, calc(var(--font-size-base) + 12px));
-  --stat-card-radius: var(--radius-md);
+  --stat-card-radius: var(--radius-lg);
   --stat-card-icon-size: 0px;
   --el-disabled-bg-color: var(--color-bg-light);
   --el-disabled-text-color: var(--color-text-disabled);
   --el-disabled-border-color: var(--color-border-light);
+  --el-dialog-padding-primary: 16px;
+  --shell-menu-icon-opacity: 0.85;
+  --shell-menu-icon-opacity-hover: 1;
+  --shell-control-hover-shadow: none;
+  --shell-shadow: none;
+  --shell-shadow-hover: none;
+  --theme-status-radius: var(--radius-sm);
+  --theme-status-padding: 0 8px;
+  --theme-status-font-weight: 500;
 
   --erp-table-fixed-cell-bg: var(--color-bg-base);
   --erp-table-fixed-header-bg: #F8FAFC;
@@ -258,31 +271,6 @@
   border: none;
   box-shadow: none;
   border-radius: 0;
-}
-
-:root[data-theme="kacon"] .el-button {
-  --el-button-size: var(--el-component-size);
-  font-size: var(--font-size-sm);
-  font-weight: 500;
-}
-
-:root[data-theme="kacon"] .el-button:not(.is-link) {
-  height: var(--el-button-size);
-  padding: 0 14px;
-}
-
-:root[data-theme="kacon"] .el-button--small {
-  --el-button-size: var(--el-component-size-small);
-  font-size: var(--font-size-xs);
-}
-
-:root[data-theme="kacon"] .el-button--small:not(.is-link) {
-  padding: 0 10px;
-}
-
-:root[data-theme="kacon"] .el-button--large {
-  --el-button-size: var(--el-component-size-large);
-  font-size: var(--font-size-base);
 }
 
 [data-theme="kacon"] .el-progress-bar__inner {

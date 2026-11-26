@@ -33,19 +33,20 @@
     searchPlaceholder: '搜索报价单号或客户',
     filterTabs: [
       { label: '全部', value: 'all' },
-      { label: '待审核', value: 'pending' },
-      { label: '已审核', value: 'approved' },
+      { label: '草稿', value: 'draft' },
+      { label: '已发送', value: 'sent' },
+      { label: '已接受', value: 'accepted' },
       { label: '已转单', value: 'converted' }
     ],
     fields: {
       id: 'id',
       title: 'customerName',
-      subtitle: 'quotationCode',
+      subtitle: (item) => item.quotationNo || '-',
       icon: 'document-text',
       details: [
         { label: '报价金额', field: (item) => formatMaskedPrice(item.totalAmount, canViewPrice.value) },
-        { label: '有效期至', field: 'validUntil', type: 'date' },
-        { label: '报价日期', field: 'quotationDate', type: 'date' }
+        { label: '有效期至', field: 'validityDate', type: 'date' },
+        { label: '报价日期', field: 'createdAt', type: 'date' }
       ],
       tags: [
         {
@@ -53,9 +54,11 @@
           type: 'status',
           map: {
             draft: { text: '草稿', color: 'default' },
-            pending: { text: '待审核', color: 'warning' },
-            approved: { text: '已审核', color: 'success' },
+            sent: { text: '已发送', color: 'warning' },
+            accepted: { text: '已接受', color: 'success' },
             rejected: { text: '已拒绝', color: 'danger' },
+            expired: { text: '已过期', color: 'danger' },
+            cancelled: { text: '已取消', color: 'default' },
             converted: { text: '已转单', color: 'info' }
           }
         }

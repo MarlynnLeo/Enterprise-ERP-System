@@ -23,10 +23,11 @@ const getEquipmentList = async (req, res) => {
     });
     const filters = {
       equipment_type: req.query.equipmentType || req.query.equipment_type,
+      keyword: req.query.keyword,
       status: req.query.status,
       location: req.query.location,
-      location_id: req.query.location_id,
-      workshop_id: req.query.workshop_id,
+      location_id: req.query.location_id ?? req.query.locationId,
+      workshop_id: req.query.workshop_id ?? req.query.workshopId,
       page: pagination.page,
       pageSize: pagination.pageSize,
     };
@@ -160,8 +161,8 @@ const getEquipmentAlarms = async (req, res) => {
       maxPageSize: 100,
     });
     const filters = {
-      equipment_id: req.query.equipment_id,
-      alarm_level: req.query.alarm_level,
+      equipment_id: req.query.equipment_id ?? req.query.equipmentId,
+      alarm_level: req.query.alarm_level ?? req.query.alarmLevel,
       status: req.query.status,
       page: pagination.page,
       pageSize: pagination.pageSize,

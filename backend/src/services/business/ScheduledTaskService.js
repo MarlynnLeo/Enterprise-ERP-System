@@ -572,7 +572,7 @@ class ScheduledTaskService {
             const daysBefore = params.days_before || 30;
             const [[{ cnt }]] = await pool.query(
               `SELECT COUNT(*) AS cnt FROM contracts
-               WHERE status IN ('active','effective') AND deleted_at IS NULL
+               WHERE status IN ('active','executing') AND deleted_at IS NULL
                AND expiry_date BETWEEN CURDATE() AND DATE_ADD(CURDATE(), INTERVAL ? DAY)`,
               [daysBefore]
             );
@@ -585,7 +585,7 @@ class ScheduledTaskService {
           case 'delivery_overdue': {
             const [[{ cnt }]] = await pool.query(
               `SELECT COUNT(*) AS cnt FROM sales_orders
-               WHERE status IN ('confirmed','in_production','partial_delivered')
+               WHERE status IN ('confirmed','processing','in_production','in_procurement','shortage','ready_to_ship','partial_shipped')
                AND delivery_date < CURDATE() AND deleted_at IS NULL`
             );
             if (cnt > 0) {
@@ -659,7 +659,7 @@ class ScheduledTaskService {
             const [[{ cnt }]] = await pool.query(
               `SELECT COUNT(*) AS cnt FROM equipment
                WHERE next_inspection_date BETWEEN CURDATE() AND DATE_ADD(CURDATE(), INTERVAL ? DAY)
-               AND status = 'running' AND is_active = 1`,
+               AND status IN ('normal', 'idle') AND is_active = 1 AND deleted_at IS NULL`,
               [days]
             );
             if (cnt > 0) {
@@ -894,8 +894,9 @@ class ScheduledTaskService {
       const [admins] = await pool.query(
         `SELECT DISTINCT u.id
            FROM users u
-           INNER JOIN roles r ON r.id = u.role_id
-          WHERE u.status = 'active' AND r.status = 'active' AND r.is_super_admin = 1`
+           INNER JOIN user_roles ur ON ur.user_id = u.id
+           INNER JOIN roles r ON r.id = ur.role_id
+          WHERE u.status = 1 AND r.status = 1 AND r.is_super_admin = 1`
       );
       const adminIds = admins.map((row) => Number(row.id)).filter((id) => Number.isInteger(id) && id > 0);
       if (adminIds.length > 0) {

@@ -12,6 +12,7 @@ const QualityIntegrationService = require('../../../services/business/QualityInt
 const businessConfig = require('../../../config/businessConfig');
 const { parsePagination, appendPaginationSQL } = require('../../../utils/safePagination');
 const { getRequestActorLabel } = require('../../../utils/userUtils');
+const { currentDateString } = require('../../../utils/dateUtils');
 
 // 从统一配置获取状态常量
 const STATUS = {
@@ -226,7 +227,7 @@ const approveScrap = async (req, res) => {
 
     // 更新审批状态
     const newStatus = approved ? 'approved' : 'rejected';
-    const approvalDate = approved ? new Date().toISOString().slice(0, 10) : null;
+    const approvalDate = approved ? currentDateString() : null;
 
     await connection.query(
       `UPDATE scrap_records

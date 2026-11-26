@@ -209,7 +209,8 @@ exports.getMaterialShortageSummary = async (req, res) => {
         m.name as material_name,
         m.specs as material_specs,
         u.name as material_unit,
-        ppm.required_quantity,
+        ppm.required_quantity AS plan_required_quantity,
+        GREATEST(0, COALESCE(ppm.required_quantity, 0) - COALESCE(ppm.issue_quantity, 0)) AS required_quantity,
         COALESCE(inv.stock_quantity, 0) as current_stock_quantity,
         COALESCE(po_pending.pending_receipt_quantity, 0) as pending_receipt_quantity,
         CASE
@@ -233,11 +234,10 @@ exports.getMaterialShortageSummary = async (req, res) => {
       LEFT JOIN materials product ON pp.product_id = product.id
       LEFT JOIN units product_unit ON product.unit_id = product_unit.id
       LEFT JOIN (
-        SELECT il.material_id, SUM(il.quantity) as stock_quantity
-        FROM inventory_ledger il
-        JOIN materials mat ON il.material_id = mat.id
-        WHERE mat.location_id IS NULL OR il.location_id = mat.location_id
-        GROUP BY il.material_id
+        SELECT isb.material_id, SUM(isb.quantity) as stock_quantity
+        FROM inventory_stock_balances isb
+        WHERE isb.batch_number <> '__LOCATION_LOCK__'
+        GROUP BY isb.material_id
       ) inv ON inv.material_id = ppm.material_id
       LEFT JOIN (
         SELECT
@@ -253,7 +253,7 @@ exports.getMaterialShortageSummary = async (req, res) => {
       WHERE pp.status IN (?)
         AND pp.deleted_at IS NULL
         AND ppm.material_id IS NOT NULL
-        AND ppm.required_quantity > 0
+        AND GREATEST(0, COALESCE(ppm.required_quantity, 0) - COALESCE(ppm.issue_quantity, 0)) > 0
         ${scopeClause.where || ''}
         ${searchWhereClause}
       ORDER BY m.id ASC, pp.start_date ASC, pp.created_at ASC, pp.id ASC

@@ -109,7 +109,7 @@
                   成本预警
                 </el-badge>
               </span>
-              <el-button size="small" text @click="showAlertSettings = true">
+              <el-button size="small" text @click="openAlertSettingsDialog">
                 <el-icon><Setting /></el-icon> 预警设置
               </el-button>
             </div>
@@ -294,7 +294,7 @@
 <script setup>
 import { ref, computed, onMounted, onUnmounted, nextTick, watch } from 'vue';
 import { useRouter } from 'vue-router';
-import { echarts } from '@/utils/echartsCore';
+import { loadEcharts } from '@/utils/lazyCharts';
 import { financeApi } from '@/api/finance';
 import { parseListData } from '@/utils/responseParser';
 import { getApiErrorMessage } from '@/utils/errorHandler';
@@ -314,6 +314,7 @@ const varianceChartRef = ref(null);
 let trendChart = null;
 let compositionChart = null;
 let varianceChart = null;
+let disposed = false;
 const statistics = ref([
   { label: '本月总生产成本', value: 0, change: 0, icon: 'Money', type: 'primary' },
   { label: '本月材料成本', value: 0, change: 0, icon: 'TrendCharts', type: 'success' },
@@ -512,19 +513,26 @@ const executeCostClosing = async () => {
     closingLoading.value = false;
   }
 };
-// 初始化图表
+// 初始化图表（与数据请求并行按需加载 ECharts）
+let chartsReadyPromise = null;
 const initCharts = () => {
-  if (trendChartRef.value) {
-    trendChart = echarts.init(trendChartRef.value);
-  }
-  if (compositionChartRef.value) {
-    compositionChart = echarts.init(compositionChartRef.value);
-  }
-  if (varianceChartRef.value) {
-    varianceChart = echarts.init(varianceChartRef.value);
-  }
-
-  window.addEventListener('resize', handleResize);
+  if (chartsReadyPromise) return chartsReadyPromise;
+  chartsReadyPromise = loadEcharts().then((echarts) => {
+    if (disposed || !echarts) return false;
+    if (trendChartRef.value && !trendChart) {
+      trendChart = echarts.init(trendChartRef.value);
+    }
+    if (compositionChartRef.value && !compositionChart) {
+      compositionChart = echarts.init(compositionChartRef.value);
+    }
+    if (varianceChartRef.value && !varianceChart) {
+      varianceChart = echarts.init(varianceChartRef.value);
+    }
+    window.removeEventListener('resize', handleResize);
+    window.addEventListener('resize', handleResize);
+    return true;
+  });
+  return chartsReadyPromise;
 };
 const handleResize = () => {
   trendChart?.resize();
@@ -553,10 +561,14 @@ const loadStatistics = async () => {
 // 加载趋势数据
 const loadTrendData = async () => {
   try {
-    const res = await financeApi.cost.getTrend({ period: trendPeriod.value });
+    const [res, chartsReady] = await Promise.all([
+      financeApi.cost.getTrend({ period: trendPeriod.value }),
+      initCharts()
+    ]);
+    if (disposed) return;
     // API拦截器已解包
     const data = res.data;
-    if (data && data.trend && trendChart) {
+    if (data && data.trend && trendChart && chartsReady !== false) {
       // 转换后端数据格式为图表需要的格式
       const dates = data.trend.map(item => item.month);
       const totalCost = data.trend.map(item => parseFloat(item.totalCost) || 0);
@@ -587,11 +599,15 @@ const loadTrendData = async () => {
 // 加载构成数据
 const loadCompositionData = async () => {
   try {
-    const res = await financeApi.cost.getComposition();
+    const [res, chartsReady] = await Promise.all([
+      financeApi.cost.getComposition(),
+      initCharts()
+    ]);
+    if (disposed) return;
     // API拦截器已解包
     const data = res.data;
     // 后端返回 {composition: [{name, value}]}
-    if (data && data.composition && compositionChart) {
+    if (data && data.composition && compositionChart && chartsReady !== false) {
       const option = {
         tooltip: { trigger: 'item' },
         legend: { orient: 'vertical', left: 'left' },
@@ -621,10 +637,14 @@ const loadCompositionData = async () => {
 // 加载差异数据（从真实API获取）
 const loadVarianceData = async () => {
   try {
-    const res = await financeApi.cost.getVariance({ pageSize: 20 });
+    const [res, chartsReady] = await Promise.all([
+      financeApi.cost.getVariance({ pageSize: 20 }),
+      initCharts()
+    ]);
+    if (disposed) return;
     const listData = parseListData(res, { enableLog: false });
 
-    if (listData.length > 0 && varianceChart) {
+    if (listData.length > 0 && varianceChart && chartsReady !== false) {
       // 按产品名称分组汇总
       const productMap = new Map();
       listData.forEach(item => {
@@ -769,14 +789,19 @@ const refreshData = async () => {
     ElMessage.success('数据已刷新');
   }
 };
+const openAlertSettingsDialog = () => {
+  showAlertSettings.value = true;
+  loadAlertSettings();
+};
+
 onMounted(async () => {
   await nextTick();
   initCharts();
   refreshData();
   loadPeriods(); // 加载会计期间
-  loadAlertSettings(); // 加载预警配置
 });
 onUnmounted(() => {
+  disposed = true;
   window.removeEventListener('resize', handleResize);
   trendChart?.dispose();
   compositionChart?.dispose();

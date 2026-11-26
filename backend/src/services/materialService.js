@@ -1,6 +1,7 @@
 const { pool } = require('../config/db');
 const { logger } = require('../utils/logger');
 const appCache = require('../utils/appCache');
+const financeCache = require('../utils/finance/financeCache');
 const deleteMaterialRecord = require('./materialRecordDeletion');
 const materialCodeService = require('./materialCodeService');
 const { materialInput, invalid, status: enabledStatus } = require('./masterDataInput');
@@ -9,6 +10,7 @@ const clearMaterialCaches = async () => {
   await Promise.all([
     appCache.deleteByPrefix('options:materials:'),
     appCache.del('stats:materials'),
+    financeCache.invalidateDashboard(),
   ]);
 };
 
@@ -504,6 +506,7 @@ const materialService = {
 
   // ========== 统一命名别名 - 保持向后兼容 ==========
   // 注意：参数顺序统一为page, pageSize, filters)
+  clearMaterialCaches,
   getAll(page = 1, pageSize = 10, filters = {}) {
     return this.getAllMaterials(page, pageSize, filters);
   },

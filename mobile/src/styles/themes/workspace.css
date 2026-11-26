@@ -70,4 +70,10 @@
   --van-tabbar-item-active-color: var(--color-primary);
   --van-tabbar-item-text-color: var(--text-secondary);
   --van-border-color: var(--border-subtle);
+
+  --status-pending: #b45309;
+  --status-in-progress: #2563eb;
+  --status-completed: #047857;
+  --status-failed: #dc2626;
+  --color-on-primary: #ffffff;
 }

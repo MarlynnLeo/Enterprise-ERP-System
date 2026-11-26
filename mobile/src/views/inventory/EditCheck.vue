@@ -330,6 +330,7 @@ const submitCheckForm = async () => {
       locationId: checkForm.value.locationId,
       description: checkForm.value.description,
       remarks: checkForm.value.remarks,
+      syncItems: editableMaterials.value,
       items: buildCheckResultItems(checkForm.value.items)
     };
 

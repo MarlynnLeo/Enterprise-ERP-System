@@ -347,13 +347,14 @@ import { createFinanceBatchActions } from '@/views/finance/composables/financeBa
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { getApiErrorMessage } from '@/utils/errorHandler'
-import { ref, reactive, computed, onMounted, watch } from 'vue'
+import { ref, reactive, computed, onMounted, onActivated, watch } from 'vue'
 import { Plus, InfoFilled, Check, View, Refresh } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { financeApi } from '@/api/finance'
 import { parsePaginatedData, parseDataObject } from '@/utils/responseParser'
 import { formatDate } from '@/utils/helpers/formatters'
+import { formatLocalDate } from '@/utils/format'
 import { useListDetailNavigation } from '@/composables/useListDetailNavigation'
 import { usePageRequestScope } from '@/composables/usePageRequestScope'
 
@@ -408,7 +409,9 @@ function handleRowDblClick(row) {
 }
 
 // 列表查询
+let inventoryListRequestSeq = 0
 const loadInventories = async () => {
+  const requestSeq = ++inventoryListRequestSeq
   loading.value = true
   try {
     const params = {
@@ -417,6 +420,7 @@ const loadInventories = async () => {
       status: searchForm.status
     }
     const response = await financeApi.assetInventory.getList(params)
+    if (requestSeq !== inventoryListRequestSeq) return
     const { list, total: totalCount } = parsePaginatedData(response, { enableLog: false })
     inventoryList.value = list
     total.value = totalCount
@@ -424,9 +428,10 @@ const loadInventories = async () => {
       selectedInventory.value = inventoryList.value.find(item => item.id === selectedInventory.value.id) || null
     }
   } catch {
+    if (requestSeq !== inventoryListRequestSeq) return
     ElMessage.error('加载盘点列表失败')
   } finally {
-    loading.value = false
+    if (requestSeq === inventoryListRequestSeq) loading.value = false
   }
 }
 
@@ -443,6 +448,7 @@ const resetSearch = () => {
 
 const handleSizeChange = (val) => {
   pageSize.value = val
+  currentPage.value = 1
   loadInventories()
 }
 
@@ -465,7 +471,7 @@ const rules = {
 
 const showAddDialog = () => {
   if (formRef.value) formRef.value.resetFields()
-  form.title = `固定资产盘点-${formatDate(new Date(), 'YYYYMMDD')}`
+  form.title = `固定资产盘点-${formatLocalDate(new Date()).replace(/-/g, '')}`
   form.notes = ''
   dialogVisible.value = true
 }
@@ -646,8 +652,16 @@ const completeInventory = async () => {
   }
 }
 
+let activatedOnce = false
 onMounted(() => {
   loadInventories()
+  activatedOnce = true
+})
+
+onActivated(() => {
+  if (activatedOnce) {
+    loadInventories()
+  }
 })
 
 const { checkedRows, batchBusy, onBatchSelectionChange, onBatchBusyChange, handleBatchComplete } = useFinanceBatchSelection(inventoryList, inventoryTableRef)

@@ -11,6 +11,7 @@ import { showToast } from 'vant'
 import { API_CONFIG, normalizeApiRequestUrl } from '@/config/app'
 import { normalizeApiError } from '@/utils/errorHandler'
 import { getActiveDataYearHeader, resetDataYearToCurrent } from '@/utils/dataYear'
+import { bumpMutationRevision, createCachedGet } from '@/utils/apiReadCache'
 
 // ==================== 创建 Axios 实例 ====================
 
@@ -195,6 +196,10 @@ api.interceptors.response.use(
 
     if (responseData && typeof responseData === 'object' && 'success' in responseData) {
       if (responseData.success === true) {
+        const reqMethod = String(response.config?.method || 'get').toLowerCase()
+        if (!['get', 'head', 'options'].includes(reqMethod) && !response.config?.url?.includes('/auth/refresh')) {
+          bumpMutationRevision()
+        }
         // 成功响应：解包 data 字段
         return {
           ...response,
@@ -212,6 +217,10 @@ api.interceptors.response.use(
       }
     }
 
+    const reqMethod = String(response.config?.method || 'get').toLowerCase()
+    if (!['get', 'head', 'options'].includes(reqMethod) && !response.config?.url?.includes('/auth/refresh')) {
+      bumpMutationRevision()
+    }
     return response
   },
   async (error) => {
@@ -384,5 +393,11 @@ export const refreshSessionOnce = async () => {
   })
   return sharedSessionRefreshPromise
 }
+
+const rawApiGet = api.get.bind(api)
+api.get = createCachedGet(rawApiGet, {
+  getAuthGeneration: () => authGeneration,
+  getDataYear: getActiveDataYearHeader
+})
 
 export default api

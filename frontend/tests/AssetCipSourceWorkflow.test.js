@@ -83,9 +83,9 @@ describe('CIP page contracts and source-backed operations', () => {
     const form = wrapper.get('[data-dialog="在建工程转固"]')
     await clickButton(form, '确认转固')
     expect(mocks.cip.transfer).not.toHaveBeenCalled()
-    await fillField(form, 'asset_code', 'FA-NEW')
+    await fillField(form, 'assetCode', 'FA-NEW')
     await clickButton(form, '确认转固')
-    expect(mocks.cip.transfer).toHaveBeenCalledWith(7, expect.objectContaining({ assetData: expect.objectContaining({ asset_code: 'FA-NEW', asset_name: 'Project' }) }))
+    expect(mocks.cip.transfer).toHaveBeenCalledWith(7, expect.objectContaining({ assetData: expect.objectContaining({ assetCode: 'FA-NEW', assetName: 'Project' }) }))
   })
 
   test('source picker returns the actual selected entry-item ID and surfaces lookup failure', async () => {
@@ -141,7 +141,7 @@ describe('CIP page contracts and source-backed operations', () => {
     await flushPromises()
     await projectAction('转固')
     const dialog = wrapper.get('[data-dialog="在建工程转固"]')
-    await fillField(dialog, 'asset_code', 'FA-CIP')
+    await fillField(dialog, 'assetCode', 'FA-CIP')
     await fillField(dialog, '残值', 101)
     await clickButton(dialog, '确认转固')
     expect(mocks.cip.transfer).not.toHaveBeenCalled()

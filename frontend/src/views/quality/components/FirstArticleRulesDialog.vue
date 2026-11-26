@@ -140,11 +140,11 @@ const ruleFormRef = ref(null)
 
 // 默认表单值
 const getDefaultRuleForm = () => ({
-  product_id: null,
-  first_article_qty: DEFAULT_QTY,
-  full_inspection_threshold: DEFAULT_FULL_INSPECTION_THRESHOLD,
-  template_id: null,
-  is_mandatory: true,
+  productId: null,
+  firstArticleQty: DEFAULT_QTY,
+  fullInspectionThreshold: DEFAULT_FULL_INSPECTION_THRESHOLD,
+  templateId: null,
+  isMandatory: true,
   note: ''
 })
 
@@ -154,7 +154,7 @@ const openAddRule = () => {
   ruleForm.value = getDefaultRuleForm()
   showAddRule.value = true
 }
-const ruleFormRules = { product_id: [{ required: true, message: '请选择产品', trigger: 'change' }] }
+const ruleFormRules = { productId: [{ required: true, message: '请选择产品', trigger: 'change' }] }
 
 const fetchRules = async () => {
   const session = loadSession
@@ -220,7 +220,7 @@ const fetchTemplates = async () => {
     const res = await qualityApi.getTemplates({
       inspection_type: 'first_article',
       status: 'active',
-      pageSize: 50
+      pageSize: 200
     })
     if (session !== loadSession || !props.visible) return
     templateOptions.value = (res.data || res)?.list || res.data || res || []
@@ -231,7 +231,20 @@ const fetchTemplates = async () => {
 
 const handleEdit = (row) => {
   editingRule.value = row
-  ruleForm.value = { ...row }
+  if (row.productId && !productOptions.value.some(p => Number(p.id) === Number(row.productId))) {
+    productOptions.value = [
+      { id: row.productId, code: row.productCode || '', name: row.productName || `产品 #${row.productId}` },
+      ...productOptions.value
+    ]
+  }
+  ruleForm.value = {
+    productId: row.productId ?? null,
+    firstArticleQty: row.firstArticleQty ?? DEFAULT_QTY,
+    fullInspectionThreshold: row.fullInspectionThreshold ?? DEFAULT_FULL_INSPECTION_THRESHOLD,
+    templateId: row.templateId ?? null,
+    isMandatory: row.isMandatory !== undefined ? Boolean(row.isMandatory) : true,
+    note: row.note ?? ''
+  }
   showAddRule.value = true
 }
 

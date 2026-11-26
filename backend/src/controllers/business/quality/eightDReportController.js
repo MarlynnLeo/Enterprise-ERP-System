@@ -276,6 +276,7 @@ const validatePhaseGate = (report, targetPhase) => {
  */
 const getReports = async (req, res) => {
   try {
+    const q = req.query || {};
     const {
       page = 1,
       pageSize = 10,
@@ -284,9 +285,9 @@ const getReports = async (req, res) => {
       keyword,
       startDate,
       endDate,
-      ncp_no,
-      current_phase,
-    } = req.query;
+    } = q;
+    const ncp_no = q.ncp_no ?? q.ncpNo;
+    const current_phase = q.current_phase ?? q.currentPhase;
 
     let sql =
       'SELECT id, report_no, title, ncp_id, ncp_no, inspection_id, inspection_no, material_id, material_code, material_name, supplier_id, supplier_name, priority, status, current_phase, d1_team_leader, d1_team_members, d1_completed_at, d2_problem_description, d2_occurrence_date, d2_quantity_affected, d2_defect_type, d2_responsible_person, d2_completed_at, d3_containment_actions, d3_effective_date, d3_responsible_person, d3_completed_at, d4_root_cause, d4_analysis_method, d4_contributing_factors, d4_responsible_person, d4_completed_at, d5_corrective_actions, d5_responsible_person, d5_target_date, d5_completed_at, d6_implementation_results, d6_verification_method, d6_verification_result, d6_responsible_person, d6_completed_at, d7_preventive_actions, d7_standardization, d7_responsible_person, d7_completed_at, d8_summary, d8_lessons_learned, d8_team_recognition, d8_responsible_person, d8_completed_at, reviewed_by, reviewed_at, review_comments, phase1_approved_by, phase1_approved_at, phase2_approved_by, phase2_approved_at, created_by, initiated_by, initiated_at, owner, owner_department, customer_contact, target_close_date, d3_deadline, created_at, updated_at, d3_attachments, d5_attachments, d6_attachments, deleted_at FROM eight_d_reports WHERE deleted_at IS NULL';

@@ -78,6 +78,7 @@ export const systemApi = {
     getBusinessType: (id) => api.get(`/system/business-types/${id}`),
     createBusinessType: (data) => api.post('/system/business-types', data),
     updateBusinessType: (id, data) => api.put(`/system/business-types/${id}`, data),
+    reportClientError: (data) => api.post('/system/client-errors', data),
     deleteBusinessType: (id) => api.delete(`/system/business-types/${id}`),
     updateBusinessTypesSort: (data) => api.put('/system/business-types/sort', data)
 };

@@ -28,6 +28,7 @@
 
   const pageConfig = computed(() => ({
     title: '分类管理',
+    showDataYear: false,
     searchPlaceholder: '搜索分类名称',
     fields: {
       id: 'id',

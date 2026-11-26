@@ -11,6 +11,7 @@ const { softDelete } = require('../../../utils/softDelete');
 const { getAuthenticatedUserId } = require('../../../utils/authContext');
 
 const { getConnection, formatDateToMySQLDate } = require('./salesShared');
+const { currentDateString, addDaysToDateString } = require('../../../utils/dateUtils');
 const { CodeGenerators } = require('../../../utils/codeGenerator');
 const { calculateLines } = require('../../../utils/money');
 const { parsePagination } = require('../../../utils/safePagination');
@@ -45,7 +46,17 @@ function assertQuotationItemPrices(items = []) {
 
 exports.getSalesQuotations = async (req, res) => {
   try {
-    const { search, status, startDate, endDate, page = 1, pageSize = 20 } = req.query;
+    const {
+      search: rawSearch,
+      keyword,
+      status,
+      startDate,
+      endDate,
+      page = 1,
+      pageSize,
+      limit,
+    } = req.query;
+    const search = rawSearch || keyword;
 
     // 构建查询条件
 
@@ -78,7 +89,7 @@ exports.getSalesQuotations = async (req, res) => {
 
     // 计算分页参数
     // 注意：LIMIT 和 OFFSET 不能使用参数绑定，必须直接嵌入 SQL
-    const pagination = parsePagination(page, pageSize, {
+    const pagination = parsePagination(page, pageSize ?? limit ?? 20, {
       defaultPageSize: 20,
       maxPageSize: 100,
     });
@@ -258,9 +269,11 @@ exports.getSalesQuotation = async (req, res) => {
   try {
     // 查询报价单主表
     const [quotationRows] = await conn.query(
-      `SELECT q.*, c.name as customer_name
+      `SELECT q.*, c.name as customer_name,
+              COALESCE(u.real_name, u.username) as creator_name
        FROM sales_quotations q
        LEFT JOIN customers c ON q.customer_id = c.id
+       LEFT JOIN users u ON q.created_by = u.id
        WHERE q.id = ? AND q.deleted_at IS NULL`,
       [req.params.id]
     );
@@ -747,7 +760,7 @@ exports.convertQuotationToOrder = async (req, res) => {
       order_no: orderNo,
       customer_id: quotation.customer_id,
       quotation_id: quotation.id,
-      delivery_date: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().split('T')[0], // 默认7天后交货
+      delivery_date: addDaysToDateString(currentDateString(), 7), // 默认7天后交货
       total_amount: orderAmounts.totalAmount,
       subtotal: orderAmounts.subtotal,
       tax_amount: orderAmounts.taxAmount,
@@ -816,6 +829,22 @@ exports.convertQuotationToOrder = async (req, res) => {
         followUp
       );
       if (nextStatus) await SalesDao.updateSalesOrderStatus(orderId, nextStatus);
+      if (
+        nextStatus === 'ready_to_ship' ||
+        (['in_production', 'in_procurement'].includes(nextStatus) &&
+          Number(followUp?.reservationCount || 0) > 0)
+      ) {
+        const db = require('../../../config/db');
+        await db.pool.execute(
+          `UPDATE sales_orders
+           SET is_locked = TRUE,
+               locked_at = COALESCE(locked_at, NOW()),
+               locked_by = COALESCE(locked_by, ?),
+               lock_reason = COALESCE(lock_reason, 'Auto reserved by fulfillment flow')
+           WHERE id = ? AND deleted_at IS NULL`,
+          [getAuthenticatedUserId(req) || null, orderId]
+        );
+      }
     } catch (error) {
       logger.error('报价转换后的订单备货失败，订单保留草稿供重试:', error);
       Object.assign(followUp, {

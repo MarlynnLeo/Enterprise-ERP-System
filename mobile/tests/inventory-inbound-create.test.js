@@ -59,3 +59,32 @@ test('submits a valid warehouse and item without a client-supplied audit operato
   resolveSave({ data: { id: 10, inboundNo: 'IN-10' } })
   await flushPromises()
 })
+
+test('exposes canonical inbound types without broken return value and transmits batchNo when filled', async () => {
+  wrapper = shallowMount(CreateInbound, { global: { renderStubDefaultSlot: true } })
+  await flushPromises()
+  const typePicker = wrapper
+    .findAllComponents(Picker)
+    .find((component) => component.props('columns').some((option) => option.value === 'sales_return'))
+  expect(typePicker).toBeTruthy()
+  expect(typePicker.props('columns').some((option) => option.value === 'return')).toBe(false)
+  typePicker.vm.$emit('confirm', { selectedOptions: [{ value: 'sales_return', text: '销售退货' }] })
+
+  const warehouse = wrapper
+    .findAllComponents(Picker)
+    .find((component) => component.props('columns').some((option) => option.value === '8'))
+  warehouse.vm.$emit('confirm', { selectedOptions: [{ value: '8', text: '材料仓' }] })
+
+  wrapper.vm.$.setupState.form.items = [
+    { materialId: 7, materialName: '螺栓', quantity: '3', unitId: 1, batchNo: ' BATCH-M-99 ' }
+  ]
+  await wrapper.vm.$.setupState.onSubmit()
+  await flushPromises()
+  expect(state.api.createInbound).toHaveBeenCalledWith(
+    expect.objectContaining({
+      inboundType: 'sales_return',
+      items: [{ materialId: 7, quantity: 3, unitId: 1, locationId: 8, batchNo: 'BATCH-M-99' }]
+    }),
+    expect.any(String)
+  )
+})

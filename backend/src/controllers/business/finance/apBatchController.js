@@ -13,6 +13,7 @@ const ScopeGuard = require('../../../authorization/ScopeGuard');
 const { isValidDateOnly } = require('../../../utils/dateOnly');
 const { currentDateString } = require('../../../models/finance/helpers');
 const PaymentApprovalGuard = require('../../../services/finance/PaymentApprovalGuard');
+const financeCache = require('../../../utils/finance/financeCache');
 const {
   SETTLEMENT_ELIGIBLE_STATUSES,
   parseSettlementLine,
@@ -70,7 +71,8 @@ const batchPayments = async (req, res) => {
     }
 
     try {
-      // 防拆单绕过大额审批：按同一供应商累计本批本位币总金额做整体阈值校验
+      // 防拆单绕过大额审批：按同一供应商累计本批本位币总金额做整体阈值校验，
+      // 强制要求同一供应商多笔批量付款绑定同一个覆盖全部发票与总金额的批次 approvalId
       const supplierBatchTotals = new Map();
       const loadedInvoices = new Map();
       for (const item of payments) {
@@ -82,25 +84,52 @@ const batchPayments = async (req, res) => {
               ? 1
               : Number(inv.exchangeRate || 1);
           const baseAmt = Math.round((Number(item.amount) || 0) * rate * 100) / 100;
+          const itemApprovalId = Number(item.approvalId || req.body.approvalId || 0) || null;
           const group = supplierBatchTotals.get(inv.supplierId) || {
             supplierId: inv.supplierId,
             totalBaseAmount: 0,
             invoiceIds: [],
-            approvalId: item.approvalId || req.body.approvalId || null,
+            approvalIds: new Set(),
+            hasMissingApproval: false,
+            approvalId: null,
+            verifiedBatchApprovalId: null,
+            firstPaymentId: null,
           };
+          if (itemApprovalId) group.approvalIds.add(itemApprovalId);
+          else group.hasMissingApproval = true;
           group.totalBaseAmount = Math.round((group.totalBaseAmount + baseAmt) * 100) / 100;
           group.invoiceIds.push(Number(item.invoiceId));
           supplierBatchTotals.set(inv.supplierId, group);
         }
       }
       for (const group of supplierBatchTotals.values()) {
-        if (group.invoiceIds.length > 1 && !group.approvalId) {
-          await PaymentApprovalGuard.assertPayable(connection, {
+        if (group.invoiceIds.length > 1) {
+          if (
+            group.approvalIds.size > 1 ||
+            (group.approvalIds.size === 1 && group.hasMissingApproval && !req.body.approvalId)
+          ) {
+            throw Object.assign(
+              new Error('同一供应商多笔批量付款必须绑定同一批次付款审批单，不能混用或部分缺省审批'),
+              { statusCode: 400, code: 'PAYMENT_APPROVAL_MISMATCH' }
+            );
+          }
+          group.approvalId = group.approvalIds.size === 1 ? [...group.approvalIds][0] : null;
+          const batchApproval = await PaymentApprovalGuard.assertPayable({
+            connection,
             supplierId: group.supplierId,
-            totalAmount: group.totalBaseAmount,
-            approvalId: null,
+            amount: group.totalBaseAmount,
+            approvalId: group.approvalId,
             invoiceIds: group.invoiceIds,
           });
+          if (batchApproval?.required && batchApproval?.approvalId) {
+            if (!atomic) {
+              throw Object.assign(
+                new Error('需要大额批次审批的同一供应商批量付款必须以原子事务模式提交'),
+                { statusCode: 400, code: 'PAYMENT_APPROVAL_ATOMIC_REQUIRED' }
+              );
+            }
+            group.verifiedBatchApprovalId = batchApproval.approvalId;
+          }
         }
       }
 
@@ -131,6 +160,8 @@ const batchPayments = async (req, res) => {
             atomic ? connection : null
           );
 
+          const supplierGroup = supplierBatchTotals.get(invoice.supplierId);
+          const batchVerifiedApprovalId = supplierGroup?.verifiedBatchApprovalId || null;
           const paymentData = {
             payment_number: paymentNumber,
             supplier_id: invoice.supplierId,
@@ -143,7 +174,8 @@ const batchPayments = async (req, res) => {
             bank_account_id: bankAccountId,
             notes: notes || `批量付款 - ${batchNumber}`,
             created_by: createdBy,
-            approval_id: item.approvalId || req.body.approvalId || null,
+            approval_id: batchVerifiedApprovalId || item.approvalId || req.body.approvalId || null,
+            ...(batchVerifiedApprovalId ? { _batchApprovalVerified: true } : {}),
           };
 
           const paymentItems = [
@@ -159,6 +191,9 @@ const batchPayments = async (req, res) => {
             paymentItems,
             atomic ? connection : null
           );
+          if (supplierGroup && !supplierGroup.firstPaymentId) {
+            supplierGroup.firstPaymentId = paymentId;
+          }
 
           results.push({
             invoiceId: item.invoiceId,
@@ -187,6 +222,22 @@ const batchPayments = async (req, res) => {
       }
 
       if (atomic) {
+        for (const group of supplierBatchTotals.values()) {
+          if (group.verifiedBatchApprovalId && group.firstPaymentId) {
+            const [consumeResult] = await connection.execute(
+              `UPDATE finance_payment_approvals
+               SET status = 'used', used_at = NOW(), payment_id = ?
+               WHERE id = ? AND status = 'approved' AND used_at IS NULL`,
+              [group.firstPaymentId, group.verifiedBatchApprovalId]
+            );
+            if (!consumeResult || consumeResult.affectedRows !== 1) {
+              throw Object.assign(
+                new Error('付款审批单已被使用或状态已变更，请刷新后重试'),
+                { statusCode: 400, code: 'PAYMENT_APPROVAL_CONSUME_FAILED' }
+              );
+            }
+          }
+        }
         await connection.commit();
       } else if (results.length === 0 && errors.length > 0) {
         return ResponseHandler.error(
@@ -203,6 +254,10 @@ const batchPayments = async (req, res) => {
             errors,
           }
         );
+      }
+
+      if (results.length > 0) {
+        await financeCache.invalidateAging('ap');
       }
 
       return ResponseHandler.success(

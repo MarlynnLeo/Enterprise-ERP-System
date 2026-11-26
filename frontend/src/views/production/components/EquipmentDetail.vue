@@ -17,14 +17,14 @@
           </template>
           <el-descriptions :column="1" border>
             <el-descriptions-item label="设备编码">
-              {{ equipment.equipmentCode }}
+              {{ equipment.code || equipment.equipmentCode || '-' }}
             </el-descriptions-item>
             <el-descriptions-item label="设备名称">
-              {{ equipment.equipmentName }}
+              {{ equipment.name || equipment.equipmentName || '-' }}
             </el-descriptions-item>
             <el-descriptions-item label="设备类型">
-              <el-tag :type="getEquipmentTypeTagType(equipment.equipmentType)">
-                {{ getEquipmentTypeText(equipment.equipmentType) }}
+              <el-tag :type="getEquipmentTypeTagType(equipment.model || equipment.equipmentType)">
+                {{ equipment.model || getEquipmentTypeText(equipment.equipmentType) || '-' }}
               </el-tag>
             </el-descriptions-item>
             <el-descriptions-item label="当前状态">
@@ -38,17 +38,14 @@
             <el-descriptions-item label="制造商">
               {{ equipment.manufacturer || '-' }}
             </el-descriptions-item>
-            <el-descriptions-item label="序列号">
-              {{ equipment.serialNumber || '-' }}
+            <el-descriptions-item label="安装位置">
+              {{ equipment.location || '-' }}
             </el-descriptions-item>
-            <el-descriptions-item label="IP地址">
-              {{ equipment.ipAddress || '-' }}
+            <el-descriptions-item label="规格参数">
+              {{ equipment.specs || '-' }}
             </el-descriptions-item>
-            <el-descriptions-item label="端口">
-              {{ equipment.port || '-' }}
-            </el-descriptions-item>
-            <el-descriptions-item label="连接方式">
-              {{ equipment.connectionType || '-' }}
+            <el-descriptions-item label="责任人">
+              {{ equipment.responsiblePerson || '-' }}
             </el-descriptions-item>
           </el-descriptions>
         </el-card>
@@ -269,7 +266,7 @@ const acknowledgeAlarm = async (alarmId) => {
 const resolveAlarm = async (alarm) => {
   try {
     const { value: resolutionNote } = await ElMessageBox.prompt(
-      `解决报警: ${alarm.alarm_message}`,
+      `解决报警: ${alarm.alarmMessage || ''}`,
       '解决报警',
       {
         inputPlaceholder: '请输入解决方案和处理结果',

@@ -5,16 +5,20 @@
  */
 
 const { pool } = require('../../config/db');
+const { parsePagination } = require('../../utils/safePagination');
+const { mapKeysToSnake } = require('../../utils/fieldMap');
 
 class WorkStationService {
   /**
    * 获取工位列表
    */
   static async getList(params = {}) {
-    const page = parseInt(params.page, 10) || 1;
-    const pageSize = parseInt(params.pageSize, 10) || 20;
+    const pagination = parsePagination(params.page, params.pageSize, {
+      defaultPageSize: 20,
+      maxPageSize: 100,
+    });
+    const { page, pageSize, offset } = pagination;
     const { lineCode, stationType, isActive, keyword } = params;
-    const offset = (page - 1) * pageSize;
 
     let where = 'WHERE 1=1';
     const values = [];
@@ -74,7 +78,8 @@ class WorkStationService {
   /**
    * 创建工位
    */
-  static async create(data) {
+  static async create(rawData = {}) {
+    const data = mapKeysToSnake(rawData);
     const {
       code,
       name,
@@ -83,20 +88,35 @@ class WorkStationService {
       station_type,
       capacity,
       equipment_id,
+      is_active,
       sort_order,
       description,
     } = data;
+    const trimmedCode = String(code ?? '').trim();
+    const trimmedName = String(name ?? '').trim();
+    if (!trimmedCode || !trimmedName) {
+      const err = new Error('工位编码和名称不能为空');
+      err.statusCode = 400;
+      throw err;
+    }
+    const [dup] = await pool.query('SELECT id FROM work_stations WHERE code = ?', [trimmedCode]);
+    if (dup.length > 0) {
+      const err = new Error(`工位编码 "${trimmedCode}" 已存在`);
+      err.statusCode = 400;
+      throw err;
+    }
     const [result] = await pool.query(
-      `INSERT INTO work_stations (code, name, line_code, line_name, station_type, capacity, equipment_id, sort_order, description)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO work_stations (code, name, line_code, line_name, station_type, capacity, equipment_id, is_active, sort_order, description)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
-        code,
-        name,
+        trimmedCode,
+        trimmedName,
         line_code || null,
         line_name || null,
         station_type || 'assembly',
         capacity || 1,
         equipment_id || null,
+        is_active !== undefined ? (Number(is_active) ? 1 : 0) : 1,
         sort_order || 0,
         description || null,
       ]
@@ -107,7 +127,42 @@ class WorkStationService {
   /**
    * 更新工位
    */
-  static async update(id, data) {
+  static async update(id, rawData = {}) {
+    const existing = await this.getById(id);
+    if (!existing) {
+      const err = new Error('工位不存在');
+      err.statusCode = 404;
+      throw err;
+    }
+    const data = mapKeysToSnake(rawData);
+    if (data.code !== undefined) {
+      data.code = String(data.code ?? '').trim();
+      if (!data.code) {
+        const err = new Error('工位编码不能为空');
+        err.statusCode = 400;
+        throw err;
+      }
+      const [dup] = await pool.query('SELECT id FROM work_stations WHERE code = ? AND id <> ?', [
+        data.code,
+        id,
+      ]);
+      if (dup.length > 0) {
+        const err = new Error(`工位编码 "${data.code}" 已存在`);
+        err.statusCode = 400;
+        throw err;
+      }
+    }
+    if (data.name !== undefined) {
+      data.name = String(data.name ?? '').trim();
+      if (!data.name) {
+        const err = new Error('工位名称不能为空');
+        err.statusCode = 400;
+        throw err;
+      }
+    }
+    if (data.equipment_id === '') data.equipment_id = null;
+    if (data.is_active !== undefined) data.is_active = Number(data.is_active) ? 1 : 0;
+
     const fields = [];
     const values = [];
     const allowedFields = [
@@ -130,7 +185,7 @@ class WorkStationService {
       }
     }
 
-    if (fields.length === 0) return this.getById(id);
+    if (fields.length === 0) return existing;
 
     values.push(id);
     await pool.query(`UPDATE work_stations SET ${fields.join(', ')} WHERE id = ?`, values);
@@ -141,15 +196,23 @@ class WorkStationService {
    * 删除工位
    */
   static async delete(id) {
-    // 检查是否有正在执行的装配任务使用此工位
+    // 过滤已软删除的生产任务，避免废单残留工序永久锁死工位
     const [[{ count }]] = await pool.query(
-      `SELECT COUNT(*) as count FROM production_processes WHERE station_id = ? AND status IN ('pending', 'in_progress')`,
+      `SELECT COUNT(*) as count
+       FROM production_processes pp
+       JOIN production_tasks pt ON pt.id = pp.task_id AND pt.deleted_at IS NULL
+       WHERE pp.station_id = ? AND pp.status IN ('pending', 'in_progress')`,
       [id]
     );
     if (count > 0) {
       throw new Error('该工位有正在执行的装配任务，无法删除');
     }
-    await pool.query('DELETE FROM work_stations WHERE id = ?', [id]);
+    const [delResult] = await pool.query('DELETE FROM work_stations WHERE id = ?', [id]);
+    if (delResult.affectedRows === 0) {
+      const err = new Error('工位不存在');
+      err.statusCode = 404;
+      throw err;
+    }
     return { success: true };
   }
 

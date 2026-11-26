@@ -35,7 +35,7 @@
         </el-form-item>
       </template>
       <template #actions>
-        <el-button type="success" @click="handleExport">
+        <el-button v-if="canExport" type="success" @click="handleExport">
           <el-icon><Download /></el-icon> 导出
         </el-button>
       </template>
@@ -184,8 +184,8 @@
       </el-form>
       <template #footer>
         <span class="dialog-footer">
-          <el-button @click="dialogVisible = false">{{ dialogReadonly ? '关闭' : '取消' }}</el-button>
-          <el-button v-if="!dialogReadonly" type="primary" @click="submitForm">确定</el-button>
+          <el-button :disabled="detailActionLoading" @click="dialogVisible = false">{{ dialogReadonly ? '关闭' : '取消' }}</el-button>
+          <el-button v-if="!dialogReadonly" type="primary" :loading="detailActionLoading" :disabled="detailActionLoading" @click="submitForm">确定</el-button>
         </span>
       </template>
     </AppDialog>
@@ -211,6 +211,7 @@ const authStore = useAuthStore();
 const canCreate = computed(() => authStore.hasPermission('basedata:units:create'));
 const canUpdate = computed(() => authStore.hasPermission('basedata:units:update'));
 const canDelete = computed(() => authStore.hasPermission('basedata:units:delete'));
+const canExport = computed(() => authStore.hasPermission('basedata:units:export'));
 
 // ==================== 通用工具函数 ====================
 const parsePagedResponse = (response) => {
@@ -280,10 +281,13 @@ onMounted(() => {
 // 导出数据
 const handleExport = async () => {
   try {
-    const response = await baseDataApi.exportUnits({
-      name: searchForm.name,
-      status: searchForm.status
-    });
+    const exportParams = {
+      unitName: searchForm.name || undefined,
+      status: searchForm.status !== '' && searchForm.status !== null && searchForm.status !== undefined
+        ? searchForm.status
+        : undefined
+    };
+    const response = await baseDataApi.exportUnits(exportParams);
     const url = window.URL.createObjectURL(new Blob([response.data]));
     const link = document.createElement('a');
     link.href = url;
@@ -291,6 +295,7 @@ const handleExport = async () => {
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    window.URL.revokeObjectURL(url);
     ElMessage.success('导出成功');
   } catch {
     ElMessage.error('导出失败');
@@ -318,6 +323,8 @@ const fetchStats = async () => {
 
 // 获取单位列表
 const fetchData = async () => {
+  const isCurrent = pageRequests.start('list');
+  if (!isCurrent()) return;
   loading.value = true;
   try {
     const params = {
@@ -334,17 +341,19 @@ const fetchData = async () => {
     });
 
     const response = await baseDataApi.getUnits(params);
+    if (!isCurrent()) return;
     const { data, total: totalCount } = parsePagedResponse(response);
 
     tableData.value = data;
     total.value = totalCount || data.length;
   } catch (error) {
+    if (!isCurrent()) return;
     console.error('获取单位列表失败:', error);
     ElMessage.error('获取单位列表失败');
     tableData.value = [];
     total.value = 0;
   } finally {
-    loading.value = false;
+    if (isCurrent()) loading.value = false;
   }
 };
 
@@ -366,6 +375,7 @@ const resetSearch = () => {
 // 分页相关
 const handleSizeChange = (val) => {
   pageSize.value = val;
+  currentPage.value = 1;
   fetchData();
 };
 

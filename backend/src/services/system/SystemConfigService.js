@@ -22,11 +22,38 @@ class SystemConfigService {
         [configKey]
       );
 
-      if (rows.length === 0) {
+      let row = rows[0] || null;
+      if (!row) {
+        try {
+          const [settingRows] = await db.pool.execute(
+            'SELECT `value` AS config_value FROM system_settings WHERE `key` = ? LIMIT 1',
+            [configKey]
+          );
+          if (settingRows && settingRows.length > 0) {
+            const rawVal = settingRows[0].config_value;
+            let inferredType = 'string';
+            if (typeof defaultValue === 'boolean') {
+              inferredType = 'boolean';
+            } else if (typeof defaultValue === 'number') {
+              inferredType = 'number';
+            } else if (
+              typeof rawVal === 'string' &&
+              ['true', 'false'].includes(rawVal.trim().toLowerCase())
+            ) {
+              inferredType = 'boolean';
+            }
+            row = { config_value: rawVal, config_type: inferredType };
+          }
+        } catch {
+          // 忽略回退表不存在或测试单次 mock 未覆盖场景
+        }
+      }
+
+      if (!row) {
         return defaultValue;
       }
 
-      const { config_value, config_type } = rows[0];
+      const { config_value, config_type } = row;
 
       // 根据类型转换值
       switch (config_type) {

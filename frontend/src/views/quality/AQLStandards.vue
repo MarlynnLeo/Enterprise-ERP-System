@@ -334,6 +334,7 @@ const resetForm = () => {
 };
 
 const handleSizeChange = (val) => {
+  currentPage.value = 1;
   pageSize.value = val;
   fetchData();
 };

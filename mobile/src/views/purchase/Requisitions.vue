@@ -129,7 +129,7 @@
 
 <script setup>
   defineOptions({ name: 'PurchaseRequisitions' })
-  import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
+  import { ref, reactive, computed, onMounted, onActivated, onBeforeUnmount } from 'vue'
   import DataYearPicker from '@/components/common/DataYearPicker.vue'
   import { useRouter } from 'vue-router'
   import {
@@ -330,7 +330,16 @@
     router.push('/purchase/orders')
   }
 
+  let activatedOnce = false
   onMounted(() => {
+    loadRequisitionList()
+  })
+  onActivated(() => {
+    if (!activatedOnce) {
+      activatedOnce = true
+      return
+    }
+    resetList()
     loadRequisitionList()
   })
   watchAiBusinessHandoff(router, next => {

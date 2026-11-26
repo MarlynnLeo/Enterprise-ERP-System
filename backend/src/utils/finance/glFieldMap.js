@@ -48,6 +48,7 @@ const UNIFIED_DOCUMENT_TYPE_LABELS = Object.freeze({
   ar_invoice: '应收发票',
   purchase_invoice: '采购发票',
   sales_invoice: '销售发票',
+  sales_collection: '销售收款',
   receipt: '收据',
   invoice: '发票',
   payment: '付款单',
@@ -173,6 +174,10 @@ function fromGlAccountApi(body = {}) {
 
 function fromGlAccountListQuery(query = {}) {
   const filters = {};
+  const keyword = query.keyword ?? query.search;
+  if (typeof keyword === 'string' && keyword.trim()) {
+    filters.keyword = keyword.trim();
+  }
   if (query.accountCode) {
     filters.account_code = query.accountCode;
   }
@@ -313,10 +318,15 @@ function normalizeDocumentTypeQuery(type) {
   return arr.length === 1 ? arr[0] : arr;
 }
 
+function isTruthyFlagQuery(value) {
+  return value === true || value === 'true' || value === 1 || value === '1';
+}
+
 function fromGlEntryListQuery(query = {}) {
   const filters = {};
-  if (typeof query.search === 'string' && query.search.trim()) {
-    filters.search = query.search.trim();
+  const search = query.search ?? query.keyword;
+  if (typeof search === 'string' && search.trim()) {
+    filters.search = search.trim();
   }
   if (query.includeItems === true || query.includeItems === 'true') {
     filters.include_items = true;
@@ -340,11 +350,9 @@ function fromGlEntryListQuery(query = {}) {
     filters.period_id = parseInt(query.periodId, 10);
   }
   if (query.isPosted !== undefined && query.isPosted !== '') {
-    filters.is_posted =
-      query.isPosted === true || query.isPosted === 'true' || query.isPosted === 1;
+    filters.is_posted = isTruthyFlagQuery(query.isPosted);
   } else if (query.is_posted !== undefined && query.is_posted !== '') {
-    filters.is_posted =
-      query.is_posted === true || query.is_posted === 'true' || query.is_posted === 1;
+    filters.is_posted = isTruthyFlagQuery(query.is_posted);
   }
   return filters;
 }
@@ -364,6 +372,7 @@ function toBankTransactionApi(row) {
     bankAccountId: row.bank_account_id ?? row.bankAccountId ?? null,
     accountName: row.account_name ?? row.accountName ?? null,
     bankName: row.bank_name ?? row.bankName ?? null,
+    currencyCode: row.currency_code ?? row.currencyCode ?? 'CNY',
     amount: toNumber(row.amount, 0),
     relatedParty: row.related_party ?? row.relatedParty ?? null,
     description: row.description ?? null,

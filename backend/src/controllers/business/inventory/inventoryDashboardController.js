@@ -104,18 +104,8 @@ const getDashboardSummary = async (req, res) => {
       GROUP BY month
     `;
 
-    // 5. 预警清单 (分页拉一些足够展示)
-    const alertQuery = `
-      SELECT
-        m.id,
-        m.code,
-        m.name,
-        m.specs as specification,
-        u.name as unit,
-        COALESCE(m.min_stock, 0) as safetyStock,
-        COALESCE(m.max_stock, 0) as maxStock,
-        COALESCE(s.quantity, 0) as quantity,
-        COALESCE(l.name, '未分配库位') as location
+    // 5. 预警统计（全量聚合，不受列表 LIMIT 截断）与预警清单
+    const alertSubquery = `
       FROM materials m
       LEFT JOIN units u ON m.unit_id = u.id
       LEFT JOIN locations l ON m.location_id = l.id
@@ -127,9 +117,44 @@ const getDashboardSummary = async (req, res) => {
           AND (mat.location_id IS NULL OR il.location_id = mat.location_id)${stockLedgerFilter.sql}
         GROUP BY il.material_id
       ) s ON m.id = s.material_id
-      WHERE (COALESCE(s.quantity, 0) <= COALESCE(m.min_stock, 0) AND COALESCE(m.min_stock, 0) > 0)
-         OR (COALESCE(s.quantity, 0) >= COALESCE(m.max_stock, 0) AND COALESCE(m.max_stock, 0) > 0)
+      WHERE (COALESCE(s.quantity, 0) < COALESCE(m.min_stock, 0) AND COALESCE(m.min_stock, 0) > 0)
+         OR (COALESCE(s.quantity, 0) > COALESCE(m.max_stock, 0) AND COALESCE(m.max_stock, 0) > 0)
          OR (COALESCE(s.quantity, 0) <= 0)
+    `;
+
+    const alertCountQuery = `
+      SELECT
+        SUM(
+          CASE
+            WHEN COALESCE(s.quantity, 0) <= 0
+              OR (COALESCE(m.min_stock, 0) > 0 AND COALESCE(s.quantity, 0) < COALESCE(m.min_stock, 0))
+            THEN 1 ELSE 0
+          END
+        ) AS low_count,
+        SUM(
+          CASE
+            WHEN COALESCE(s.quantity, 0) > 0
+              AND NOT (COALESCE(m.min_stock, 0) > 0 AND COALESCE(s.quantity, 0) < COALESCE(m.min_stock, 0))
+              AND COALESCE(m.max_stock, 0) > 0
+              AND COALESCE(s.quantity, 0) > COALESCE(m.max_stock, 0)
+            THEN 1 ELSE 0
+          END
+        ) AS overstock_count
+      ${alertSubquery}
+    `;
+
+    const alertQuery = `
+      SELECT
+        m.id,
+        m.code,
+        m.name,
+        m.specs as specification,
+        u.name as unit,
+        COALESCE(m.min_stock, 0) as safetyStock,
+        COALESCE(m.max_stock, 0) as maxStock,
+        COALESCE(s.quantity, 0) as quantity,
+        COALESCE(l.name, '未分配库位') as location
+      ${alertSubquery}
       LIMIT 200
     `;
 
@@ -142,6 +167,7 @@ const getDashboardSummary = async (req, res) => {
       [categoryRes],
       [inboundTrendRes],
       [outboundTrendRes],
+      [alertCountRes],
       [alertRes],
     ] = await Promise.all([
       db.pool.execute(stockQuery, stockLedgerFilter.params),
@@ -150,6 +176,7 @@ const getDashboardSummary = async (req, res) => {
       db.pool.execute(categoryQuery),
       db.pool.execute(inboundTrendQuery, trendParams),
       db.pool.execute(outboundTrendQuery, trendParams),
+      db.pool.execute(alertCountQuery, stockLedgerFilter.params),
       db.pool.execute(alertQuery, stockLedgerFilter.params),
     ]);
 
@@ -223,8 +250,8 @@ const getDashboardSummary = async (req, res) => {
         inbound: { count: inboundCount, items: inboundItemsQty },
         outbound: { count: outboundCount, items: outboundItemsQty },
         alerts: {
-          low: alertsList.filter((a) => a.type === 'low' || a.type === 'critical').length,
-          overstock: alertsList.filter((a) => a.type === 'overstock').length,
+          low: Number(alertCountRes[0]?.low_count) || 0,
+          overstock: Number(alertCountRes[0]?.overstock_count) || 0,
         },
       },
       categoryDistribution: {

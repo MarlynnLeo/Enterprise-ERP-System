@@ -115,7 +115,7 @@ module.exports = {
     try {
       const { taskId } = req.params;
 
-      // 1. 严格 ID 匹配：只接受 cost_variance_records.id
+      // 1. 支持按差异记录 ID 或生产任务 ID 查询
       const [records] = await db.pool.execute(
         `
                 SELECT
@@ -127,9 +127,11 @@ module.exports = {
                 FROM cost_variance_records cv
                 JOIN production_tasks pt ON cv.task_id = pt.id
                 LEFT JOIN materials m ON cv.product_id = m.id
-                WHERE cv.id = ?
+                WHERE cv.id = ? OR cv.task_id = ?
+                ORDER BY cv.id DESC
+                LIMIT 1
             `,
-        [taskId]
+        [taskId, taskId]
       );
 
       if (records.length === 0) {

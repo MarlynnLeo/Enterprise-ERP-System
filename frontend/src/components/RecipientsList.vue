@@ -43,7 +43,7 @@
           </el-table-column>
           <el-table-column label="阅读时间" width="180">
             <template #default="{ row }">
-              {{ row.read_at ? formatDate(row.read_at) : '-' }}
+              {{ row.readAt ? formatDate(row.readAt) : '-' }}
             </template>
           </el-table-column>
         </el-table>

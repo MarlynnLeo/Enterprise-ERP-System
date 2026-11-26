@@ -17,6 +17,18 @@ export const formatSettlementAmount = (amount, source = 'CNY') => {
   return symbol + Number(amount).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 }
 
+export const toBaseCnyAmount = (amount, source = 'CNY', baseAmount = null) => {
+  if (baseAmount !== null && baseAmount !== undefined && baseAmount !== '' && Number.isFinite(Number(baseAmount))) {
+    return Number(baseAmount)
+  }
+  const num = Number(amount) || 0
+  const currency = settlementCurrency(source)
+  if (currency === 'CNY') return num
+  const rate = Number(source?.exchangeRate ?? source?.exchange_rate)
+  if (!Number.isFinite(rate) || rate <= 0) return 0
+  return Math.round(num * rate * 100) / 100
+}
+
 export const matchingSettlementBanks = (accounts, source) => accounts.filter(
   account => settlementCurrency(account) === settlementCurrency(source)
 )

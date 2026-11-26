@@ -101,6 +101,7 @@ export function useOrderForm(fetchDataCallback, updateParamsCallback) {
   const materialsLoading = ref(false)
 
   // 表单数据
+  const editingWorkbenchRevision = ref('')
   const form = reactive({
     customerId: '',
     customerName: '',
@@ -529,6 +530,9 @@ export function useOrderForm(fetchDataCallback, updateParamsCallback) {
         delivery_date: form.deliveryDate,
         order_date: formatLocalDate(new Date()),
         updated_at: new Date().toISOString(),
+        ...(dialogType.value === 'edit' && editingWorkbenchRevision.value
+          ? { workbenchRevision: editingWorkbenchRevision.value }
+          : {}),
         status: orderStatus,
         should_generate_plans: shouldGeneratePlans,
         subtotal: form.subtotal ?? 0,
@@ -596,6 +600,7 @@ export function useOrderForm(fetchDataCallback, updateParamsCallback) {
     formRequest++
     dialogLoading.value = false
     dialogType.value = 'add'
+    editingWorkbenchRevision.value = ''
     selectedCustomerOption.value = null
     refreshFilteredCustomers()
     Object.keys(form).forEach(key => {
@@ -621,6 +626,7 @@ export function useOrderForm(fetchDataCallback, updateParamsCallback) {
     if (formSaving.value) return
     const request = ++formRequest
     dialogType.value = 'edit'
+    editingWorkbenchRevision.value = ''
     selectedCustomerOption.value = null
     Object.keys(form).forEach(key => {
       if (key === 'items') form[key] = []
@@ -633,6 +639,7 @@ export function useOrderForm(fetchDataCallback, updateParamsCallback) {
       if (request !== formRequest) return
       const orderDetail = response.data
       if (!orderDetail?.id || String(orderDetail.id) !== String(row.id)) throw new Error('订单详情不完整，请重新打开')
+      editingWorkbenchRevision.value = orderDetail.workbenchRevision || ''
       const contractCodeVal = orderDetail.contractCode || row.contractCode || ''
       const customerIdVal = orderDetail.customerId || row.customerId || ''
       const customerNameVal = orderDetail.customerName || row.customerName || row.customer || ''

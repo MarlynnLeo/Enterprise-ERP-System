@@ -4,6 +4,7 @@
  */
 
 const runtime = require('./runtime');
+const { currentDateString, addDaysToDateString } = require('../../../utils/dateUtils');
 const {
   NonconformingProduct,
   logger,
@@ -405,7 +406,7 @@ module.exports = {
           order.supplier_name,
           warehouse.id,
           warehouse.name,
-          new Date().toISOString().slice(0, 10),
+          currentDateString(),
           operator,
           remarks,
           RECEIPT_STATUS.INSPECTED,
@@ -521,8 +522,7 @@ module.exports = {
       }
 
       // 生成退货单号 - 使用配置化的前缀
-      const date = new Date();
-      const dateStr = date.toISOString().slice(2, 10).replace(/-/g, ''); // YYMMDD
+      const dateStr = currentDateString().slice(2, 10).replace(/-/g, ''); // YYMMDD
       const prefix = `${businessConfig.documentPrefix.RETURN}${dateStr}`; // 使用配置的退货单前缀
 
       const [maxNoResult] = await connection.query(
@@ -589,14 +589,16 @@ module.exports = {
             const [originRows] = await connection.query(
               `
                 SELECT
-                  receipt_id,
-                  receipt_no,
-                  purchase_order_id as order_id,
-                  purchase_order_no as order_no,
-                  supplier_id,
-                  supplier_name
-                FROM v_batch_stock
-                WHERE batch_number = ?
+                  vbs.receipt_id,
+                  vbs.receipt_no,
+                  vbs.purchase_order_id as order_id,
+                  vbs.purchase_order_no as order_no,
+                  COALESCE(pr.supplier_id, po.supplier_id) as supplier_id,
+                  vbs.supplier_name
+                FROM v_batch_stock vbs
+                LEFT JOIN purchase_receipts pr ON pr.id = vbs.receipt_id
+                LEFT JOIN purchase_orders po ON po.id = vbs.purchase_order_id
+                WHERE vbs.batch_number = ?
                 LIMIT 1
               `,
               [ncp.batch_no]
@@ -738,7 +740,7 @@ module.exports = {
           inspection.supplier_name,
           warehouse.id,
           warehouse.name,
-          new Date().toISOString().slice(0, 10),
+          currentDateString(),
           ncp.disposition_reason || '质量不合格',
           parseFloat(ncp.handling_cost) || 0, // total_amount - 使用处理成本作为退货金额
           operator, // ✅ 使用实际操作人而不是硬编码'system'
@@ -850,8 +852,7 @@ module.exports = {
       logger.info(`Processing NCP scrap disposition: ncpNo=${ncp.ncp_no}, quantity=${quantity}`);
 
       // 生成报废单号 - 使用配置化的前缀
-      const date = new Date();
-      const dateStr = date.toISOString().slice(2, 10).replace(/-/g, ''); // YYMMDD
+      const dateStr = currentDateString().slice(2, 10).replace(/-/g, ''); // YYMMDD
       const prefix = `${businessConfig.documentPrefix.SCRAP}${dateStr}`;
 
       const [maxNoResult] = await connection.query(
@@ -881,7 +882,7 @@ module.exports = {
           ncp.material_name,
           quantity,
           ncp.disposition_reason || '质量不合格',
-          new Date().toISOString().slice(0, 10),
+          currentDateString(),
           ncp.handling_cost || 0,
           'pending',
           await resolveActorLabel(connection, ncp.disposition_by, ncp.created_by),
@@ -946,7 +947,7 @@ module.exports = {
           quantity,
           ncp.disposition_reason || '质量不合格',
           ncp.defect_description || '请根据缺陷描述进行返工',
-          new Date().toISOString().slice(0, 10),
+          currentDateString(),
           'pending',
           await resolveActorLabel(connection, ncp.disposition_by, ncp.created_by),
         ]
@@ -1027,8 +1028,7 @@ module.exports = {
       // 注：replacement_orders 表应在数据库迁移脚本中创建，不在事务中动态建表
 
       // 4. 生成换货单号 - 使用配置化的前缀
-      const date = new Date();
-      const dateStr = date.toISOString().slice(2, 10).replace(/-/g, ''); // YYMMDD
+      const dateStr = currentDateString().slice(2, 10).replace(/-/g, ''); // YYMMDD
       const prefix = `${businessConfig.documentPrefix.REPLACEMENT}${dateStr}`;
 
       const [maxNoResult] = await connection.query(
@@ -1042,8 +1042,7 @@ module.exports = {
       const replacementNo = `${prefix}${String(sequence).padStart(3, '0')}`;
 
       // 5. 创建换货记录
-      const expectedDate = new Date();
-      expectedDate.setDate(expectedDate.getDate() + 7); // 预计7天后到货
+      const expectedDateStr = addDaysToDateString(currentDateString(), 7); // 预计7天后到货
 
       const [replacementResult] = await connection.query(
         `INSERT INTO replacement_orders (
@@ -1064,7 +1063,7 @@ module.exports = {
           ncp.material_name,
           quantity,
           ncp.disposition_reason || '质量不合格,要求换货',
-          expectedDate.toISOString().slice(0, 10),
+          expectedDateStr,
           'pending',
           await resolveActorLabel(connection, ncp.disposition_by, ncp.created_by),
         ]
@@ -1113,7 +1112,7 @@ module.exports = {
         replacementId,
         replacementNo,
         returnNo: returnResult.returnNo,
-        expectedDate: expectedDate.toISOString().slice(0, 10),
+        expectedDate: expectedDateStr,
       };
     } catch (error) {
       logger.error('处理换货失败:', error);

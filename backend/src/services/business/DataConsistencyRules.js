@@ -271,7 +271,7 @@ const consistencyRules = [
         AND i.created_at >= ${sqlLiteral(INVENTORY_POSTING_CUTOVER_AT)}
       GROUP BY i.id, i.inbound_no
       HAVING COUNT(l.id) = 0
-         AND COUNT(CASE WHEN pd.finance_status IN ('pending', 'approved') THEN pl.id END) = 0
+         AND COUNT(CASE WHEN pd.finance_status IN ('pending', 'approved', 'rejected') THEN pl.id END) = 0
     `,
   },
   {
@@ -302,7 +302,7 @@ const consistencyRules = [
         AND COALESCE(oi.issued_qty, 0) > 0.000001
       GROUP BY o.id, o.outbound_no
       HAVING COUNT(l.id) = 0
-         AND COUNT(CASE WHEN pd.finance_status IN ('pending', 'approved') THEN pl.id END) = 0
+         AND COUNT(CASE WHEN pd.finance_status IN ('pending', 'approved', 'rejected') THEN pl.id END) = 0
     `,
   },
   {

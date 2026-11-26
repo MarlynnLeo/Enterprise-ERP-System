@@ -11,6 +11,8 @@
   import { formatFinanceMoney } from '@/utils/financeCurrency'
   import { apApprovalCreatePermissions, apApprovalReadPermissions, apApprovalStatuses, positiveApprovalId } from '@/utils/apPaymentApproval'
 
+  defineOptions({ name: 'FinanceAPPaymentApprovals' })
+
   const router = useRouter()
   const auth = useAuthStore()
   const pageConfig = {

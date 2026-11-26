@@ -18,6 +18,7 @@ const { currentDateString } = require('../utils/dateUtils');
 const { isTruthyFlag } = require('../utils/finance/settlementMath');
 const { requirePositiveMoney: normalizePositiveAmount } = require('../utils/money');
 const { normalizeDateInput } = require('./finance/helpers');
+const { buildDateRangeSql } = require('../middleware/dataYearScope');
 const {
   getAccountIdByCode,
   getOpenPeriodIdByDate,
@@ -1281,7 +1282,11 @@ const expenseModel = {
         categoryParams
       );
 
-      // 月度趋势（最近6个月）
+      // 月度趋势（若传入 startDate/endDate 则按对应年度/区间统计，否则默认最近6个月）
+      const trendRange =
+        filters.startDate || filters.endDate
+          ? buildDateRangeSql('e.expense_date', filters.startDate, filters.endDate)
+          : { sql: ' AND e.expense_date >= DATE_SUB(CURDATE(), INTERVAL 6 MONTH)', params: [] };
       const [monthlyTrend] = await db.pool.execute(
         `SELECT
           DATE_FORMAT(e.expense_date, '%Y-%m') as month,
@@ -1290,11 +1295,11 @@ const expenseModel = {
         FROM expenses e
         ${scopeClause.join || ''}
         WHERE e.status IN ('approved', 'paid') AND e.deleted_at IS NULL
-          AND e.expense_date >= DATE_SUB(CURDATE(), INTERVAL 6 MONTH)
+          ${trendRange.sql}
           ${scopeClause.where || ''}
         GROUP BY DATE_FORMAT(e.expense_date, '%Y-%m')
         ORDER BY month`,
-        scopeClause.params || []
+        [...trendRange.params, ...(scopeClause.params || [])]
       );
 
       return {

@@ -20,6 +20,7 @@ const CashTransactionModel = require('../../../../models/cash/CashTransaction');
 const { getAuthenticatedUserId } = require('../../../../utils/authContext');
 const { currentDateString } = require('../../../../utils/dateUtils');
 const { safeParseId } = require('../../../../utils/safeParseId');
+const { parsePagination } = require('../../../../utils/safePagination');
 const ScopeGuard = require('../../../../authorization/ScopeGuard');
 const db = require('../../../../config/db');
 const { CASH_METADATA_FIELDS } = require('../../../../services/finance/cashVoucherMetadata');
@@ -48,16 +49,20 @@ const cashTransactionController = {
    */
   getCashTransactions: async (req, res) => {
     try {
-      const { page = 1, pageSize = 20, type, category, startDate, endDate, search } = req.query;
+      const { type, category, startDate, endDate } = req.query;
+      const pagination = parsePagination(req.query.page, req.query.pageSize ?? req.query.limit, {
+        defaultPageSize: 20,
+        maxPageSize: 100,
+      });
 
       const filters = {
-        page: parseInt(page),
-        pageSize: parseInt(pageSize),
+        page: pagination.page,
+        pageSize: pagination.pageSize,
         type,
         category,
         startDate,
         endDate,
-        search,
+        search: req.query.search || req.query.keyword,
       };
       filters.scopeClause = await ScopeGuard.applyListScope(req, 'cash_transaction', {
         tableAlias: 't',
@@ -71,8 +76,8 @@ const cashTransactionController = {
         {
           transactions: result.transactions || [],
           total: result.pagination?.total || 0,
-          page: parseInt(page),
-          pageSize: parseInt(pageSize),
+          page: pagination.page,
+          pageSize: pagination.pageSize,
         },
         '获取现金交易列表成功'
       );

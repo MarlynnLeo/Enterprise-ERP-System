@@ -140,7 +140,10 @@ const paymentRules = {
     {
       validator: (rule, value, callback) => {
         const amount = Number(value)
-        if (!Number.isFinite(amount) || amount <= 0 || amount > Number(editableForm.value.balanceValue)) {
+        const balance = Number(editableForm.value.balanceValue)
+        const amountCents = Math.round(amount * 100)
+        const balanceCents = Math.round(balance * 100)
+        if (!Number.isFinite(amount) || !Number.isFinite(balance) || amountCents <= 0 || amountCents > balanceCents) {
           callback(new Error('收款金额须大于 0 且不超过剩余金额'))
         } else {
           callback()

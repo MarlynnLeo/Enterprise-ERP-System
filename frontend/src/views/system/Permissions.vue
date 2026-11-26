@@ -34,7 +34,7 @@
           </div>
         </div>
 
-        <BusinessTable ref="roleTableRef" title="权限管理" :loading="roleLoading" :batch-actions="roleBatchActions" :batch-loading="roleDetailLoading || roleSaveLoading || permissionSaveLoading" :batch-refresh="loadRoles"
+        <BusinessTable ref="roleTableRef" title="权限管理" preference-key="roles" :loading="roleLoading" :batch-actions="roleBatchActions" :batch-loading="roleDetailLoading || roleSaveLoading || permissionSaveLoading" :batch-refresh="loadRoles"
           :data="roleList"
           class="table-row-click w-full"
           border
@@ -156,7 +156,7 @@
           </div>
         </div>
 
-        <BusinessTable ref="menuTableRef" title="权限管理" :loading="menuLoading" :batch-actions="menuBatchActions" :batch-loading="menuDetailLoading || menuSaveLoading" :batch-refresh="loadMenus"
+        <BusinessTable ref="menuTableRef" title="权限管理" preference-key="menus" :loading="menuLoading" :batch-actions="menuBatchActions" :batch-loading="menuDetailLoading || menuSaveLoading" :batch-refresh="loadMenus"
           :data="menuList"
           class="table-row-click w-full"
           border
@@ -525,7 +525,7 @@
           }}</el-descriptions-item>
           <el-descriptions-item label="图标" v-if="menuForm.type !== 2" :span="2">
             <el-icon v-if="menuForm.icon" class="icon-middle-sm"
-              ><component :is="menuForm.icon"
+              ><component :is="getIconComponent(menuForm.icon)"
             /></el-icon>
             {{ menuForm.icon || '-' }}
           </el-descriptions-item>
@@ -916,6 +916,7 @@ const loadRoles = async () => {
 };
 // 角色分页处理
 const handleRoleSizeChange = (newSize) => {
+  roleCurrentPage.value = 1;
   rolePageSize.value = newSize;
   loadRoles();
 };
@@ -1512,29 +1513,20 @@ const handleEditMenu = (row) => {
   menuDialogVisible.value = true;
 };
 // 删除菜单
-const handleDeleteMenu = (row) => {
+const handleDeleteMenu = async (row) => {
   if (menuDetailLoading.value) return;
-  ElMessageBox.confirm('确认要删除该菜单吗？删除后不可恢复！', '警告', {
-    confirmButtonText: '确认',
-    cancelButtonText: '取消',
-    type: 'warning',
-  })
-    .then(async () => {
-      if (menuDetailLoading.value) return;
-      menuDetailLoading.value = true;
-      try {
-        await systemApi.deleteMenu(row.id);
-        ElMessage.success('删除成功');
-        if (menuIsViewMode.value && menuForm.id === row.id) menuDialogVisible.value = false;
-        loadMenus(); // 重新加载菜单数据
-      } catch (error) {
-        console.error('删除失败:', error);
-        ElMessage.error(`删除失败：${getApiErrorMessage(error, '请稍后重试')}`);
-      } finally {
-        menuDetailLoading.value = false;
-      }
-    })
-    .catch(() => {});
+  menuDetailLoading.value = true;
+  try {
+    await systemApi.deleteMenu(row.id);
+    ElMessage.success('删除成功');
+    if (menuIsViewMode.value && menuForm.id === row.id) menuDialogVisible.value = false;
+    loadMenus(); // 重新加载菜单数据
+  } catch (error) {
+    console.error('删除失败:', error);
+    ElMessage.error(`删除失败：${getApiErrorMessage(error, '请稍后重试')}`);
+  } finally {
+    menuDetailLoading.value = false;
+  }
 };
 // 保存菜单
 const saveMenu = async () => {

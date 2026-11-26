@@ -1,7 +1,11 @@
 'use strict';
 
 const BusinessError = require('../../utils/BusinessError');
-const { getReleasedTaskFirstArticleIds } = require('./ProductionQualityHoldService');
+const {
+  getReleasedTaskQualityIds,
+  getReleasedTaskFirstArticleIds,
+  isProcessHeld,
+} = require('./ProductionQualityHoldService');
 const invalid = (message) =>
   Object.assign(new BusinessError(message, null, 'VALIDATION_ERROR', 400), {
     statusCode: 400,
@@ -39,16 +43,43 @@ class FinalInspectionReadinessService {
     );
     if (processes.length) throw invalid('生产工序尚未完成，不能创建、提交或放行终检');
     let [open] = await connection.query(
-      `SELECT id, inspection_type FROM quality_inspections WHERE (task_id = ? OR (task_id IS NULL AND reference_id = ?))
-        AND inspection_type IN ('first_article', 'process') AND deleted_at IS NULL
-        AND (status IS NULL OR status NOT IN ('passed', 'completed', 'cancelled')) FOR UPDATE`,
+      `SELECT id, inspection_type, status, result, unqualified_quantity, production_can_continue
+         FROM quality_inspections
+        WHERE (task_id = ? OR (task_id IS NULL AND reference_id = ?))
+          AND inspection_type IN ('first_article', 'process') AND deleted_at IS NULL
+          AND (
+            status IS NULL
+            OR status NOT IN ('passed', 'completed', 'cancelled')
+            OR (
+              inspection_type = 'process'
+              AND (
+                result = 'failed'
+                OR (
+                  status = 'completed'
+                  AND COALESCE(unqualified_quantity, 0) > 0
+                  AND COALESCE(production_can_continue, 0) <> 1
+                )
+              )
+            )
+          ) FOR UPDATE`,
       [taskId, taskId]
     );
-    if (open.some((row) => row.inspection_type === 'first_article')) {
-      const releasedIds = await getReleasedTaskFirstArticleIds(connection, taskId);
-      open = open.filter(
-        (row) => row.inspection_type !== 'first_article' || !releasedIds.has(Number(row.id))
-      );
+    const hasTypedInspection = open.some((row) =>
+      ['first_article', 'process'].includes(row.inspection_type)
+    );
+    if (hasTypedInspection) {
+      const releasedIds =
+        typeof getReleasedTaskQualityIds === 'function'
+          ? await getReleasedTaskQualityIds(connection, taskId)
+          : await getReleasedTaskFirstArticleIds(connection, taskId);
+      open = open.filter((row) => {
+        if (!['first_article', 'process'].includes(row.inspection_type)) return true;
+        if (releasedIds.has(Number(row.id))) return false;
+        if (row.inspection_type === 'process' && row.status === 'completed' && !isProcessHeld?.(row)) {
+          return false;
+        }
+        return true;
+      });
     }
     if (open.length) throw invalid('首检或过程检验尚未关闭，不能进行终检');
   }

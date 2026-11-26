@@ -529,7 +529,7 @@ import {
   View,
   Refresh
 } from '@element-plus/icons-vue'
-import { echarts } from '@/utils/echartsCore'
+import { loadEcharts } from '@/utils/lazyCharts'
 import { alphaColor, getCssTokenValue } from '@/utils/designTokens'
 
 const router = useRouter()
@@ -696,8 +696,19 @@ const fetchUsageStats = async () => {
 }
 
 // ==================== 图表渲染 ====================
-const initChart = (el) => {
-  if (!el) return null
+let loadedEcharts = null
+let disposed = false
+const ensureEcharts = async () => {
+  if (!loadedEcharts) {
+    loadedEcharts = await loadEcharts()
+  }
+  return loadedEcharts
+}
+
+const initChart = async (el) => {
+  if (!el || disposed) return null
+  const echarts = await ensureEcharts()
+  if (!el || disposed || !echarts) return null
   const existing = echarts.getInstanceByDom(el)
   if (existing) existing.dispose()
   return echarts.init(el)
@@ -707,10 +718,10 @@ const renderRecCharts = () => {
   const recs = recommendation.value?.recommendations || []
   if (!recs.length) return
 
-  nextTick(() => {
+  nextTick(async () => {
     // 柱状图
-    const bar = initChart(recBarChart.value)
-    if (bar) {
+    const bar = await initChart(recBarChart.value)
+    if (bar && !disposed) {
       bar.setOption({
         tooltip: { trigger: 'axis' },
         legend: { data: ['建议预算', '历史均值'] },
@@ -724,8 +735,8 @@ const renderRecCharts = () => {
       })
     }
     // 饼图
-    const pie = initChart(recPieChart.value)
-    if (pie) {
+    const pie = await initChart(recPieChart.value)
+    if (pie && !disposed) {
       pie.setOption({
         tooltip: { trigger: 'item', formatter: '{b}: ¥{c} ({d}%)' },
         series: [{
@@ -742,9 +753,9 @@ const renderRecCharts = () => {
 const renderAnomalyChart = () => {
   const scatter = anomalies.value?.scatterData || []
   if (!scatter.length) return
-  nextTick(() => {
-    const chart = initChart(anomalyScatterChart.value)
-    if (!chart) return
+  nextTick(async () => {
+    const chart = await initChart(anomalyScatterChart.value)
+    if (!chart || disposed) return
     chart.setOption({
       tooltip: { formatter: p => `${p.data[3]}<br>预算: ${formatMoney(p.data[0])}<br>执行率: ${p.data[1]}%<br>部门: ${p.data[2]}` },
       xAxis: { name: '预算金额', type: 'value', axisLabel: { formatter: v => '¥' + (v >= 10000 ? (v/10000).toFixed(0)+'万' : v) } },
@@ -757,9 +768,9 @@ const renderAnomalyChart = () => {
 
 const renderHealthGauge = () => {
   if (!optimization.value) return
-  nextTick(() => {
-    const chart = initChart(healthGaugeChart.value)
-    if (!chart) return
+  nextTick(async () => {
+    const chart = await initChart(healthGaugeChart.value)
+    if (!chart || disposed) return
     const score = optimization.value.healthScore || 0
     chart.setOption({
       series: [{
@@ -778,9 +789,9 @@ const renderHealthGauge = () => {
 const renderSankeyChart = () => {
   const sk = optimization.value?.sankeyData
   if (!sk) return
-  nextTick(() => {
-    const chart = initChart(sankeyChart.value)
-    if (!chart) return
+  nextTick(async () => {
+    const chart = await initChart(sankeyChart.value)
+    if (!chart || disposed) return
     chart.setOption({
       tooltip: { trigger: 'item', formatter: p => p.dataType === 'edge' ? `${p.data.source} → ${p.data.target}: ${formatMoney(p.data.value)}` : p.name },
       series: [{
@@ -797,9 +808,9 @@ const renderSankeyChart = () => {
 const renderComparisonChart = () => {
   const data = comparison.value?.comparisonData || []
   if (!data.length) return
-  nextTick(() => {
-    const chart = initChart(comparisonBarChart.value)
-    if (!chart) return
+  nextTick(async () => {
+    const chart = await initChart(comparisonBarChart.value)
+    if (!chart || disposed) return
     chart.setOption({
       tooltip: { trigger: 'axis' },
       legend: { data: [`${cmpYear1.value}预算`, `${cmpYear1.value}实际`, `${cmpYear2.value}预算`, `${cmpYear2.value}实际`] },
@@ -995,6 +1006,7 @@ const fetchReport = async () => {
 
 // 统一的 resize 处理函数
 const handleResize = () => {
+  if (!loadedEcharts) return
   const chartEls = [
     recBarChart.value, recPieChart.value,
     anomalyScatterChart.value, healthGaugeChart.value,
@@ -1002,7 +1014,7 @@ const handleResize = () => {
   ]
   chartEls.forEach(el => {
     if (el) {
-      const instance = echarts.getInstanceByDom(el)
+      const instance = loadedEcharts.getInstanceByDom(el)
       instance?.resize()
     }
   })
@@ -1016,11 +1028,13 @@ onMounted(() => {
 
 onDeactivated(cancelAllAnalysis)
 onBeforeUnmount(() => {
+  disposed = true
   cancelAllAnalysis()
   budgetOptionsVersion += 1
   recommendationVersion += 1
   for (const key of Object.keys(analysisVersions)) analysisVersions[key] += 1
   window.removeEventListener('resize', handleResize)
+  if (!loadedEcharts) return
   // 销毁所有 ECharts 实例
   const chartEls = [
     recBarChart.value, recPieChart.value,
@@ -1029,7 +1043,7 @@ onBeforeUnmount(() => {
   ]
   chartEls.forEach(el => {
     if (el) {
-      const instance = echarts.getInstanceByDom(el)
+      const instance = loadedEcharts.getInstanceByDom(el)
       instance?.dispose()
     }
   })

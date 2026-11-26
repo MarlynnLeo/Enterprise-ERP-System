@@ -5,6 +5,7 @@ const { softDelete } = require('../utils/softDelete');
 const { paymentTerm, simpleInput, status: enabledStatus } = require('./masterDataInput');
 const masterDataCodeTransaction = require('./masterDataCodeTransaction');
 const appCache = require('../utils/appCache');
+const financeCache = require('../utils/finance/financeCache');
 
 const supplierService = {
   async getAllSuppliers(page = 1, pageSize = 10, filters = {}) {
@@ -124,6 +125,7 @@ const supplierService = {
         }
       );
       await appCache.deleteByPrefix('options:suppliers:');
+      await financeCache.invalidateEntryOptions();
       return created;
     } catch (error) {
       logger.error('创建供应商失败:', error);
@@ -192,6 +194,7 @@ const supplierService = {
         [id]
       );
       await appCache.deleteByPrefix('options:suppliers:');
+      await financeCache.invalidateEntryOptions();
       return updatedSupplier[0];
     } catch (error) {
       logger.error('更新供应商失败:', error);
@@ -254,6 +257,7 @@ const supplierService = {
       // ✅ 软删除替代硬删除
       await softDelete(pool, 'suppliers', 'id', id);
       await appCache.deleteByPrefix('options:suppliers:');
+      await financeCache.invalidateEntryOptions();
       return true;
     } catch (error) {
       logger.error('删除供应商失败:', error);

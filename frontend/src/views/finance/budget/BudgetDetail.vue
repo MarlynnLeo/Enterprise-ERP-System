@@ -98,7 +98,8 @@ import { getApiErrorMessage } from '@/utils/errorHandler';
 import { ElMessage } from 'element-plus/es/components/message/index';
 import { useRouter, useRoute } from 'vue-router';
 import { financeApi } from '@/api/finance';
-import { formatAmount } from '@/utils/format'
+import { formatAmount } from '@/utils/format';
+import { getBudgetStatusText, getBudgetStatusColor } from '@/constants/systemConstants';
 
 const router = useRouter();
 const route = useRoute();
@@ -173,37 +174,16 @@ const getProgressColor = (percentage) => {
 };
 
 const getStatusText = (status) => {
-  const textMap = {
-    draft: '草稿',
-    pending: '待审批',
-    approved: '已审批',
-    executing: '执行中',
-    completed: '已完成',
-    closed: '已关闭',
-    rejected: '已驳回',
-  };
-  return textMap[status] || status || '-';
+  if (status === 'rejected' || status === '已驳回') return '已驳回';
+  if (status === 'approved' || status === '已审批') return '已审批';
+  return getBudgetStatusText(status) || status || '-';
 };
 
 // 获取状态类型
 const getStatusType = (status) => {
-  const typeMap = {
-    draft: 'info',
-    pending: 'warning',
-    approved: 'success',
-    executing: 'primary',
-    completed: 'success',
-    closed: 'info',
-    rejected: 'danger',
-    '草稿': 'info',
-    '待审批': 'warning',
-    '已审批': 'success',
-    '执行中': 'primary',
-    '已完成': 'success',
-    '已关闭': 'info',
-    '已驳回': 'danger'
-  };
-  return typeMap[status] || 'info';
+  if (status === 'rejected' || status === '已驳回') return 'danger';
+  if (status === 'approved' || status === '已审批') return 'success';
+  return getBudgetStatusColor(status) || 'info';
 };
 
 watch(() => route.params.id, fetchBudgetDetail, { immediate: true });

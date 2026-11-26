@@ -79,6 +79,10 @@ afterEach(() => fixture.close());
 test('maps nonblank mobile search separately from the existing PC entryNumber filter', () => {
   expect(fromGlEntryListQuery({ search: '  记-17  ', entryNumber: 'JE', isPosted: 'false' }))
     .toEqual({ search: '记-17', entry_number: 'JE', is_posted: false });
+  expect(fromGlEntryListQuery({ isPosted: '1' })).toEqual({ is_posted: true });
+  expect(fromGlEntryListQuery({ isPosted: '0' })).toEqual({ is_posted: false });
+  expect(toGlEntryApi({ id: 64, voucher_word: '收', voucher_number: 102, entry_number: 'JE-64', document_type: 'sales_collection' }))
+    .toMatchObject({ entryNumber: '收-102', technicalId: 'JE-64', documentTypeLabel: '销售收款' });
   expect(fromGlEntryListQuery({ search: '  ' })).toEqual({});
   expect(fromGlEntryListQuery({ search: ['not', 'a string'] })).toEqual({});
 });

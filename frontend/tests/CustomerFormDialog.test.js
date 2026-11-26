@@ -4,6 +4,9 @@ import { beforeEach, describe, expect, test, vi } from 'vitest'
 import CustomerFormDialog from '@/views/baseData/components/CustomerFormDialog.vue'
 
 const updateCustomer = vi.fn()
+vi.mock('@/stores/auth', () => ({
+  useAuthStore: () => ({ hasPermission: () => true }),
+}))
 vi.mock('@/api/baseData', () => ({
   baseDataApi: {
     updateCustomer: (...args) => updateCustomer(...args),

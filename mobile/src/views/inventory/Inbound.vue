@@ -51,6 +51,7 @@
         <List
           v-model:loading="loading"
           :finished="finished"
+          :immediate-check="false"
           finished-text="没有更多数据了"
           @load="onLoad"
         >
@@ -139,6 +140,7 @@ const statusTabs = [
   { label: '草稿', value: 'draft' },
   { label: '已确认', value: 'confirmed' },
   { label: '已完成', value: 'completed' },
+  { label: '已冲销', value: 'reversed' },
   { label: '已取消', value: 'cancelled' }
 ];
 
@@ -193,10 +195,14 @@ const onRefresh = () => {
   });
 };
 
+let listRequestSeq = 0;
+
 // 重置列表
 const resetList = () => {
+  listRequestSeq += 1;
   inboundList.value = [];
   pagination.page = 1;
+  pagination.total = 0;
   finished.value = false;
 };
 
@@ -207,6 +213,7 @@ const onLoad = () => {
 
 // 加载入库单列表
 const loadInboundList = async () => {
+  const token = ++listRequestSeq;
   loading.value = true;
   try {
     const params = {
@@ -217,26 +224,31 @@ const loadInboundList = async () => {
     };
 
     const response = await inventoryApi.getInboundList(params);
+    if (token !== listRequestSeq) return;
 
     // 后端 ResponseHandler.paginated 返回 { data: { list, total } }
     // 经 axios 响应拦截器解包后，response.data = { list, total }
     const resData = response.data || response || {};
     const list = resData.list || resData.items || [];
-    if (list.length > 0) {
-      inboundList.value = [...inboundList.value, ...list];
-      pagination.total = resData.total || 0;
-      finished.value = inboundList.value.length >= pagination.total;
-    } else {
-      finished.value = true;
-    }
+    const knownIds = new Set(inboundList.value.map((row) => row.id));
+    const additions = list.filter((row) => row?.id == null || !knownIds.has(row.id));
+    inboundList.value = [...inboundList.value, ...additions];
+    const total = Number(resData.total);
+    pagination.total = Number.isFinite(total) ? total : inboundList.value.length;
+    finished.value =
+      list.length === 0 ||
+      (Number.isFinite(total) ? inboundList.value.length >= total : list.length < pagination.limit);
 
     pagination.page++;
   } catch (error) {
+    if (token !== listRequestSeq) return;
     console.error('获取入库单列表失败:', error);
     showToast('获取入库单列表失败');
     finished.value = true;
   } finally {
-    loading.value = false;
+    if (token === listRequestSeq) {
+      loading.value = false;
+    }
   }
 };
 
@@ -370,6 +382,7 @@ onMounted(() => {
   &.st-draft { background: color-mix(in srgb, var(--text-tertiary) 12%, transparent); color: var(--text-tertiary); }
   &.st-confirmed { background: rgba(59, 130, 246, 0.1); color: var(--module-blue-text); }
   &.st-completed { background: color-mix(in srgb, var(--color-success) 12%, transparent); color: var(--color-success-text); }
+  &.st-reversed { background: color-mix(in srgb, var(--text-tertiary) 12%, transparent); color: var(--text-tertiary); }
   &.st-cancelled { background: rgba(239, 68, 68, 0.1); color: var(--color-error-text); }
 }
 

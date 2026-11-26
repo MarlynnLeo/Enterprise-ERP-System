@@ -56,7 +56,13 @@
 
           <!-- 控制图数据 -->
           <CellGroup inset title="控制图数据点">
-            <Cell v-for="(pt, i) in chartPoints" :key="i" :title="`#${i+1}`" :value="pt.value" :label="pt.timestamp ? formatTime(pt.timestamp) : ''" />
+            <Cell
+              v-for="(pt, i) in chartPoints"
+              :key="pt.subgroup ?? i"
+              :title="pt.subgroup != null ? `子组 #${pt.subgroup}` : `#${i+1}`"
+              :value="pt.value"
+              :label="pt.timestamp ? formatTime(pt.timestamp) : ''"
+            />
             <Cell v-if="chartPoints.length === 0" title="暂无数据点" />
           </CellGroup>
           <CellGroup v-if="chartData.ucl != null" inset title="控制限">
@@ -124,8 +130,18 @@
       if (cpkRes.status === 'fulfilled') cpkData.value = extractApiData(cpkRes.value)
       if (chartRes.status === 'fulfilled') {
         const cd = extractApiData(chartRes.value)
-        chartData.value = cd || {}
-        chartPoints.value = Array.isArray(cd?.dataPoints) ? cd.dataPoints : (Array.isArray(cd) ? cd : [])
+        const xbar = cd?.chart?.xbarChart || cd?.xbarChart || cd
+        chartData.value = xbar || {}
+        chartPoints.value = Array.isArray(xbar?.data)
+          ? xbar.data
+          : Array.isArray(cd?.dataPoints)
+            ? cd.dataPoints
+            : Array.isArray(cd)
+              ? cd
+              : []
+        if (!cpkData.value && cd?.cpk) {
+          cpkData.value = cd.cpk
+        }
       }
     } catch (e) {
       console.error('加载SPC详情失败:', e)

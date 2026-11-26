@@ -144,7 +144,7 @@ import { ref, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { useRoute } from 'vue-router'
 import { financeApi } from '@/api/finance'
 import { formatCurrency } from '@/utils/format'
-import Chart from '@/utils/chartCore'
+import { loadChartJS } from '@/utils/lazyCharts'
 import { alphaColor, getCssTokenValue } from '@/utils/designTokens'
 import { loadBudgetOptions } from '@/utils/budgetOptions'
 
@@ -261,6 +261,7 @@ const fetchAnalysis = async () => {
   loading.value = true
   analysisError.value = ''
   clearAnalysis()
+  const chartTask = loadChartJS()
   try {
     const res = await financeApi.budgets.getAnalysis(budgetId)
     if (!isCurrent()) return
@@ -268,8 +269,8 @@ const fetchAnalysis = async () => {
     analysisData.value = data
     summary.value = data.summary
 
-    await nextTick()
-    if (isCurrent()) renderChart(data.details)
+    const [Chart] = await Promise.all([chartTask, nextTick()])
+    if (isCurrent()) renderChart(data.details, Chart)
   } catch (error) {
     if (!isCurrent()) return
     clearAnalysis()
@@ -288,9 +289,9 @@ const resetSearch = () => {
 }
 
 // 渲染图表
-const renderChart = (details) => {
+const renderChart = (details, Chart) => {
   const ctx = chartCanvas.value
-  if (!ctx) return
+  if (!ctx || !Chart) return
 
   if (chartInstance) {
     chartInstance.destroy()
@@ -402,32 +403,22 @@ onUnmounted(() => {
 
 .summary-card {
   height: 100%;
-  text-align: center;
 }
 
 .summary-card :deep(.el-card__body) {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  min-height: 110px;
-  gap: 8px;
-}
-
-.summary-card--progress :deep(.el-card__body) {
-  min-height: 140px;
+  min-height: 48px;
 }
 
 .stat-label {
-  font-size: 13px;
+  font-size: var(--font-size-xs, 12px);
   color: var(--color-text-secondary, var(--el-text-color-secondary));
 }
 
 .stat-value {
-  font-size: 22px;
-  font-weight: 700;
+  font-size: var(--font-size-xl, 18px);
+  font-weight: 600;
   color: var(--color-text-primary, var(--el-text-color-primary));
-  line-height: 1.2;
+  line-height: 1.4;
 }
 
 .text-primary {

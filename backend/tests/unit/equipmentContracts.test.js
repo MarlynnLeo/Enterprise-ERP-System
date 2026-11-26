@@ -4,7 +4,7 @@ jest.mock('../../src/config/db', () => ({ pool: { query: jest.fn(), getConnectio
 jest.mock('../../src/utils/logger', () => ({ logger: { error: jest.fn(), info: jest.fn() } }));
 jest.mock('../../src/utils/responseHandler', () => ({ ResponseHandler: { success: jest.fn(), error: jest.fn() } }));
 jest.mock('../../src/services/cache/CacheManager', () => ({
-  get: jest.fn(), set: jest.fn(), delete: jest.fn(), deleteByPrefix: jest.fn(), clear: jest.fn(),
+  get: jest.fn(), set: jest.fn(), delete: jest.fn(), deleteByPrefix: jest.fn(), delPattern: jest.fn(), clear: jest.fn(),
 }));
 
 const { pool, getConnection } = require('../../src/config/db');

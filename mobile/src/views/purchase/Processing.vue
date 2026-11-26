@@ -21,28 +21,35 @@
   import { useRouter } from 'vue-router'
   import UniversalListPage from '@/components/common/UniversalListPage.vue'
   import { purchaseApi } from '@/api'
+  import { useAuthStore } from '@/stores/auth'
+  import { canViewPurchaseCosts, formatMaskedPrice } from '@/utils/priceVisibility'
 
   const router = useRouter()
+  const authStore = useAuthStore()
+  const canViewPrice = computed(() => canViewPurchaseCosts(authStore))
 
   const pageConfig = computed(() => ({
     title: '委外加工',
-    searchPlaceholder: '搜索加工单号或供应商',
+    searchPlaceholder: '搜索加工单号或物料',
+    filterField: 'status',
+    filterParam: 'status',
     filterTabs: [
       { label: '全部', value: 'all' },
       { label: '待发料', value: 'pending' },
-      { label: '加工中', value: 'processing' },
+      { label: '已确认', value: 'confirmed' },
+      { label: '加工中', value: 'in_progress' },
       { label: '已完成', value: 'completed' }
     ],
     fields: {
       id: 'id',
       title: 'supplierName',
-      subtitle: 'processingCode',
+      subtitle: 'processingNo',
       icon: 'setting-o',
       details: [
-        { label: '加工单号', field: 'processingCode' },
-        { label: '物料名称', field: 'materialName' },
-        { label: '加工数量', field: 'quantity' },
-        { label: '预计完成', field: 'expectedDate', type: 'date' }
+        { label: '加工单号', field: 'processingNo' },
+        { label: '加工日期', field: 'processingDate', type: 'date' },
+        { label: '预计完成', field: 'expectedDeliveryDate', type: 'date' },
+        { label: '加工金额', field: (item) => formatMaskedPrice(item.totalAmount, canViewPrice.value) }
       ],
       tags: [
         {
@@ -50,7 +57,8 @@
           type: 'status',
           map: {
             pending: { text: '待发料', color: 'warning' },
-            processing: { text: '加工中', color: 'primary' },
+            confirmed: { text: '已确认', color: 'primary' },
+            in_progress: { text: '加工中', color: 'primary' },
             completed: { text: '已完成', color: 'success' },
             cancelled: { text: '已取消', color: 'default' }
           }

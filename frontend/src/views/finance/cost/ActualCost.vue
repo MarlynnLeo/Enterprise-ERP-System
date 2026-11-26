@@ -82,7 +82,7 @@
           :page-sizes="PAGE_SIZE_OPTIONS"
           :total="pagination.total"
           layout="total, sizes, prev, pager, next, jumper"
-          @size-change="loadActualCosts"
+          @size-change="handleSizeChange"
           @current-change="loadActualCosts"
         />
       </div>
@@ -101,21 +101,21 @@
     >
       <div v-if="currentDetail">
         <el-descriptions :column="3" border>
-          <el-descriptions-item label="生产订单号">{{ currentDetail.orderNumber ?? currentDetail.order_number }}</el-descriptions-item>
-          <el-descriptions-item label="产品编码">{{ currentDetail.productCode ?? currentDetail.product_code }}</el-descriptions-item>
-          <el-descriptions-item label="产品名称">{{ currentDetail.productName ?? currentDetail.product_name }}</el-descriptions-item>
+          <el-descriptions-item label="生产订单号">{{ currentDetail.orderNumber }}</el-descriptions-item>
+          <el-descriptions-item label="产品编码">{{ currentDetail.productCode }}</el-descriptions-item>
+          <el-descriptions-item label="产品名称">{{ currentDetail.productName }}</el-descriptions-item>
           <el-descriptions-item label="生产数量">{{ currentDetail.quantity }}</el-descriptions-item>
-          <el-descriptions-item label="完工日期">{{ currentDetail.completionDate ?? currentDetail.completion_date }}</el-descriptions-item>
-          <el-descriptions-item label="成本核算方法">{{ getCostingMethodText(currentDetail.costingMethod ?? currentDetail.costing_method) }}</el-descriptions-item>
-          <el-descriptions-item label="材料成本">{{ formatCurrency(currentDetail.materialCost ?? currentDetail.material_cost) }}</el-descriptions-item>
-          <el-descriptions-item label="人工成本">{{ formatCurrency(currentDetail.laborCost ?? currentDetail.labor_cost) }}</el-descriptions-item>
-          <el-descriptions-item label="制造费用">{{ formatCurrency(currentDetail.overheadCost ?? currentDetail.overhead_cost) }}</el-descriptions-item>
+          <el-descriptions-item label="完工日期">{{ currentDetail.completionDate }}</el-descriptions-item>
+          <el-descriptions-item label="成本核算方法">{{ getCostingMethodText(currentDetail.costingMethod) }}</el-descriptions-item>
+          <el-descriptions-item label="材料成本">{{ formatCurrency(currentDetail.materialCost) }}</el-descriptions-item>
+          <el-descriptions-item label="人工成本">{{ formatCurrency(currentDetail.laborCost) }}</el-descriptions-item>
+          <el-descriptions-item label="制造费用">{{ formatCurrency(currentDetail.overheadCost) }}</el-descriptions-item>
           <el-descriptions-item label="总成本" :span="2">
             <span style="font-size: 18px; font-weight: bold; color: var(--color-primary);">
-              {{ formatCurrency(currentDetail.totalCost ?? currentDetail.total_cost) }}
+              {{ formatCurrency(currentDetail.totalCost) }}
             </span>
           </el-descriptions-item>
-          <el-descriptions-item label="单位成本">{{ formatCurrency(currentDetail.unitCost ?? currentDetail.unit_cost) }}</el-descriptions-item>
+          <el-descriptions-item label="单位成本">{{ formatCurrency(currentDetail.unitCost) }}</el-descriptions-item>
         </el-descriptions>
 
         <el-divider>成本明细</el-divider>
@@ -208,7 +208,7 @@
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { handleTableRowView } from '@/utils/tableRowView'
-import { ref, reactive, onMounted, computed, watch } from 'vue';
+import { ref, reactive, onMounted, onActivated, computed, watch } from 'vue';
 import { ElMessage } from 'element-plus/es/components/message/index';
 import { Check, Minus } from '@element-plus/icons-vue';
 import { financeApi } from '@/api';
@@ -270,7 +270,9 @@ const getTransactionTypeText = getGLTransactionTypeText;
 const getTransactionTypeColor = getGLTransactionTypeColor;
 
 // 加载实际成本列表
+let actualCostRequestSeq = 0;
 const loadActualCosts = async () => {
+  const requestSeq = ++actualCostRequestSeq;
   loading.value = true;
   try {
     const params = {
@@ -285,16 +287,25 @@ const loadActualCosts = async () => {
     }
 
     const res = await financeApi.cost.getActualCost(params);
+    if (requestSeq !== actualCostRequestSeq) return;
     const { list, total } = parsePaginatedData(res, { enableLog: false });
     costList.value = list;
     pagination.total = Number(total) || 0;
   } catch (error) {
+    if (requestSeq !== actualCostRequestSeq) return;
     console.error('加载实际成本失败:', error);
     ElMessage.error('加载实际成本失败');
     costList.value = [];
   } finally {
-    loading.value = false;
+    if (requestSeq === actualCostRequestSeq) {
+      loading.value = false;
+    }
   }
+};
+
+const handleSizeChange = () => {
+  pagination.page = 1;
+  loadActualCosts();
 };
 
 // 查看详情
@@ -332,12 +343,21 @@ const resetSearch = () => {
   searchForm.orderNumber = '';
   searchForm.productName = '';
   searchForm.dateRange = [];
+  pagination.page = 1;
   loadActualCosts();
 };
 
 // 页面加载时初始化
+let activatedOnce = false;
 onMounted(() => {
   loadActualCosts();
+  activatedOnce = true;
+});
+
+onActivated(() => {
+  if (activatedOnce) {
+    loadActualCosts();
+  }
 });
 </script>
 

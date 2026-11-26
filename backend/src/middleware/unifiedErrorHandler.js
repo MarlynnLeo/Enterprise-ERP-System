@@ -137,8 +137,14 @@ const unifiedErrorHandler = (err, req, res, _next) => {
 
   // 如果不是统一错误，转换为统一错误
   if (!(err instanceof UnifiedAppError)) {
+    const BusinessError = require('../utils/BusinessError');
     // 处理不同类型的原生错误
-    if (
+    if (BusinessError.is(err)) {
+      const statusCode = BusinessError.statusCodeOf(err, 400);
+      const code = BusinessError.codeOf(err, 'BUSINESS_ERROR');
+      error = new UnifiedAppError(code, err.details || null, err.message);
+      error.statusCode = statusCode;
+    } else if (
       err instanceof SyntaxError &&
       err.status === 400 &&
       Object.prototype.hasOwnProperty.call(err, 'body')

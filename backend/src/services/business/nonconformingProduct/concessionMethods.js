@@ -144,7 +144,10 @@ module.exports = {
         }
       }
 
-      const approvalDate = new Date().toISOString().slice(0, 19).replace('T', ' ');
+      const { currentDateString } = require('../../../utils/dateUtils');
+      const now = new Date();
+      const pad2 = (n) => String(n).padStart(2, '0');
+      const approvalDate = `${currentDateString()} ${pad2(now.getHours())}:${pad2(now.getMinutes())}:${pad2(now.getSeconds())}`;
 
       await connection.query(
         `UPDATE nonconforming_products

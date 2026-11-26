@@ -108,6 +108,7 @@ const productionTaskMap = {
   fromListQuery(query = {}) {
     const filters = { ...query };
     // 列表 repository 仍读若干 snake/query 原键；此处规范化 camel 别名
+    if (query.search && !query.keyword) filters.keyword = query.search;
     if (query.planId && !query.plan_id) filters.plan_id = query.planId;
     if (query.productId && !query.product_id) filters.product_id = query.productId;
     if (query.startDate && !query.start_date) filters.start_date = query.startDate;

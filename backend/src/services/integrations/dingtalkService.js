@@ -10,6 +10,7 @@ const crypto = require('crypto');
 const { logger } = require('../../utils/logger');
 const dingtalkConfig = require('../../config/dingtalkConfig');
 const db = require('../../config/db');
+const { currentDateString } = require('../../utils/dateUtils');
 
 function requireDingtalkPayload(response, operation) {
   if (!Number.isInteger(response?.status) || response.status < 200 || response.status >= 300) {
@@ -632,7 +633,7 @@ class DingtalkService {
               status,
               categoryId,
               description,
-              formData['期望交付日期'] || new Date().toISOString().split('T')[0],
+              formData['期望交付日期'] || currentDateString(),
               actorUserId, // created_by（优先使用触发导入的认证用户ID，避免硬编码 1）
               actorUserId, // submitted_by
               submittedAt,

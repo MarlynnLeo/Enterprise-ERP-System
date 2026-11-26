@@ -428,4 +428,19 @@ describe('outbound approval list, detail and export', () => {
     expect(sheet.getCell('C2').value).toBe('待财务审');
     expect(sheet.getCell('C3').value).toBe('已完成');
   });
+
+  test('supports explicit financeStatus filter alongside statusMode=business without counting incomplete rows', async () => {
+    mockListResults([], 0, []);
+    await getOutboundList({ query: { statusMode: 'business', financeStatus: 'pending' } }, responseDouble());
+
+    const [listSql, listParams] = db.pool.query.mock.calls[0];
+    const [countSql] = db.pool.query.mock.calls[1];
+    const [statsSql] = db.pool.query.mock.calls[2];
+
+    expectLatestMovementJoin(listSql);
+    expect(listSql).toContain("o.status IN ('completed', 'partial_completed') AND outbound_posting.finance_status = ?");
+    expect(countSql).toContain("o.status IN ('completed', 'partial_completed') AND outbound_posting.finance_status = ?");
+    expectLatestMovementJoin(statsSql);
+    expect(listParams).toEqual(['pending', 7]);
+  });
 });

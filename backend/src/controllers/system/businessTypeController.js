@@ -361,10 +361,17 @@ const updateSortOrder = async (req, res) => {
     try {
       await connection.beginTransaction();
 
-      for (const item of items) {
+      for (const rawItem of items) {
+        const item = mapKeysToSnake(rawItem || {});
+        const sortOrder = Number(item.sort_order);
+        const itemId = Number(item.id);
+        if (!Number.isSafeInteger(itemId) || itemId <= 0 || !Number.isFinite(sortOrder)) {
+          await connection.rollback();
+          return ResponseHandler.error(res, '排序项必须包含有效的 id 和排序值', 'VALIDATION_ERROR', 400);
+        }
         await connection.execute('UPDATE business_types SET sort_order = ? WHERE id = ?', [
-          item.sort_order,
-          item.id,
+          sortOrder,
+          itemId,
         ]);
       }
 

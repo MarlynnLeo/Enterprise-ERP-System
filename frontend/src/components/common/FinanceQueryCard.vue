@@ -316,6 +316,20 @@ onBeforeUnmount(() => {
   --finance-query-control-width: 280px;
 }
 
+.finance-query-card__basic :deep(.el-form-item:not(.finance-query-card__actions) .el-form-item__content:has(.el-button-group)),
+.finance-query-card__advanced :deep(.el-form-item .el-form-item__content:has(.el-button-group)) {
+  --finance-query-control-width: auto;
+  width: auto;
+  flex: 0 0 auto;
+}
+
+.finance-query-card__basic :deep(.el-form-item__content .el-button-group),
+.finance-query-card__advanced :deep(.el-form-item__content .el-button-group) {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+
 .finance-query-card__actions {
   flex: 0 0 auto;
 }

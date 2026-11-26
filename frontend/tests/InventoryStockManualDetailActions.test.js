@@ -26,7 +26,10 @@ vi.mock('@/api', () => ({
 }))
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ user: {}, realName: '经办人', hasPermission: () => true }) }))
 vi.mock('@/utils/searchConfig', () => ({ searchMaterials: async () => [] }))
-vi.mock('@/utils/optionLoaders', () => ({ loadLocationOptions: async () => [] }))
+vi.mock('@/utils/optionLoaders', () => ({
+  fetchAllOptionPages: async () => [],
+  loadLocationOptions: async () => [],
+}))
 vi.mock('@/services/printService', () => ({ default: {} }))
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: mocks.push }) }))
 vi.mock('element-plus/es/components/message/index', () => ({ ElMessage: mocks }))

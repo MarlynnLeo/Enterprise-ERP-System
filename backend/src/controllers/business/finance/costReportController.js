@@ -10,6 +10,7 @@ const { logger } = require('../../../utils/logger');
 const CostAccountingService = require('../../../services/business/CostAccountingService');
 const CostClosingService = require('../../../services/business/CostClosingService');
 const { safeParseId } = require('../../../utils/safeParseId');
+const { currentDateString } = require('../../../utils/dateUtils');
 
 module.exports = {
   // ==================== 成本统计/报表 ====================
@@ -48,11 +49,22 @@ module.exports = {
    */
   getCostStatistics: async (req, res) => {
     try {
-      const { period } = req.query;
-      const { year, month, startDate, endDate } = CostAccountingService.parsePeriodRange(period);
-      const stats = await CostAccountingService.getCostSummaryForPeriod(startDate, endDate);
+      const { period, startDate: qStartDate, endDate: qEndDate } = req.query;
+      const range =
+        !period && qStartDate && qEndDate
+          ? {
+              year: String(qStartDate).slice(0, 4),
+              month: 'all',
+              startDate: qStartDate,
+              endDate: qEndDate,
+            }
+          : CostAccountingService.parsePeriodRange(period);
+      const stats = await CostAccountingService.getCostSummaryForPeriod(
+        range.startDate,
+        range.endDate
+      );
 
-      ResponseHandler.success(res, { period: `${year}-${month}`, ...stats });
+      ResponseHandler.success(res, { period: `${range.year}-${range.month}`, ...stats });
     } catch (error) {
       logger.error('获取成本统计失败:', error);
       ResponseHandler.error(res, '获取成本统计失败', 'SERVER_ERROR', 500);
@@ -65,8 +77,34 @@ module.exports = {
    */
   getCostTrend: async (req, res) => {
     try {
-      const { months = 6 } = req.query;
-      const trend = await CostAccountingService.getCostTrendData(months);
+      const { months, period, startDate, endDate } = req.query;
+      const monthCount = Math.max(1, Math.min(24, parseInt(months, 10) || 6));
+      const today = currentDateString();
+      let range = null;
+
+      if (startDate && endDate) {
+        const effectiveEnd =
+          req.dataYearApplied && req.dataYear?.endDate
+            ? req.dataYear.endDate < today
+              ? req.dataYear.endDate
+              : today
+            : endDate;
+        range = { startDate, endDate: effectiveEnd };
+      } else if (
+        req.dataYear &&
+        (!period || /^(day|week|month|quarter|year)$/i.test(String(period)))
+      ) {
+        range = {
+          startDate: req.dataYear.startDate,
+          endDate: req.dataYear.endDate < today ? req.dataYear.endDate : today,
+        };
+      }
+
+      const rawTrend = await CostAccountingService.getCostTrendData(monthCount, range);
+      const trend =
+        months !== undefined && range && rawTrend.length > monthCount
+          ? rawTrend.slice(-monthCount)
+          : rawTrend;
       ResponseHandler.success(res, { trend });
     } catch (error) {
       logger.error('获取成本趋势失败:', error);
@@ -80,17 +118,25 @@ module.exports = {
    */
   getCostComposition: async (req, res) => {
     try {
-      const { period } = req.query;
-      const { year, month, startDate, endDate } = CostAccountingService.parsePeriodRange(period);
+      const { period, startDate: qStartDate, endDate: qEndDate } = req.query;
+      const range =
+        !period && qStartDate && qEndDate
+          ? {
+              year: String(qStartDate).slice(0, 4),
+              month: 'all',
+              startDate: qStartDate,
+              endDate: qEndDate,
+            }
+          : CostAccountingService.parsePeriodRange(period);
       const compositionFields = ['materialCost', 'laborCost', 'overheadCost'];
       const stats = await CostAccountingService.getCostSummaryForPeriod(
-        startDate,
-        endDate,
+        range.startDate,
+        range.endDate,
         compositionFields
       );
 
       ResponseHandler.success(res, {
-        period: `${year}-${month}`,
+        period: `${range.year}-${range.month}`,
         composition: [
           { name: '材料成本', value: stats.materialCost },
           { name: '人工成本', value: stats.laborCost },

@@ -139,7 +139,13 @@
                 confirm-button-type="danger"
               >
                 <template #reference>
-                  <el-button v-permission="'sales:quotations:delete'" size="small" type="danger">
+                  <el-button
+                    v-permission="'sales:quotations:delete'"
+                    size="small"
+                    type="danger"
+                    :loading="actionLoadingId === scope.row.id"
+                    :disabled="actionLoadingId !== null && actionLoadingId !== scope.row.id"
+                  >
                     <el-icon><Delete /></el-icon> 删除
                   </el-button>
                 </template>
@@ -147,6 +153,8 @@
               <el-button
                 v-if="scope.row.status === 'draft'"
                 size="small" type="success" v-permission="'sales:quotations:update'"
+                :loading="actionLoadingId === scope.row.id"
+                :disabled="actionLoadingId !== null && actionLoadingId !== scope.row.id"
                 @click="handleConfirm(scope.row)"
               >
                 <el-icon><Check /></el-icon> 确认
@@ -156,6 +164,8 @@
                 size="small"
                 type="success"
                 v-permission="'sales:quotations:update'"
+                :loading="actionLoadingId === scope.row.id"
+                :disabled="actionLoadingId !== null && actionLoadingId !== scope.row.id"
                 @click="handleConvert(scope.row)"
               >
                 <el-icon><Right /></el-icon> 转订单
@@ -174,7 +184,7 @@
           :background="true"
           layout="total, sizes, prev, pager, next, jumper"
           :total="Math.max(total, 0)"
-          @size-change="fetchData"
+          @size-change="(val) => { currentPage = 1; pageSize = val; fetchData() }"
           @current-change="fetchData"
         />
       </div>
@@ -213,6 +223,7 @@
           <el-date-picker
             v-model="quotationForm.validityDate"
             type="date"
+            value-format="YYYY-MM-DD"
             placeholder="选择有效期"
             :disabled="dialogType === 'view'"
             class="w-full"
@@ -431,7 +442,8 @@ import { useListDetailNavigation } from '@/composables/useListDetailNavigation'
 import { formatDate, formatDateTime } from '@/utils/helpers/dateUtils'
 import { formatCurrency } from '@/utils/helpers/formatters'
 import dayjs from 'dayjs'
-import { ref, onMounted, computed, watch, onBeforeUnmount, onDeactivated } from 'vue'
+import { ref, onMounted, onActivated, computed, watch, onBeforeUnmount, onDeactivated } from 'vue'
+import { usePageRequestScope } from '@/composables/usePageRequestScope'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { baseDataApi, salesApi } from '@/api'
@@ -448,6 +460,8 @@ import {
 // 实现了与后端的真实API交互
 const router = useRouter()
 const loading = ref(false)
+const actionLoadingId = ref(null)
+const listRequests = usePageRequestScope({ onLeave: () => { loading.value = false } })
 const quotations = ref([])
 const {
   previousItem: previousViewQuotation,
@@ -544,7 +558,7 @@ const loadingBom = ref(false) // BOM加载状态
 // 表单数据
 const quotationForm = ref({
   customerId: '',
-  validityDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000), // 默认30天有效期
+  validityDate: dayjs().add(30, 'day').format('YYYY-MM-DD'), // 默认30天有效期
   items: [
     {
       productId: '',
@@ -613,20 +627,25 @@ const resetSearch = () => {
   searchQuery.value = ''
   statusFilter.value = ''
   dateRange.value = []
+  currentPage.value = 1
   fetchData()
 }
 // 重置状态过滤器
 const resetStatusFilter = () => {
   statusFilter.value = ''
+  currentPage.value = 1
   fetchData()
 }
 // 设置状态过滤器
 const setStatusFilter = (status) => {
   statusFilter.value = status
+  currentPage.value = 1
   fetchData()
 }
 // 获取报价单数据
 const fetchData = async () => {
+  const isCurrent = listRequests.start('list')
+  if (!isCurrent()) return
   loading.value = true
   try {
     // 构建查询参数
@@ -799,7 +818,15 @@ const handleProductChange = (index) => {
   }
 }
 // 在组件挂载时仅获取列表数据；客户与物料选项延迟至打开表单时按需加载
+let quotationsActivatedOnce = false
 onMounted(() => {
+  fetchData()
+})
+onActivated(() => {
+  if (!quotationsActivatedOnce) {
+    quotationsActivatedOnce = true
+    return
+  }
   fetchData()
 })
 // 添加明细项
@@ -897,7 +924,7 @@ const submitQuotation = async () => {
         customerId: quotationForm.value.customerId,
         remarks: quotationForm.value.remarks,
         totalAmount: totalAmount,
-        validityDate: quotationForm.value.validityDate,
+        validityDate: quotationForm.value.validityDate ? dayjs(quotationForm.value.validityDate).format('YYYY-MM-DD') : '',
         status: 'draft'
       },
       items: quotationForm.value.items.map((item) => ({
@@ -945,6 +972,8 @@ const batchActions = [
 ]
 // 删除报价单
 const handleDelete = async (row) => {
+  if (actionLoadingId.value !== null) return
+  actionLoadingId.value = row.id
   try {
     await salesApi.deleteQuotation(row.id)
     ElMessage.success('报价单删除成功')
@@ -952,15 +981,19 @@ const handleDelete = async (row) => {
   } catch (error) {
     console.error('删除报价单失败:', error)
     ElMessage.error('删除报价单失败')
+  } finally {
+    actionLoadingId.value = null
   }
 }
 // 确认报价单
 const handleConfirm = async (row) => {
+  if (actionLoadingId.value !== null) return
   ElMessageBox.confirm('确定要确认该报价单吗？', '确认操作', {
     confirmButtonText: '确定',
     cancelButtonText: '取消',
     type: 'warning'
   }).then(async () => {
+    actionLoadingId.value = row.id
     try {
       // 首先获取完整的报价单数据
       const response = await salesApi.getQuotation(row.id)
@@ -989,6 +1022,8 @@ const handleConfirm = async (row) => {
     } catch (error) {
       console.error('确认报价单失败:', error)
       ElMessage.error('确认报价单失败: ' + (getApiErrorMessage(error, '未知错误')))
+    } finally {
+      actionLoadingId.value = null
     }
   }).catch(() => {
     // 用户取消操作
@@ -1069,7 +1104,7 @@ const handleEdit = async (row) => {
       quotationForm.value = {
         id: quotationData.id,
         customerId: quotationData.customerId,
-        validityDate: quotationData.validityDate ? new Date(quotationData.validityDate) : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+        validityDate: quotationData.validityDate ? dayjs(quotationData.validityDate).format('YYYY-MM-DD') : dayjs().add(30, 'day').format('YYYY-MM-DD'),
         items: quotationData.items && quotationData.items.length > 0 ? [...quotationData.items] : [
           {
             productId: '',
@@ -1099,11 +1134,13 @@ const handleEdit = async (row) => {
 }
 // 转为销售订单
 const handleConvert = (row) => {
+  if (actionLoadingId.value !== null) return
   ElMessageBox.confirm('确定将此报价单转为销售订单？', '提示', {
     confirmButtonText: '确定',
     cancelButtonText: '取消',
     type: 'warning'
   }).then(async () => {
+    actionLoadingId.value = row.id
     try {
       const response = await salesApi.convertQuotationToOrder(row.id)
       const order = response.data || response
@@ -1121,6 +1158,8 @@ const handleConvert = (row) => {
     } catch (error) {
       console.error('转换报价单失败:', error)
       ElMessage.error('转换报价单失败: ' + (getApiErrorMessage(error, '未知错误')))
+    } finally {
+      actionLoadingId.value = null
     }
   }).catch(() => {})
 }
@@ -1171,16 +1210,15 @@ const loadBomDetails = async () => {
 
       return {
         productId: detail.materialId,
-        material_id: detail.materialId,
+        materialId: detail.materialId,
         specification: detail.materialCode ? `${detail.materialCode} - ${detail.materialName}` : detail.materialName,
         quantity: parseFloat(detail.quantity) || 1,
         unitPrice: unitPrice, // 使用找到的产品价格
         amount: (parseFloat(detail.quantity) || 1) * unitPrice, // 计算金额
-        // 添加额外信息
-        material_code: detail.materialCode,
-        material_name: detail.materialName,
-        unit_id: detail.unitId,
-        unit_name: detail.unitName
+        materialCode: detail.materialCode,
+        materialName: detail.materialName,
+        unitId: detail.unitId,
+        unitName: detail.unitName
       }
     })
 

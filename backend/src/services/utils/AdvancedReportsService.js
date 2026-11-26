@@ -7,6 +7,7 @@
 
 const { logger } = require('../../utils/logger');
 const FinancialReportsService = require('../business/FinancialReportsService');
+const { addDaysToDateString } = require('../../utils/dateUtils');
 
 /**
  * 高级财务报表服务
@@ -28,17 +29,16 @@ class AdvancedReportsService {
       // 获取对比期财务数据（如果需要）
       let previousPeriodData = null;
       if (compareWithPreviousPeriod) {
-        const periodDays = Math.ceil(
-          (new Date(endDate) - new Date(startDate)) / (1000 * 60 * 60 * 24)
+        const [sy, sm, sd] = String(startDate).slice(0, 10).split('-').map(Number);
+        const [ey, em, ed] = String(endDate).slice(0, 10).split('-').map(Number);
+        const periodDays = Math.max(
+          1,
+          Math.ceil((Date.UTC(ey, em - 1, ed) - Date.UTC(sy, sm - 1, sd)) / (1000 * 60 * 60 * 24))
         );
-        const previousStartDate = new Date(
-          new Date(startDate).getTime() - periodDays * 24 * 60 * 60 * 1000
-        );
-        const previousEndDate = new Date(new Date(startDate).getTime() - 24 * 60 * 60 * 1000);
 
         previousPeriodData = await this.getFinancialData(
-          previousStartDate.toISOString().split('T')[0],
-          previousEndDate.toISOString().split('T')[0]
+          addDaysToDateString(startDate, -periodDays),
+          addDaysToDateString(startDate, -1)
         );
       }
 

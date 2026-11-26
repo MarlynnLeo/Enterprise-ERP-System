@@ -203,7 +203,7 @@
         </el-form-item>
         <el-form-item label="员工" prop="employeeId">
           <el-select v-model="newEvaluation.employeeId" class="w-full" filterable remote reserve-keyword
-            :remote-method="searchEvaluationEmployees" :loading="employeesLoading" placeholder="搜索姓名或工号">
+            :remote-method="debouncedSearchEvaluationEmployees" :loading="employeesLoading" placeholder="搜索姓名或工号">
             <el-option v-for="item in evaluationEmployees" :key="item.id" :value="item.id" :label="`${item.employeeNo} ${item.name}`" />
           </el-select>
         </el-form-item>
@@ -318,6 +318,7 @@ import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import { handleTableRowView } from '@/utils/tableRowView'
 import { computed, ref, onMounted, onUnmounted, toRefs, watch } from 'vue'
+import { createDebouncedRemoteSearch } from '@/utils/debouncedSearch'
 import { usePaginatedFetching } from '@/composables/useDataFetching'
 import { parseListData, parsePaginatedData } from '@/utils/responseParser'
 import { ElMessage } from 'element-plus/es/components/message/index'
@@ -407,6 +408,7 @@ const searchEvaluationEmployees = async keyword => {
     if (request === employeeSearchId && optionsRequest === evaluationOptionsRequestId && createEvaluationVisible.value) ElMessage.error(getApiErrorMessage(error, '搜索员工失败'))
   } finally { if (request === employeeSearchId && optionsRequest === evaluationOptionsRequestId) employeesLoading.value = false }
 }
+const debouncedSearchEvaluationEmployees = createDebouncedRemoteSearch(searchEvaluationEmployees)
 const loadEvaluationIndicators = async request => {
   const indicators = []
   const seen = new Set()

@@ -4,6 +4,7 @@ const ScopeGuard = require('../../../authorization/ScopeGuard');
 const { ResponseHandler } = require('../../../utils/responseHandler');
 const { getAuthenticatedUserId } = require('../../../utils/authContext');
 const CreditNoteRefundService = require('../../../services/finance/CreditNoteRefundService');
+const financeCache = require('../../../utils/finance/financeCache');
 
 const refund = (kind) => async (req, res) => {
   try {
@@ -23,6 +24,7 @@ const refund = (kind) => async (req, res) => {
       req.body,
       getAuthenticatedUserId(req)
     );
+    await financeCache.invalidateAging(kind);
     return ResponseHandler.success(
       res,
       result,
@@ -54,6 +56,9 @@ const redLetter = (action) => async (req, res) => {
       action === 'originals'
         ? await RedLetterTaxService.originals(data.kind, data.invoiceId)
         : await RedLetterTaxService.create(data, getAuthenticatedUserId(req));
+    if (action !== 'originals') {
+      await financeCache.invalidateAging(data.kind);
+    }
     return ResponseHandler.success(
       res,
       result,

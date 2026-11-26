@@ -70,11 +70,11 @@ module.exports = {
 
   async getStationStatus(req, res) {
     try {
-      const data = await WorkStationService.getStationStatus();
+      const data = await WorkStationService.getStationStatus(req);
       ResponseHandler.success(res, data);
     } catch (error) {
       logger.error('获取工位状态失败:', error);
-      ResponseHandler.error(res, error.message || '获取工位状态失败');
+      ResponseHandler.error(res, error.message || '获取工位状态失败', 'SERVER_ERROR', 500, error);
     }
   },
 };

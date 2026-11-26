@@ -30,6 +30,7 @@ jest.mock('../../src/services/business/PeriodValidationService', () => ({
 }));
 jest.mock('../../src/authorization/ScopeGuard', () => ({
   denyUnlessAccess: jest.fn(),
+  denyUnlessAllAccess: jest.fn(),
   tryStampOwner: jest.fn(),
   assertAccess: jest.fn(),
   ensureAccess: jest.requireActual('../../src/authorization/ScopeGuard').ensureAccess,
@@ -57,6 +58,8 @@ const {
   getInboundDetail,
   getInboundList,
   getInboundStatistics,
+  deleteInbound,
+  batchDeleteInbound,
 } = require('../../src/controllers/business/inventory/inventoryInboundController');
 
 const header = (changes = {}) => ({
@@ -114,6 +117,7 @@ beforeEach(() => {
   DataScopeService.loadUserDataScope.mockResolvedValue({ type: 1 });
   DataScopeService.canAccessLocation.mockResolvedValue(true);
   ScopeGuard.denyUnlessAccess.mockResolvedValue(true);
+  ScopeGuard.denyUnlessAllAccess.mockResolvedValue(true);
   ScopeGuard.assertAccess.mockResolvedValue(true);
   ScopeGuard.tryStampOwner.mockReturnValue({ created_by: 1 });
   ScopeGuard.applyListScope.mockResolvedValue({ join: '', where: '', params: [] });
@@ -503,4 +507,80 @@ test('business detail includes latest finance status without exposing posting am
   expect(conn.execute.mock.calls[0][0]).toContain(
     'ORDER BY posting.posting_sequence DESC, posting.id DESC'
   );
+});
+
+test('list returns financeStatus, supports financeStatus filter, and statistics includes reversedCount', async () => {
+  const conn = connect(async (sql) => {
+    if (/SELECT COUNT\(\*\) as total FROM inventory_inbound/i.test(sql)) return [[{ total: 1 }]];
+    if (/SUM\(CASE WHEN i\.status = 'reversed'/i.test(sql)) {
+      return [[{ total: 1, draftCount: 0, confirmedCount: 0, completedCount: 1, reversedCount: 2, cancelledCount: 0 }]];
+    }
+    return [[header({ status: 'completed', finance_status: 'approved' })]];
+  });
+  const request = { ...req(), query: { financeStatus: 'approved' } };
+  const listRes = res();
+  const statsRes = res();
+  await getInboundList(request, listRes);
+  await getInboundStatistics(request, statsRes);
+
+  expect(listRes.json).toHaveBeenCalledWith(
+    expect.objectContaining({
+      data: expect.objectContaining({
+        list: [expect.objectContaining({ status: 'completed', financeStatus: 'approved' })],
+      }),
+    })
+  );
+  expect(statsRes.json).toHaveBeenCalledWith(
+    expect.objectContaining({
+      data: expect.objectContaining({ reversedCount: 2 }),
+    })
+  );
+  for (const [sql, values] of conn.execute.mock.calls) {
+    expect(sql).toContain("i.status = 'completed'");
+    expect(values).toEqual(['approved']);
+  }
+});
+
+test('deleteInbound soft-deletes draft documents with is_deleted and rejects non-draft status', async () => {
+  const draftConn = connect(async (sql) => {
+    if (/FROM inventory_inbound\b/i.test(sql)) return [[header({ status: 'draft' })]];
+    if (/DELETE FROM inventory_inbound_items/i.test(sql)) return [{ affectedRows: 1 }];
+    if (/UPDATE `inventory_inbound`[\s\S]*SET is_deleted = 1/i.test(sql)) return [{ affectedRows: 1 }];
+    throw new Error(`Unexpected SQL: ${sql}`);
+  });
+  const okRes = res();
+  await deleteInbound(req(), okRes);
+  expect(okRes.status).toHaveBeenCalledWith(200);
+  expect(draftConn.commit).toHaveBeenCalledTimes(1);
+  expect(
+    draftConn.execute.mock.calls.some(([sql]) => /SET is_deleted = 1[\s\S]*deleted_at/i.test(sql))
+  ).toBe(true);
+
+  const confirmedConn = connect(async (sql) => {
+    if (/FROM inventory_inbound\b/i.test(sql)) return [[header({ status: 'confirmed' })]];
+    throw new Error(`Unexpected SQL: ${sql}`);
+  });
+  const blockedRes = res();
+  await deleteInbound(req(), blockedRes);
+  expect(blockedRes.status).toHaveBeenCalledWith(400);
+  expect(confirmedConn.commit).not.toHaveBeenCalled();
+  expect(confirmedConn.rollback).toHaveBeenCalledTimes(1);
+});
+
+test('batchDeleteInbound validates draft status and soft-deletes with is_deleted', async () => {
+  const conn = connect(async (sql) => {
+    if (/FROM inventory_inbound\b/i.test(sql)) {
+      return [[header({ id: 10, status: 'draft' }), header({ id: 11, inbound_no: 'IN-11', status: 'draft' })]];
+    }
+    if (/DELETE FROM inventory_inbound_items/i.test(sql)) return [{ affectedRows: 2 }];
+    if (/UPDATE `inventory_inbound`[\s\S]*SET is_deleted = 1/i.test(sql)) return [{ affectedRows: 2 }];
+    throw new Error(`Unexpected SQL: ${sql}`);
+  });
+  const response = res();
+  await batchDeleteInbound(req({ ids: [10, 11] }), response);
+  expect(response.status).toHaveBeenCalledWith(200);
+  expect(response.json).toHaveBeenCalledWith(
+    expect.objectContaining({ data: { affectedRows: 2 } })
+  );
+  expect(conn.commit).toHaveBeenCalledTimes(1);
 });

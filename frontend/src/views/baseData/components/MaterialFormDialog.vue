@@ -158,7 +158,7 @@
               filterable
               remote
               reserve-keyword
-              :remote-method="searchSuppliers"
+              :remote-method="debouncedSearchSuppliers"
               :loading="supplierLoading"
               class="w-full"
             >
@@ -337,6 +337,7 @@
 <script setup>
 import { getApiErrorMessage } from '@/utils/errorHandler';
 import { ref, reactive, computed, watch, nextTick } from 'vue';
+import { createDebouncedRemoteSearch } from '@/utils/debouncedSearch';
 import { Refresh, InfoFilled, Upload } from '@element-plus/icons-vue';
 import { ElMessage } from 'element-plus/es/components/message/index';
 import { ElMessageBox } from 'element-plus/es/components/message-box/index';
@@ -467,6 +468,7 @@ const form = reactive(createEmptyForm());
 
 // 附件相关状态
 const attachmentFileList = ref([]);
+const removedAttachmentIds = ref([]);
 
 // 附件选择
 const handleAttachmentChange = (file, fileList) => {
@@ -479,6 +481,9 @@ const handleAttachmentChange = (file, fileList) => {
 const handleAttachmentRemove = (file, fileList) => {
   if (submitting.value) return;
   attachmentRequest += 1;
+  if (file?.id && !removedAttachmentIds.value.includes(file.id)) {
+    removedAttachmentIds.value.push(file.id);
+  }
   attachmentFileList.value = fileList;
 };
 
@@ -563,8 +568,10 @@ const fillFormData = (data) => {
     });
   }
   if (data.id) {
+    removedAttachmentIds.value = [];
     loadExistingAttachments(data.id);
   } else {
+    removedAttachmentIds.value = [];
     attachmentFileList.value = [];
   }
 };
@@ -580,9 +587,10 @@ const loadExistingAttachments = async (materialId) => {
     const list = res?.data || res;
     const items = Array.isArray(list) ? list : list?.data || [];
     attachmentFileList.value = items.map((a) => ({
+      id: a.id,
       name: a.fileName || a.name || '附件',
       url: a.url || a.filePath,
-      // 没有raw属性表示是已存在的附件，submitForm中会跳过
+      // 没有raw属性表示是已存在的附件，submitForm中会跳过上传
     }));
   } catch {
     if (isCurrent() && request === attachmentRequest && String(form.id) === String(materialId))
@@ -607,6 +615,7 @@ const resetForm = () => {
   filteredSupplierOptions.value = [];
   productCategoryCascaderValue.value = null;
   attachmentFileList.value = [];
+  removedAttachmentIds.value = [];
   supplierLoading.value = false;
 };
 
@@ -618,11 +627,10 @@ const buildSubmitPayload = () => {
     payload.categoryId = form.categoryId;
     payload.productCategoryId = form.productCategoryId;
   }
-  if (!props.canMaintainPrice) {
-    delete payload.price;
-    delete payload.costPrice;
-    delete payload.taxRate;
-  }
+  const isMasked = (val) => val === '***' || (typeof val === 'string' && val.includes('*'));
+  if (!props.canMaintainPrice || isMasked(payload.price)) delete payload.price;
+  if (!props.canMaintainPrice || isMasked(payload.costPrice)) delete payload.costPrice;
+  if (!props.canMaintainPrice || isMasked(payload.taxRate)) delete payload.taxRate;
   return payload;
 };
 
@@ -847,6 +855,8 @@ const searchSuppliers = (query) => {
   });
 };
 
+const debouncedSearchSuppliers = createDebouncedRemoteSearch(searchSuppliers);
+
 const submitForm = async () => {
   if (!formRef.value) return;
   const submission = beginSubmission();
@@ -862,8 +872,24 @@ const submitForm = async () => {
     const pendingFiles = attachmentFileList.value
       .filter((file) => file.raw)
       .map((file) => ({ name: file.name, raw: file.raw }));
+    const deleteIds = [...removedAttachmentIds.value];
     if (materialId) {
       await materialApi.updateMaterial(materialId, payload);
+      if (deleteIds.length > 0) {
+        let deleteFailures = 0;
+        for (const attachmentId of deleteIds) {
+          try {
+            await materialApi.deleteMaterialAttachment(attachmentId);
+          } catch (delErr) {
+            deleteFailures += 1;
+            console.error('删除附件失败:', attachmentId, delErr);
+          }
+        }
+        removedAttachmentIds.value = [];
+        if (submission.isCurrent() && deleteFailures > 0) {
+          ElMessage.warning(`${deleteFailures} 个旧附件删除失败或无删除权限`);
+        }
+      }
     } else {
       const res = await materialApi.createMaterial(payload);
       const resData = res?.data || res;

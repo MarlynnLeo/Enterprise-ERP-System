@@ -86,7 +86,7 @@ router.put(
  */
 router.get(
   '/analysis/department-comparison',
-  requirePermission('finance:reports:view'),
+  requirePermission(['finance:budgets:view', 'finance:reports:view'], 'any'),
   budgetController.getDepartmentBudgetComparison
 );
 
@@ -239,7 +239,7 @@ router.get(
  */
 router.get(
   '/:id/analysis/execution',
-  requirePermission('finance:reports:view'),
+  requirePermission(['finance:budgets:view', 'finance:reports:view'], 'any'),
   budgetController.getBudgetExecutionAnalysis
 );
 
@@ -250,7 +250,7 @@ router.get(
  */
 router.get(
   '/:id/analysis/variance',
-  requirePermission('finance:reports:view'),
+  requirePermission(['finance:budgets:view', 'finance:reports:view'], 'any'),
   budgetController.getBudgetVarianceAnalysis
 );
 

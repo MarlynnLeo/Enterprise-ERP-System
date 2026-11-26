@@ -64,7 +64,7 @@
       <el-table-column prop="effectiveDate" label="生效日期" width="110" />
       <el-table-column prop="expiryDate" label="到期日期" width="110" />
       <template #actions="{ row }">
-          <el-button v-if="row.status === 'draft'" type="success" size="small" v-permission="'contract:edit'" @click="submitContract(row)">
+          <el-button v-if="row.status === 'draft'" type="success" size="small" v-permission="'contract:edit'" :loading="actionLoadingId === row.id" :disabled="actionLoadingId !== null && actionLoadingId !== row.id" @click="submitContract(row)">
             提交审批
           </el-button>
           <el-button v-if="row.status === 'pending_approval'" type="warning" size="small" v-permission="'contract:approve'" @click="openApprovalDialog(row)">
@@ -75,7 +75,7 @@
           </el-button>
           <el-popconfirm v-if="['draft', 'rejected', 'cancelled'].includes(row.status)" title="确定删除此合同？" @confirm="handleDelete(row.id)">
             <template #reference>
-              <el-button type="danger" size="small" v-permission="'contract:delete'">
+              <el-button type="danger" size="small" v-permission="'contract:delete'" :loading="actionLoadingId === row.id" :disabled="actionLoadingId !== null && actionLoadingId !== row.id">
                 <el-icon><Delete /></el-icon> 删除
               </el-button>
             </template>
@@ -85,7 +85,8 @@
 
       <div class="pagination-container">
         <el-pagination v-model:current-page="page" v-model:page-size="pageSize"
-          :total="total" :page-sizes="PAGE_SIZE_OPTIONS" layout="total, sizes, prev, pager, next" @change="fetchList" />
+          :total="total" :page-sizes="PAGE_SIZE_OPTIONS" layout="total, sizes, prev, pager, next"
+          @size-change="handleSizeChange" @current-change="fetchList" />
       </div>
     </el-card>
 
@@ -228,7 +229,8 @@ import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import { handleTableRowView } from '@/utils/tableRowView'
-import { ref, computed, onMounted, watch, onBeforeUnmount, onDeactivated } from 'vue'
+import { ref, computed, onMounted, onActivated, watch, onBeforeUnmount, onDeactivated } from 'vue'
+import { usePageRequestScope } from '@/composables/usePageRequestScope'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { Edit, Delete } from '@element-plus/icons-vue'
 import { contractApi } from '@/api/contract'
@@ -247,6 +249,8 @@ import {
 
 const loading = ref(false)
 const saving = ref(false)
+const actionLoadingId = ref(null)
+const listRequests = usePageRequestScope({ onLeave: () => { loading.value = false } })
 const keyword = ref('')
 const filterType = ref('')
 const filterStatus = ref('')
@@ -293,12 +297,16 @@ const contractApprovalSummary = computed(() => {
   ]
 })
 const submitContract = async (row) => {
+  if (actionLoadingId.value !== null) return
+  actionLoadingId.value = row.id
   try {
     await contractApi.updateStatus(row.id, 'pending_approval')
     ElMessage.success('已提交审批')
     fetchList()
   } catch (error) {
     ElMessage.error(getApiErrorMessage(error, '提交审批失败'))
+  } finally {
+    actionLoadingId.value = null
   }
 }
 const batchActions = [
@@ -309,14 +317,27 @@ const batchActions = [
   ...batchBusinessApprovalActions({ businessType: 'contract', permission: 'contract:approve', canRun: row => row.status === 'pending_approval' })
 ]
 const fetchList = async () => {
+  const isCurrent = listRequests.start('list')
+  if (!isCurrent()) return
   loading.value = true
   try {
     const res = await contractApi.getList({ keyword: keyword.value, type: filterType.value, status: filterStatus.value, page: page.value, pageSize: pageSize.value })
+    if (!isCurrent()) return
     const d = res.data || res
     tableData.value = d.list || []
     total.value = d.total || 0
-  } catch { ElMessage.error('获取合同列表失败') }
-  finally { loading.value = false }
+  } catch {
+    if (isCurrent()) ElMessage.error('获取合同列表失败')
+  }
+  finally {
+    if (isCurrent()) loading.value = false
+  }
+}
+
+const handleSizeChange = (val) => {
+  pageSize.value = val
+  page.value = 1
+  fetchList()
 }
 
 const resetSearch = () => {
@@ -350,11 +371,14 @@ const handleSave = async () => {
 }
 
 const handleDelete = async (id) => {
+  if (actionLoadingId.value !== null) return
+  actionLoadingId.value = id
   try {
     await contractApi.delete(id)
     ElMessage.success('删除成功')
     fetchList()
   } catch { ElMessage.error('删除失败') }
+  finally { actionLoadingId.value = null }
 }
 
 const viewDetail = async (row) => {
@@ -390,7 +414,15 @@ const contractViewNavigation = computed(() => ({
   next: handleViewNext
 }))
 
+let contractActivatedOnce = false
 onMounted(fetchList)
+onActivated(() => {
+  if (!contractActivatedOnce) {
+    contractActivatedOnce = true
+    return
+  }
+  fetchList()
+})
 </script>
 
 <style scoped>

@@ -167,7 +167,7 @@ import { ElMessage } from 'element-plus/es/components/message/index';
 import { financeApi } from '@/api';
 import { parseListData } from '@/utils/responseParser';
 import printService from '@/services/printService';
-import { echarts } from '@/utils/echartsCore';
+import { loadEcharts } from '@/utils/lazyCharts';
 import { loadExcelJS } from '@/utils/lazyVendors';
 // 权限计算属性
 // 查询参数
@@ -236,13 +236,11 @@ const generateReport = async () => {
       ElMessage.info('暂无符合条件的应付账款数据');
     }
 
-    // 更新图表
-    nextTick(() => {
-      const data = reportData.value;
-      if (data.length > 0) {
-        initCharts();
-      }
-    });
+    // 更新图表（按需懒加载 ECharts，避免路由首跳同步拉取）
+    await nextTick();
+    if (!disposed && reportData.value.length > 0) {
+      await initCharts();
+    }
   } catch (error) {
     console.error('获取账龄分析数据失败:', error);
     ElMessage.error('获取账龄分析数据失败');
@@ -251,16 +249,16 @@ const generateReport = async () => {
     loading.value = false;
   }
 };
+let disposed = false;
 // 初始化图表
-const initCharts = () => {
-  // 初始化饼图
-  initPieChart();
-
-  // 初始化柱状图
-  initBarChart();
+const initCharts = async () => {
+  const echarts = await loadEcharts();
+  if (disposed || !echarts) return;
+  initPieChart(echarts);
+  initBarChart(echarts);
 };
 // 初始化饼图
-const initPieChart = () => {
+const initPieChart = (echarts) => {
   if (!pieChart.value) return;
   const data = reportData.value;
   if (data.length === 0) return;
@@ -326,7 +324,7 @@ const initPieChart = () => {
   pieChartInstance.setOption(pieOption);
 };
 // 初始化柱状图
-const initBarChart = () => {
+const initBarChart = (echarts) => {
   if (!barChart.value) return;
   const data = reportData.value;
   if (data.length === 0) return;
@@ -549,6 +547,7 @@ onMounted(() => {
   window.addEventListener('resize', handleChartResize);
 });
 onUnmounted(() => {
+  disposed = true;
   // 移除 resize 监听
   window.removeEventListener('resize', handleChartResize);
 

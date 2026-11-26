@@ -22,7 +22,6 @@
             placeholder="选择会计期间"
             clearable
             filterable
-            style="width: 220px"
           >
             <el-option
               v-for="item in periods"
@@ -31,6 +30,13 @@
               :value="item.id"
             />
           </el-select>
+        </el-form-item>
+        <el-form-item label="科目">
+          <el-input
+            v-model="filters.keyword"
+            placeholder="科目编码 / 科目名称"
+            clearable
+          />
         </el-form-item>
       </template>
     </FinanceQueryCard>
@@ -56,14 +62,13 @@
       <div class="table-container">
         <el-table
           v-loading="loading"
-          :data="tableData"
+          :data="pagedTableData"
           border
           class="w-full"
           show-summary
           :summary-method="getSummaries"
-          height="max(260px, calc(100vh - 400px))"
+          max-height="max(260px, calc(100vh - 440px))"
         >
-          <el-table-column type="selection" width="45" fixed="left" />
           <template #empty>
             <EmptyState description="暂无数据" />
           </template>
@@ -131,30 +136,79 @@
           </el-table-column>
         </el-table>
       </div>
+
+      <div v-if="filteredTableData.length" class="pagination-container">
+        <el-pagination
+          v-model:current-page="currentPage"
+          v-model:page-size="pageSize"
+          :page-sizes="PAGE_SIZE_OPTIONS"
+          :background="true"
+          layout="total, sizes, prev, pager, next, jumper"
+          :total="filteredTableData.length"
+        />
+      </div>
     </el-card>
   </div>
 </template>
 
 <script setup>
 import { getApiErrorMessage } from '@/utils/errorHandler'
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onActivated, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { Download } from '@element-plus/icons-vue'
+import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { financeApi } from '@/api'
 import { formatCurrency, formatLocalDate } from '@/utils/format'
 import { loadExcelJS } from '@/utils/lazyVendors'
 import { parseDataObject } from '@/utils/responseParser'
+import { getThemeDefaultPageSize } from '@/utils/themePageSize'
+
+const SUMMARY_FIELDS = [
+  'openingDebitAmount',
+  'openingCreditAmount',
+  'openingAdjustmentDebit',
+  'openingAdjustmentCredit',
+  'totalDebit',
+  'totalCredit',
+  'debitBalance',
+  'creditBalance'
+]
 
 const loading = ref(false)
 const tableData = ref([])
 const periods = ref([])
-const filters = ref({ period_id: '' })
+const filters = ref({ period_id: '', keyword: '' })
+const currentPage = ref(1)
+const pageSize = ref(getThemeDefaultPageSize())
 const summary = ref(null)
 const loadedPeriod = ref(null)
 let querySequence = 0
-const hasOpeningAdjustments = computed(() => tableData.value.some(row =>
+
+const filteredTableData = computed(() => {
+  const keyword = String(filters.value.keyword || '').trim().toLowerCase()
+  if (!keyword) return tableData.value
+  return tableData.value.filter(row =>
+    String(row.accountCode || '').toLowerCase().includes(keyword) ||
+    String(row.accountName || '').toLowerCase().includes(keyword)
+  )
+})
+
+const pagedTableData = computed(() => {
+  const total = filteredTableData.value.length
+  if (!total) return []
+  const maxPage = Math.max(1, Math.ceil(total / pageSize.value))
+  const safePage = Math.min(currentPage.value, maxPage)
+  const start = (safePage - 1) * pageSize.value
+  return filteredTableData.value.slice(start, start + pageSize.value)
+})
+
+const hasOpeningAdjustments = computed(() => filteredTableData.value.some(row =>
   row.openingAdjustmentDebit > 0 || row.openingAdjustmentCredit > 0
 ))
+
+watch([() => filters.value.keyword, pageSize], () => {
+  currentPage.value = 1
+})
 
 const toNumber = value => Number.parseFloat(value) || 0
 const formatMoney = value => formatCurrency(value, '¥')
@@ -244,18 +298,22 @@ const fetchPeriods = async () => {
 }
 
 const fetchData = async () => {
-  if (!filters.value.period_id) return
+  if (!filters.value.period_id) {
+    ElMessage.warning('请选择会计期间')
+    return
+  }
 
   const sequence = ++querySequence
   const periodId = filters.value.period_id
   const period = periods.value.find(item => String(item.id) === String(periodId))
   loading.value = true
   try {
-    const res = await financeApi.reports.getTrialBalance({ period_id: periodId })
+    const res = await financeApi.reports.getTrialBalance({ period_id: periodId, nonZeroOnly: 1 })
     if (sequence !== querySequence) return
     const data = parseDataObject(res, { enableLog: false }) || {}
 
     tableData.value = normalizeTrialBalanceRows(data.trialBalance || data.list || [])
+    currentPage.value = 1
     loadedPeriod.value = period ? { ...period } : null
     summary.value = {
       ...(data.summary || {}),
@@ -273,7 +331,8 @@ const fetchData = async () => {
 const resetFilters = () => {
   querySequence++
   loading.value = false
-  filters.value.period_id = ''
+  filters.value = { period_id: '', keyword: '' }
+  currentPage.value = 1
   tableData.value = []
   summary.value = null
   loadedPeriod.value = null
@@ -283,39 +342,32 @@ onBeforeUnmount(() => { querySequence++ })
 
 const sumBy = (data, property) => data.reduce((total, row) => total + toNumber(row[property]), 0)
 
-const getSummaries = ({ columns, data }) => {
-  const sums = []
-
-  columns.forEach((column, index) => {
-    if (index === 0) {
-      sums[index] = '合计'
-      return
+const filteredSummaryTotals = computed(() => {
+  const totals = Object.fromEntries(SUMMARY_FIELDS.map(field => [field, 0]))
+  for (const row of filteredTableData.value) {
+    for (const field of SUMMARY_FIELDS) {
+      totals[field] += toNumber(row[field])
     }
+  }
+  return totals
+})
 
-    const totalFields = [
-      'openingDebitAmount',
-      'openingCreditAmount',
-      'openingAdjustmentDebit',
-      'openingAdjustmentCredit',
-      'totalDebit',
-      'totalCredit',
-      'debitBalance',
-      'creditBalance'
-    ]
-
-    sums[index] = totalFields.includes(column.property) ? formatMoney(sumBy(data, column.property)) : ''
+const getSummaries = ({ columns }) => {
+  return columns.map((column, index) => {
+    if (index === 0) return '合计'
+    return SUMMARY_FIELDS.includes(column.property)
+      ? formatMoney(filteredSummaryTotals.value[column.property])
+      : ''
   })
-
-  return sums
 }
 
 const exportData = async () => {
-  if (!tableData.value.length) {
+  if (!filteredTableData.value.length) {
     ElMessage.warning('暂无数据可导出')
     return
   }
 
-  const exportRows = tableData.value.map(row => ({ ...row }))
+  const exportRows = filteredTableData.value.map(row => ({ ...row }))
   const includeAdjustments = hasOpeningAdjustments.value
   const periodName = periodLabel(loadedPeriod.value) || '未指定期间'
   try {
@@ -402,8 +454,21 @@ const exportData = async () => {
   }
 }
 
+let activatedOnce = false
 onMounted(() => {
+  activatedOnce = true
   fetchPeriods()
+})
+onActivated(() => {
+  if (!activatedOnce) {
+    activatedOnce = true
+    return
+  }
+  if (filters.value.period_id) {
+    fetchData()
+  } else {
+    fetchPeriods()
+  }
 })
 </script>
 
@@ -415,5 +480,11 @@ onMounted(() => {
 
 .text-muted {
   color: var(--color-text-secondary);
+}
+
+.pagination-container {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 16px;
 }
 </style>

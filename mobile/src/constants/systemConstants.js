@@ -34,6 +34,8 @@ export const INVENTORY_TRANSACTION_TYPES = {
   purchase_return: '采购退货',
   production_inbound: '生产入库',
   production_outbound: '生产出库',
+  production_return: '生产退料',
+  defective_return: '不良退回',
   outsourced_inbound: '委外入库',
   outsourced_outbound: '委外出库',
   sale: '销售出库',
@@ -460,6 +462,7 @@ export const INBOUND_OUTBOUND_STATUS = {
   draft: '草稿',
   confirmed: '已确认',
   completed: '已完成',
+  reversed: '已冲销',
   cancelled: '已取消'
 }
 
@@ -468,6 +471,7 @@ export const INBOUND_OUTBOUND_STATUS_COLORS = {
   draft: 'info',
   confirmed: 'warning',
   completed: 'success',
+  reversed: 'info',
   cancelled: 'danger'
 }
 

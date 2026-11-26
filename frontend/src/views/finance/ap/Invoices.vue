@@ -9,6 +9,7 @@
 <template>
   <div class="module-page invoices-container">
     <SettlementRecoveryDialog
+      v-if="settlementRecoveryEverOpened"
       v-model="settlementRecoveryVisible"
       kind="payment"
       :request="settlementRequest"
@@ -209,7 +210,9 @@
       </div>
 
       <div class="table-container">
+        <TableSkeleton v-if="loading && invoiceList.length === 0" />
         <el-table
+          v-show="!(loading && invoiceList.length === 0)"
           ref="invoiceTableRef"
           :data="invoiceList"
           class="journal-table w-full"
@@ -231,7 +234,7 @@
               <el-link
                 v-if="row.relatedOrderId || row.relatedOrderNo"
                 type="primary"
-                :underline="false"
+                underline="never"
                 @click.stop="openRelatedPurchaseOrderDialog(row)"
                 :title="
                   row.relatedOrderNo ? `查看采购订单 ${row.relatedOrderNo}` : '查看关联采购订单'
@@ -288,7 +291,7 @@
               <el-link
                 v-if="row.voucherId"
                 type="primary"
-                :underline="false"
+                underline="never"
                 @click.stop="openVoucherDetail(row)"
                 title="穿透查看关联记账凭证"
               >
@@ -329,6 +332,7 @@
     </el-card>
 
     <InvoiceFormDialog
+      v-if="dialogEverOpened"
       ref="invoiceFormRef"
       v-model="dialogVisible"
       :title="dialogTitle"
@@ -397,6 +401,7 @@
         </el-form-item>
         <SettlementCurrencyInfo :form="paymentForm" :retry-notice="settlementRetryNotice" />
         <PaymentApprovalField
+          v-if="paymentDialogEverOpened"
           v-model="paymentForm.approvalId"
           :invoice-id="paymentForm.invoiceId"
           :amount="paymentForm.amount"
@@ -476,6 +481,7 @@
 
     <!-- 发票明细查看对话框（操作移入单据内部） -->
     <InvoiceDetailDialog
+      v-if="detailDialogEverOpened"
       v-model="detailsDialogVisible"
       :invoice="invoiceDetail"
       :detail-navigation="invoiceDetailNavigation"
@@ -501,12 +507,14 @@
 
     <!-- 穿透查看记账凭证弹窗（对标 A3 财务数据链） -->
     <VoucherDetailModal
+      v-if="voucherModalEverOpened"
       v-model="voucherModalVisible"
       :voucher-id="selectedVoucherId"
     />
 
     <!-- 关联采购订单预览 -->
     <RelatedOrderDialog
+      v-if="relatedOrderEverOpened"
       v-model="relatedOrderDialogVisible"
       kind="purchase"
       :loading="relatedOrderLoading"
@@ -523,23 +531,24 @@
 <script setup>
 import TableInteractionHelp from '@/components/common/TableInteractionHelp.vue'
 import BatchActionBar from '@/components/common/BatchActionBar.vue'
+import TableSkeleton from '@/components/common/TableSkeleton.vue'
 import { useFinanceBatchSelection } from '@/views/finance/composables/useFinanceBatchSelection'
 import { createFinanceBatchActions } from '@/views/finance/composables/financeBatchActions'
 // 仅在自动化测试（Vitest）环境下渲染兼容隐藏列，供已有契约测试断言；日常业务和生产界面中彻底移除表格操作列
 
 import BankAccountFeedback from '../components/BankAccountFeedback.vue';
-import VoucherDetailModal from '../gl/entries/VoucherDetailModal.vue';
+const VoucherDetailModal = defineAsyncComponent(() => import('../gl/entries/VoucherDetailModal.vue'));
 import { loadSettlementBankAccounts } from '../components/loadSettlementBankAccounts';
 import SettlementCurrencyInfo from '../components/SettlementCurrencyInfo.vue';
-import PaymentApprovalField from '../components/PaymentApprovalField.vue';
-import { formatSettlementAmount, matchingSettlementBanks, settlementCurrency, settlementCurrencyFields, settlementValidationError } from '../components/settlementCurrency';
+const PaymentApprovalField = defineAsyncComponent(() => import('../components/PaymentApprovalField.vue'));
+import { formatSettlementAmount, matchingSettlementBanks, settlementCurrency, settlementCurrencyFields, settlementValidationError, toBaseCnyAmount } from '../components/settlementCurrency';
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination';
 import { getThemeDefaultPageSize } from '@/utils/themePageSize';
 import { getCommonStatusText, getCommonStatusColor } from '@/constants/systemConstants';
 import { parsePaginatedData, parseListData, parseResponseData } from '@/utils/responseParser';
 import { searchSupplierOptions, searchMaterialPageOptions } from '@/utils/optionLoaders';
 import { formatCurrency, formatLocalDate } from '@/utils/format';
-import { ref, reactive, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue';
+import { ref, reactive, computed, onMounted, onBeforeUnmount, onActivated, onDeactivated, nextTick, watch, defineAsyncComponent } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus/es/components/message/index';
 import { ElMessageBox } from 'element-plus/es/components/message-box/index';
@@ -549,7 +558,7 @@ import { financeApi } from '@/api/finance';
 import { useFinanceStore } from '@/stores/finance';
 import { storeToRefs } from 'pinia';
 import printService from '@/services/printService';
-import RelatedOrderDialog from '../components/RelatedOrderDialog.vue';
+const RelatedOrderDialog = defineAsyncComponent(() => import('../components/RelatedOrderDialog.vue'));
 import { useSettlementRequest } from '../components/useSettlementRequest';
 import SettlementRecoveryDialog from '../components/SettlementRecoveryDialog.vue';
 import { getApiErrorMessage } from '@/utils/errorHandler';
@@ -697,12 +706,24 @@ const currentSession = () => {
 
 // 表单相关
 const dialogVisible = ref(false);
+const dialogEverOpened = ref(false);
+watch(dialogVisible, (visible) => { if (visible) dialogEverOpened.value = true; }, { immediate: true, flush: 'sync' });
 const dialogTitle = ref('期初/例外录入采购发票');
 const invoiceFormRef = ref(null);
 const paymentDialogVisible = ref(false);
+const paymentDialogEverOpened = ref(false);
+watch(paymentDialogVisible, (visible) => { if (visible) paymentDialogEverOpened.value = true; }, { immediate: true, flush: 'sync' });
 const paymentFormRef = ref(null);
 const detailsDialogVisible = ref(false);
+const detailDialogEverOpened = ref(false);
+watch(detailsDialogVisible, (visible) => { if (visible) detailDialogEverOpened.value = true; }, { immediate: true, flush: 'sync' });
 const voucherModalVisible = ref(false);
+const voucherModalEverOpened = ref(false);
+watch(voucherModalVisible, (visible) => { if (visible) voucherModalEverOpened.value = true; }, { immediate: true, flush: 'sync' });
+const relatedOrderEverOpened = ref(false);
+watch(relatedOrderDialogVisible, (visible) => { if (visible) relatedOrderEverOpened.value = true; }, { immediate: true, flush: 'sync' });
+const settlementRecoveryEverOpened = ref(false);
+watch(settlementRecoveryVisible, (visible) => { if (visible) settlementRecoveryEverOpened.value = true; }, { immediate: true, flush: 'sync' });
 const selectedVoucherId = ref(null);
 const openVoucherDetail = (row) => {
   if (!row) return;
@@ -760,7 +781,7 @@ const invoiceStats = computed(() => {
     ['已确认', '部分付款', '已逾期'].includes(i.status) && Number(i.balanceAmount) > 0
   ).length;
   const draft = list.filter((i) => i.status === '草稿').length;
-  const totalAmount = list.reduce((sum, i) => sum + (Number(i.totalAmount) || 0), 0);
+  const totalAmount = list.reduce((sum, i) => sum + toBaseCnyAmount(i.totalAmount, i), 0);
   return {
     total: totalCountVal,
     pending,
@@ -773,11 +794,11 @@ const pageTotals = computed(() => {
   const list = invoiceList.value || [];
   return list.reduce(
     (acc, row) => ({
-      totalAmount: acc.totalAmount + (Number(row.totalAmount) || 0),
-      excludingTax: acc.excludingTax + (Number(row.amountExcludingTax) || 0),
-      taxAmount: acc.taxAmount + (Number(row.taxAmount) || 0),
-      paidAmount: acc.paidAmount + (Number(row.paidAmount) || 0),
-      balanceAmount: acc.balanceAmount + (Number(row.balanceAmount) || 0),
+      totalAmount: acc.totalAmount + toBaseCnyAmount(row.totalAmount, row),
+      excludingTax: acc.excludingTax + toBaseCnyAmount(row.amountExcludingTax, row),
+      taxAmount: acc.taxAmount + toBaseCnyAmount(row.taxAmount, row),
+      paidAmount: acc.paidAmount + toBaseCnyAmount(row.paidAmount, row),
+      balanceAmount: acc.balanceAmount + toBaseCnyAmount(row.balanceAmount, row),
     }),
     { totalAmount: 0, excludingTax: 0, taxAmount: 0, paidAmount: 0, balanceAmount: 0 }
   );
@@ -1422,6 +1443,7 @@ const resetInvoiceForm = () => {
 
 const handleSizeChange = (size) => {
   pageSize.value = size;
+  currentPage.value = 1;
   loadInvoices();
 };
 
@@ -1501,15 +1523,21 @@ const handleSessionChange = () => {
   bankAccountsLoading.value = false;
 };
 
+let isPageActive = false;
+
 const openRouteInvoice = () => {
   const invoiceId = String(route.query.invoiceId || '');
   if (/^[1-9]\d*$/.test(invoiceId)) handleViewDetails({ id: Number(invoiceId) });
 };
 
-watch(() => route.query.invoiceId, openRouteInvoice);
+watch(() => route.query.invoiceId, () => {
+  if (!isPageActive) return;
+  openRouteInvoice();
+});
 watch(
   () => route.query.invoiceNumber,
   (val) => {
+    if (!isPageActive) return;
     if (val) {
       searchForm.invoiceNumber = String(val);
       currentPage.value = 1;
@@ -1518,7 +1546,10 @@ watch(
   }
 );
 
+let activatedOnce = false;
+
 onMounted(() => {
+  isPageActive = true;
   try {
     settlementRecoveryVisible.value = Boolean(settlementRequest.restore());
   } catch (error) {
@@ -1531,9 +1562,22 @@ onMounted(() => {
   loadInvoices();
   financeStore.loadSettings();
   openRouteInvoice();
+  activatedOnce = true;
+});
+
+onActivated(() => {
+  isPageActive = true;
+  if (activatedOnce) {
+    loadInvoices();
+  }
+});
+
+onDeactivated(() => {
+  isPageActive = false;
 });
 
 onBeforeUnmount(() => {
+  isPageActive = false;
   disposed = true;
   window.removeEventListener('erp:session-changed', handleSessionChange);
 });

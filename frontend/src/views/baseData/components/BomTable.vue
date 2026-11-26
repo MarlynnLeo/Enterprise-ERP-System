@@ -64,7 +64,7 @@
               <el-icon><Edit /></el-icon> 编辑
             </el-button>
             <el-button
-              v-if="canUpdate && !isApproved(scope.row)"
+              v-if="canUpdate && canApprove && !isApproved(scope.row)"
               size="small"
               type="primary"
               plain
@@ -96,7 +96,7 @@
               </template>
             </el-popconfirm>
             <el-popconfirm
-              v-if="isApproved(scope.row)"
+              v-if="canApprove && isApproved(scope.row)"
               title="确定要反审该BOM吗？反审后可修改。"
               @confirm="handleUnapprove(scope.row)"
               confirm-button-type="warning"

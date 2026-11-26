@@ -3,10 +3,15 @@
  * 用于管理财务模块的系统配置
  */
 
-const { financeConfig, DEFAULT_FINANCE_CONFIG } = require('../../../config/financeConfig');
+const {
+  financeConfig,
+  DEFAULT_FINANCE_CONFIG,
+  mergeGlDocumentTypes,
+} = require('../../../config/financeConfig');
 const { ResponseHandler } = require('../../../utils/responseHandler');
 const db = require('../../../config/db');
 const { logger } = require('../../../utils/logger');
+const financeCache = require('../../../utils/finance/financeCache');
 
 /**
  * 获取财务配置
@@ -41,7 +46,15 @@ function pickBusinessOptions(config = {}) {
       },
     },
     gl: {
-      documentTypes: config.gl?.documentTypes || [],
+      documentTypes:
+        typeof mergeGlDocumentTypes === 'function'
+          ? mergeGlDocumentTypes(config.gl?.documentTypes)
+          : Array.from(
+              new Set([
+                ...(DEFAULT_FINANCE_CONFIG.gl?.documentTypes || []),
+                ...(config.gl?.documentTypes || []),
+              ])
+            ),
       entryStatuses: config.gl?.entryStatuses || [],
     },
   };
@@ -62,12 +75,15 @@ const getSettings = async (req, res) => {
 
 const getBusinessOptions = async (req, res) => {
   try {
-    await financeConfig.loadFromDatabase(db);
-    ResponseHandler.success(
-      res,
-      pickBusinessOptions(financeConfig.getAll()),
-      '获取业务财务选项成功'
+    const data = await financeCache.getOrSet(
+      financeCache.KEYS.SETTINGS_OPTIONS,
+      async () => {
+        await financeConfig.loadFromDatabase(db);
+        return pickBusinessOptions(financeConfig.getAll());
+      },
+      financeCache.TTL.SETTINGS_OPTIONS
     );
+    ResponseHandler.success(res, data, '获取业务财务选项成功');
   } catch (error) {
     logger.error('获取业务财务选项失败:', error);
     ResponseHandler.error(res, '获取业务财务选项失败', 'SERVER_ERROR', 500, error);
@@ -98,6 +114,7 @@ const updateSettings = async (req, res) => {
     // 重新加载配置
     financeConfig.clearCache();
     await financeConfig.loadFromDatabase(db);
+    await financeCache.invalidateSettings();
 
     ResponseHandler.success(res, financeConfig.getAll(), '财务配置已更新');
   } catch (error) {
@@ -128,6 +145,7 @@ const resetSettings = async (req, res) => {
 
     // 清除缓存
     financeConfig.clearCache();
+    await financeCache.invalidateSettings();
 
     ResponseHandler.success(res, DEFAULT_FINANCE_CONFIG, '已重置为默认配置');
   } catch (error) {

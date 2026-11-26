@@ -35,8 +35,7 @@
             v-permission="'inventory:stock:adjust'">
             反冻结
           </el-button>
-          <el-button type="info" @click="handleExport" :disabled="!statusInfo.hasRecords"
-            v-permission="'inventory:stock:view'">
+          <el-button v-if="canExportYearEnd" type="info" @click="handleExport" :disabled="!statusInfo.hasRecords">
             导出报表
           </el-button>
         </el-form-item>
@@ -248,13 +247,20 @@
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { getApiErrorMessage } from '@/utils/errorHandler'
-import { ref, reactive, onMounted, watch, onBeforeUnmount, onDeactivated } from 'vue'
+import { ref, reactive, computed, onMounted, onActivated, watch, onBeforeUnmount, onDeactivated } from 'vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import dayjs from 'dayjs'
 import { inventoryApi } from '@/api/inventory'
+import { useAuthStore } from '@/stores/auth'
+import { canExportMaterialPrices } from '@/utils/priceVisibility'
 import { formatCurrency, formatNumber } from '@/utils/format'
 import { parseResponseData } from '@/utils/responseParser'
+
+const authStore = useAuthStore()
+const canExportYearEnd = computed(() =>
+  authStore.hasPermission('inventory:stock:view') && canExportMaterialPrices(authStore.hasPermission)
+)
 
 // 页面状态
 const selectedYear = ref(dayjs().format('YYYY'))
@@ -325,6 +331,7 @@ const fetchStatus = async () => {
     ElMessage.warning('请选择会计年度')
     return
   }
+  pagination.currentPage = 1
   statusLoading.value = true
   try {
     const response = await inventoryApi.getYearEndStatus(selectedYear.value)
@@ -508,11 +515,12 @@ const handleExport = async () => {
       return
     }
 
-    // 将数据转为 CSV 并下载
+    // 将数据转为 RFC4180 规范 CSV 并下载
+    const escapeCsvCell = (value) => `"${String(value ?? '').replace(/"/g, '""')}"`
     const headers = Object.keys(data[0])
     const csvContent = [
-      headers.join(','),
-      ...data.map(row => headers.map(h => `"${row[h] ?? ''}"`).join(','))
+      headers.map(escapeCsvCell).join(','),
+      ...data.map(row => headers.map(h => escapeCsvCell(row[h])).join(','))
     ].join('\n')
 
     const blob = new Blob(['\uFEFF' + csvContent], { type: 'text/csv;charset=utf-8' })
@@ -567,10 +575,10 @@ const getYearEndSummary = ({ columns, data }) => {
       return
     }
     const prop = column.property
-    if (['opening_quantity', 'opening_value', 'inbound_quantity', 'inbound_value',
-         'outbound_quantity', 'outbound_value', 'closing_quantity', 'closing_value'].includes(prop)) {
+    if (['openingQuantity', 'openingValue', 'inboundQuantity', 'inboundValue',
+         'outboundQuantity', 'outboundValue', 'closingQuantity', 'closingValue'].includes(prop)) {
       const total = data.reduce((sum, item) => sum + (parseFloat(item[prop]) || 0), 0)
-      if (prop.includes('value')) {
+      if (prop.includes('Value')) {
         sums[index] = formatCurrency(total)
       } else {
         sums[index] = formatNumber(total)
@@ -583,8 +591,19 @@ const getYearEndSummary = ({ columns, data }) => {
 }
 
 // 初始化
+let activatedOnce = false
 onMounted(() => {
   fetchStatus()
+  activatedOnce = true
+})
+onActivated(() => {
+  if (!activatedOnce) {
+    activatedOnce = true
+    return
+  }
+  if (selectedYear.value) {
+    fetchStatus()
+  }
 })
 </script>
 

@@ -52,6 +52,16 @@ function createAiOtherBusinessSandbox() {
       return 0;
     }
   });
+  db.function('JSON_VALID', (value) => {
+    if (value == null) return 0;
+    try {
+      JSON.parse(String(value));
+      return 1;
+    } catch {
+      return 0;
+    }
+  });
+  db.function('JSON_QUOTE', (value) => JSON.stringify(value == null ? '' : String(value)));
   db.function('regexp', (pattern, value) => Number(new RegExp(pattern).test(String(value || ''))));
 
   schema('materials', { ...auditFields });
@@ -78,7 +88,16 @@ function createAiOtherBusinessSandbox() {
     ...columnTypes('reference_type source_task_ids status outbound_no outbound_date'),
     ...auditFields,
   });
-  schema('sales_outbound', { order_id: 'INTEGER', status: 'TEXT', ...auditFields });
+  schema('sales_outbound', { order_id: 'INTEGER', status: 'TEXT', related_orders: 'TEXT', ...auditFields });
+  schema('sales_outbound_items', {
+    outbound_id: 'INTEGER',
+    product_id: 'INTEGER',
+    source_order_id: 'INTEGER',
+    quantity: 'REAL',
+    price: 'REAL',
+    amount: 'REAL',
+    source_order_no: 'TEXT',
+  });
   schema('sales_orders', {
     customer_id: 'INTEGER',
     is_locked: 'INTEGER',

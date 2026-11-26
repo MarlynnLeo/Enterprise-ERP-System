@@ -333,7 +333,7 @@ import { getBusinessDate } from '@/utils/format'
     Icon as VanIcon
   } from 'vant'
   import { purchaseApi, baseDataApi } from '@/api'
-  import { extractApiData, extractApiList } from '@/utils/apiHelper'
+  import { extractApiData, extractApiList, collectApiPages } from '@/utils/apiHelper'
   import { getApiErrorMessage } from '@/utils/errorHandler'
   import { createIdempotencyKey } from '@/utils/idempotency'
 
@@ -409,12 +409,10 @@ import { getBusinessDate } from '@/utils/format'
   // 获取供应商列表
   const fetchSuppliers = async () => {
     try {
-      const response = await baseDataApi.getSuppliers({
-        page: 1,
-        pageSize: 50,
-        status: 1 // 只获取启用的供应商
-      })
-      supplierList.value = extractApiList(response)
+      supplierList.value = await collectApiPages(
+        (params) => baseDataApi.getSuppliers(params),
+        { status: 1 }
+      )
     } catch (error) {
       console.error('获取供应商列表失败:', error)
       showToast('获取供应商列表失败')
@@ -478,15 +476,13 @@ import { getBusinessDate } from '@/utils/format'
   // 获取物料列表
   const fetchMaterials = async () => {
     try {
-      const response = await baseDataApi.getMaterials({
-        page: 1,
-        pageSize: 50,
-        status: 1
-      })
-      const materials = extractApiList(response)
+      const materials = await collectApiPages(
+        (params) => baseDataApi.getMaterials(params),
+        { status: 1 }
+      )
       materialList.value = materials.map((material) => ({
         ...material,
-        unit: material.unit || '件'
+        unit: material.unitName || material.unit || '件'
       }))
     } catch (error) {
       console.error('获取物料列表失败:', error)
@@ -516,7 +512,7 @@ import { getBusinessDate } from '@/utils/format'
       const materials = extractApiList(response)
       materialList.value = materials.map((material) => ({
         ...material,
-        unit: material.unit || '件'
+        unit: material.unitName || material.unit || '件'
       }))
     } catch (error) {
       if (requestId !== materialSearchRequest) return
@@ -542,7 +538,7 @@ import { getBusinessDate } from '@/utils/format'
       currentItem.materialName = tempSelectedMaterial.value.name
       currentItem.materialCode = tempSelectedMaterial.value.code
       currentItem.specification = tempSelectedMaterial.value.specs || ''
-      currentItem.unit = tempSelectedMaterial.value.unit || '件'
+      currentItem.unit = tempSelectedMaterial.value.unitName || tempSelectedMaterial.value.unit || '件'
       showMaterialPicker.value = false
     }
   }
@@ -657,7 +653,7 @@ import { getBusinessDate } from '@/utils/format'
         tempSelectedSupplier.value = selectedSupplier.value
       }
 
-      const items = order.orderItems || []
+      const items = order.items || []
       orderItems.value = Array.isArray(items)
         ? items.map((item) => ({
             materialId: item.materialId,

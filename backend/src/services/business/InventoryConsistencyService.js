@@ -10,6 +10,7 @@ const { logger } = require('../../utils/logger');
 const { CodeGenerators } = require('../../utils/codeGenerator');
 const PeriodValidationService = require('./PeriodValidationService');
 const InventoryService = require('../InventoryService');
+const { currentDateString } = require('../../utils/dateUtils');
 
 class InventoryConsistencyService {
   /**
@@ -212,7 +213,7 @@ class InventoryConsistencyService {
       }
 
       const adjustmentNo = await CodeGenerators.generateAdjustmentCode(connection);
-      const adjustmentDate = new Date().toISOString().slice(0, 10);
+      const adjustmentDate = currentDateString();
       const inventoryCheck =
         await PeriodValidationService.validateInventoryTransaction(adjustmentDate);
       if (!inventoryCheck.allowed) {
@@ -299,30 +300,36 @@ class InventoryConsistencyService {
           COALESCE(lg.ledger_quantity, 0) AS ledger_quantity,
           (COALESCE(b.balance_quantity, 0) - COALESCE(lg.ledger_quantity, 0)) AS drift_quantity
         FROM (
-          SELECT material_id, location_id, COALESCE(batch_number, '') AS batch_key
+          SELECT material_id, location_id,
+                 CONVERT(COALESCE(batch_number, '') USING utf8mb4) COLLATE utf8mb4_unicode_ci AS batch_key
             FROM inventory_stock_balances
            WHERE batch_number <> '__LOCATION_LOCK__'
           UNION
-          SELECT material_id, location_id, COALESCE(batch_number, '') AS batch_key
+          SELECT material_id, location_id,
+                 CONVERT(COALESCE(batch_number, '') USING utf8mb4) COLLATE utf8mb4_unicode_ci AS batch_key
             FROM inventory_ledger
            WHERE location_id IS NOT NULL
         ) k
         LEFT JOIN (
-          SELECT material_id, location_id, COALESCE(batch_number, '') AS batch_key,
+          SELECT material_id, location_id,
+                 CONVERT(COALESCE(batch_number, '') USING utf8mb4) COLLATE utf8mb4_unicode_ci AS batch_key,
                  COALESCE(SUM(quantity), 0) AS balance_quantity
             FROM inventory_stock_balances
            WHERE batch_number <> '__LOCATION_LOCK__'
-           GROUP BY material_id, location_id, COALESCE(batch_number, '')
+           GROUP BY material_id, location_id,
+                    CONVERT(COALESCE(batch_number, '') USING utf8mb4) COLLATE utf8mb4_unicode_ci
         ) b
           ON b.material_id = k.material_id
          AND b.location_id = k.location_id
          AND b.batch_key = k.batch_key
         LEFT JOIN (
-          SELECT material_id, location_id, COALESCE(batch_number, '') AS batch_key,
+          SELECT material_id, location_id,
+                 CONVERT(COALESCE(batch_number, '') USING utf8mb4) COLLATE utf8mb4_unicode_ci AS batch_key,
                  COALESCE(SUM(quantity), 0) AS ledger_quantity
             FROM inventory_ledger
            WHERE location_id IS NOT NULL
-           GROUP BY material_id, location_id, COALESCE(batch_number, '')
+           GROUP BY material_id, location_id,
+                    CONVERT(COALESCE(batch_number, '') USING utf8mb4) COLLATE utf8mb4_unicode_ci
         ) lg
           ON lg.material_id = k.material_id
          AND lg.location_id = k.location_id

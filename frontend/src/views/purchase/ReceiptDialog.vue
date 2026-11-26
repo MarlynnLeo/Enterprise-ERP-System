@@ -88,7 +88,7 @@
                 remote
                 reserve-keyword
                 placeholder="请搜索或选择加工单"
-                :remote-method="loadProcessingOrders"
+                :remote-method="debouncedLoadProcessingOrders"
                 :loading="processingOrdersLoading"
                 class="w-full"
                 @change="handleSelectProcessingOrder"
@@ -232,6 +232,7 @@
 import { formatLocalDate } from '@/utils/format';
 
 import { ref, computed, reactive, watch, onDeactivated, onBeforeUnmount } from 'vue';
+import { createDebouncedRemoteSearch } from '@/utils/debouncedSearch';
 import { ElMessage } from 'element-plus/es/components/message/index';
 import { purchaseApi } from '@/api/purchase';
 import { useAuthStore } from '@/stores/auth';
@@ -372,6 +373,7 @@ const loadProcessingOrders = async (query = '') => {
     processingOrdersLoading.value = false;
   }
 };
+const debouncedLoadProcessingOrders = createDebouncedRemoteSearch(loadProcessingOrders);
 
 // 选择加工单时联动带出成品明细
 const handleSelectProcessingOrder = (processingId) => {
@@ -550,11 +552,18 @@ const handleSubmit = async () => {
     const shouldValidateUnitPrice = (item) =>
       canUpdatePrice.value && !isMaskedPrice(item.unitPrice);
 
+    const isCreateMode = props.mode === 'create';
+    const qtyField = isCreateMode ? 'expectedQuantity' : 'actualQuantity';
+    const qtyLabel = isCreateMode ? '应收数量' : '实收数量';
+    const isValidOptionalQuantity = (val) =>
+      val === null || val === undefined || val === '' || (Number.isFinite(Number(val)) && Number(val) >= 0);
     const invalidIndex = receiptForm.items.findIndex(
       (item) =>
-        !Number.isFinite(Number(item.actualQuantity)) ||
-        Number(item.actualQuantity) < 0 ||
-        (Number(item.actualQuantity) > 0 &&
+        !Number.isFinite(Number(item[qtyField])) ||
+        Number(item[qtyField]) < 0 ||
+        !isValidOptionalQuantity(item.expectedQuantity) ||
+        !isValidOptionalQuantity(item.actualQuantity) ||
+        (Number(item[qtyField]) > 0 &&
           (!item.productId ||
             (shouldValidateUnitPrice(item) &&
               (item.unitPrice === null ||
@@ -564,12 +573,12 @@ const handleSubmit = async () => {
                 Number(item.unitPrice) < 0))))
     );
     if (invalidIndex >= 0) {
-      ElMessage.error(`第 ${invalidIndex + 1} 行入库明细无效，请检查产品、实收数量和单价`);
+      ElMessage.error(`第 ${invalidIndex + 1} 行入库明细无效，请检查产品、${qtyLabel}和单价`);
       return;
     }
-    const receiptItems = receiptForm.items.filter((item) => Number(item.actualQuantity) > 0);
+    const receiptItems = receiptForm.items.filter((item) => Number(item[qtyField]) > 0);
     if (!receiptItems.length) {
-      ElMessage.error('请至少填写一项大于0的实收数量');
+      ElMessage.error(`请至少填写一项大于0的${qtyLabel}`);
       return;
     }
     const payload = {

@@ -21,6 +21,8 @@ const FALLBACK_DICTIONARY = {
     outbound: { name: '其他出库', color: 'danger' },
     in: { name: '入库', color: 'success' },
     out: { name: '出库', color: 'danger' },
+    purchase_inbound: { name: '采购入库', color: 'success' },
+    production_inbound: { name: '生产入库', color: 'success' },
     production: { name: '生产出库', color: 'primary' },
     production_outbound: { name: '生产出库', color: 'primary' },
     bom_issue: { name: '生产领料', color: 'primary' },
@@ -80,6 +82,7 @@ const FALLBACK_DICTIONARY = {
     confirmed: { name: '确认', color: 'warning' },
     partial_completed: { name: '部分', color: 'warning' },
     completed: { name: '完成', color: 'success' },
+    reversed: { name: '已冲销', color: 'info' },
     cancelled: { name: '取消', color: 'danger' }
   },
   inventory_check_status: {
@@ -588,8 +591,8 @@ const getText = (group, code) => {
     const storeObj = useDictionaryStore();
     // 强制触发响应式依赖追踪：直接读取 storeObj.groups 的内容
     // 并且读取 storeObj.isLoaded
-    const isLoaded = storeObj.isLoaded;
-    const groups = storeObj.groups;
+    const isLoaded = storeObj?.isLoaded;
+    const groups = storeObj?.groups || {};
     const groupData = groups[group] || [];
 
     // 查找字典项
@@ -654,7 +657,7 @@ const getColor = (group, code) => {
     // 2. 尝试从 Pinia 后端字典获取颜色
     const storeObj = useDictionaryStore();
 
-    const groups = storeObj.groups;
+    const groups = storeObj?.groups || {};
     const groupData = groups[group] || [];
 
     // 优先读取后端业务类型配置（API 出参通常已转换为 camelCase）。

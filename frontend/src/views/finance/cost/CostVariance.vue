@@ -74,7 +74,8 @@
             :total="pagination.total"
             layout="total, sizes, prev, pager, next"
             class="pagination-end"
-            @change="loadVarianceData"
+            @size-change="handleSizeChange"
+            @current-change="loadVarianceData"
           />
         </el-tab-pane>
 
@@ -96,7 +97,7 @@
               <el-card shadow="hover">
                 <div class="stat-card">
                   <div class="stat-title">标准工时(小时)</div>
-                  <div class="stat-value">{{ effSummary.standard_hours.toFixed(2) }}</div>
+                  <div class="stat-value">{{ effSummary.standardHours.toFixed(2) }}</div>
                 </div>
               </el-card>
             </el-col>
@@ -104,7 +105,7 @@
               <el-card shadow="hover">
                 <div class="stat-card">
                   <div class="stat-title">实际工时(小时)</div>
-                  <div class="stat-value">{{ effSummary.actual_hours.toFixed(2) }}</div>
+                  <div class="stat-value">{{ effSummary.actualHours.toFixed(2) }}</div>
                 </div>
               </el-card>
             </el-col>
@@ -112,8 +113,8 @@
               <el-card shadow="hover">
                 <div class="stat-card">
                   <div class="stat-title">效率差异(小时)</div>
-                  <div class="stat-value" :class="(effSummary.efficiency_variance ) >= 0 ? 'text-stock-ok' : 'text-stock-low'">
-                    {{ effSummary.efficiency_variance.toFixed(2) }}
+                  <div class="stat-value" :class="(effSummary.efficiencyVariance ) >= 0 ? 'text-stock-ok' : 'text-stock-low'">
+                    {{ effSummary.efficiencyVariance.toFixed(2) }}
                   </div>
                 </div>
               </el-card>
@@ -122,8 +123,8 @@
               <el-card shadow="hover">
                 <div class="stat-card">
                   <div class="stat-title">效率率</div>
-                  <div class="stat-value" :class="(effSummary.efficiency_rate ) >= 100 ? 'text-stock-ok' : 'text-stock-low'">
-                    {{ effSummary.efficiency_rate.toFixed(1) }}%
+                  <div class="stat-value" :class="(effSummary.efficiencyRate ) >= 100 ? 'text-stock-ok' : 'text-stock-low'">
+                    {{ effSummary.efficiencyRate.toFixed(1) }}%
                   </div>
                 </div>
               </el-card>
@@ -181,7 +182,7 @@
               <el-card shadow="hover">
                 <div class="stat-card">
                   <div class="stat-title">标准产能(工时)</div>
-                  <div class="stat-value">{{ capacitySummary.standard_capacity.toFixed(0) }}</div>
+                  <div class="stat-value">{{ capacitySummary.standardCapacity.toFixed(0) }}</div>
                 </div>
               </el-card>
             </el-col>
@@ -189,7 +190,7 @@
               <el-card shadow="hover">
                 <div class="stat-card">
                   <div class="stat-title">实际利用(工时)</div>
-                  <div class="stat-value">{{ capacitySummary.actual_used.toFixed(0) }}</div>
+                  <div class="stat-value">{{ capacitySummary.actualUsed.toFixed(0) }}</div>
                 </div>
               </el-card>
             </el-col>
@@ -197,7 +198,7 @@
               <el-card shadow="hover">
                 <div class="stat-card">
                   <div class="stat-title">闲置产能(工时)</div>
-                  <div class="stat-value text-muted">{{ capacitySummary.idle_capacity.toFixed(0) }}</div>
+                  <div class="stat-value text-muted">{{ capacitySummary.idleCapacity.toFixed(0) }}</div>
                 </div>
               </el-card>
             </el-col>
@@ -205,8 +206,8 @@
               <el-card shadow="hover">
                 <div class="stat-card">
                   <div class="stat-title">利用率</div>
-                  <div class="stat-value" :class="(capacitySummary.utilization_rate ) >= 80 ? 'text-stock-ok' : 'text-stock-low'">
-                    {{ capacitySummary.utilization_rate.toFixed(1) }}%
+                  <div class="stat-value" :class="(capacitySummary.utilizationRate ) >= 80 ? 'text-stock-ok' : 'text-stock-low'">
+                    {{ capacitySummary.utilizationRate.toFixed(1) }}%
                   </div>
                 </div>
               </el-card>
@@ -252,7 +253,7 @@
           <el-descriptions-item label="生产订单号">{{ currentDetail.orderNumber }}</el-descriptions-item>
           <el-descriptions-item label="产品名称">{{ currentDetail.productName }}</el-descriptions-item>
           <el-descriptions-item label="生产数量">{{ currentDetail.quantity }}</el-descriptions-item>
-          <el-descriptions-item label="完工日期">{{ currentDetail.completionDate ?? currentDetail.completion_date ?? '-' }}</el-descriptions-item>
+          <el-descriptions-item label="完工日期">{{ currentDetail.completionDate ?? '-' }}</el-descriptions-item>
         </el-descriptions>
 
         <el-divider>成本对比</el-divider>
@@ -293,7 +294,7 @@
 <script setup>
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { handleTableRowView } from '@/utils/tableRowView'
-import { ref, reactive, onMounted, computed, watch } from 'vue';
+import { ref, reactive, onMounted, onActivated, computed, watch } from 'vue';
 import { ElMessage } from 'element-plus/es/components/message/index';
 import { Download } from '@element-plus/icons-vue';
 import { financeApi } from '@/api';
@@ -360,20 +361,20 @@ const effCostCenter = ref(null);
 const costCenterOptions = ref([]);
 const efficiencyList = ref([]);
 const effSummary = reactive({
-  standard_hours: 0,
-  actual_hours: 0,
-  efficiency_variance: 0,
-  efficiency_rate: 100
+  standardHours: 0,
+  actualHours: 0,
+  efficiencyVariance: 0,
+  efficiencyRate: 100
 });
 
 // 产能利用数据
 const capDateRange = ref(formatLocalMonth(new Date()));
 const capacityList = ref([]);
 const capacitySummary = reactive({
-  standard_capacity: 0,
-  actual_used: 0,
-  idle_capacity: 0,
-  utilization_rate: 0
+  standardCapacity: 0,
+  actualUsed: 0,
+  idleCapacity: 0,
+  utilizationRate: 0
 });
 
 // 获取差异类型
@@ -395,7 +396,9 @@ const loadCostCenterOptions = async () => {
 };
 
 // 加载差异数据
+let varianceRequestSeq = 0;
 const loadVarianceData = async () => {
+  const requestSeq = ++varianceRequestSeq;
   loading.value = true;
   try {
     const params = {
@@ -407,16 +410,25 @@ const loadVarianceData = async () => {
     if (searchForm.varianceType) params.varianceType = searchForm.varianceType;
 
     const res = await financeApi.cost.getVariance(params);
+    if (requestSeq !== varianceRequestSeq) return;
     const { list, total } = parsePaginatedData(res, { enableLog: false });
     varianceList.value = list;
     pagination.total = Number(total) || 0;
   } catch (error) {
+    if (requestSeq !== varianceRequestSeq) return;
     console.error('加载差异数据失败:', error);
     ElMessage.error('加载差异数据失败');
     varianceList.value = [];
   } finally {
-    loading.value = false;
+    if (requestSeq === varianceRequestSeq) {
+      loading.value = false;
+    }
   }
+};
+
+const handleSizeChange = () => {
+  pagination.page = 1;
+  loadVarianceData();
 };
 
 // 加载效率差异数据
@@ -440,15 +452,15 @@ const loadEfficiencyData = async () => {
       stdTotal += r.standardHours || 0;
       actTotal += r.actualHours || 0;
     });
-    effSummary.standard_hours = stdTotal;
-    effSummary.actual_hours = actTotal;
-    effSummary.efficiency_variance = stdTotal - actTotal;
-    effSummary.efficiency_rate = actTotal > 0 ? (stdTotal / actTotal * 100) : 100;
+    effSummary.standardHours = stdTotal;
+    effSummary.actualHours = actTotal;
+    effSummary.efficiencyVariance = stdTotal - actTotal;
+    effSummary.efficiencyRate = actTotal > 0 ? (stdTotal / actTotal * 100) : 100;
   } catch (error) {
     console.error('加载效率差异失败:', error);
     // 接口失败时保持空数据，避免展示虚构业务指标
     efficiencyList.value = [];
-    Object.assign(effSummary, { standard_hours: 0, actual_hours: 0, efficiency_variance: 0, efficiency_rate: 100 });
+    Object.assign(effSummary, { standardHours: 0, actualHours: 0, efficiencyVariance: 0, efficiencyRate: 100 });
   } finally {
     effLoading.value = false;
   }
@@ -469,14 +481,14 @@ const loadCapacityData = async () => {
       stdCap += r.standardCapacity || 0;
       actUsed += r.actualUsed || 0;
     });
-    capacitySummary.standard_capacity = stdCap;
-    capacitySummary.actual_used = actUsed;
-    capacitySummary.idle_capacity = stdCap - actUsed;
-    capacitySummary.utilization_rate = stdCap > 0 ? (actUsed / stdCap * 100) : 0;
+    capacitySummary.standardCapacity = stdCap;
+    capacitySummary.actualUsed = actUsed;
+    capacitySummary.idleCapacity = stdCap - actUsed;
+    capacitySummary.utilizationRate = stdCap > 0 ? (actUsed / stdCap * 100) : 0;
   } catch (error) {
     console.error('加载产能利用失败:', error);
     capacityList.value = [];
-    Object.assign(capacitySummary, { standard_capacity: 0, actual_used: 0, idle_capacity: 0, utilization_rate: 0 });
+    Object.assign(capacitySummary, { standardCapacity: 0, actualUsed: 0, idleCapacity: 0, utilizationRate: 0 });
   } finally {
     capLoading.value = false;
   }
@@ -515,6 +527,7 @@ const resetSearch = () => {
   searchForm.orderNumber = '';
   searchForm.productName = '';
   searchForm.varianceType = '';
+  pagination.page = 1;
   loadVarianceData();
 };
 
@@ -538,9 +551,22 @@ const exportVariance = async () => {
 };
 
 // 页面加载时初始化
+let activatedOnce = false;
 onMounted(() => {
   loadVarianceData();
   loadCostCenterOptions();
+  activatedOnce = true;
+});
+
+onActivated(() => {
+  if (!activatedOnce) return;
+  if (activeTab.value === 'efficiency') {
+    loadEfficiencyData();
+  } else if (activeTab.value === 'capacity') {
+    loadCapacityData();
+  } else {
+    loadVarianceData();
+  }
 });
 </script>
 

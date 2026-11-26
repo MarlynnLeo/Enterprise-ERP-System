@@ -53,6 +53,7 @@ const DOCUMENT_TYPE_LABELS = {
   inventory_transfer: '调拨单',
   purchase_invoice: '采购发票',
   sales_invoice: '销售发票',
+  sales_collection: '销售收款',
   purchase_inbound: '采购入库',
   production_inbound: '生产入库',
   outsourced_issue: '委外发料',

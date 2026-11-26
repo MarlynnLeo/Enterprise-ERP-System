@@ -75,7 +75,7 @@ class SalaryService {
          GROUP BY entry_id
        ) sal_credit ON sal_credit.entry_id = ge.id
        WHERE s2.period = ?
-         AND s2.status = 'approved'
+         AND s2.status IN ('approved', 'paid')
          AND s2.id <> ?
          AND (
            d2.code = '10005'
@@ -244,14 +244,14 @@ class SalaryService {
         `[薪酬] 加载规则: 满勤奖=${fullAttBonus}元, 迟到上限=${lateMaxCount}次, 迟到每次罚款=${lateTiers.map((t) => t.fine).join('/')}`
       );
 
-      // 1. 获取当月所有有效的考勤记录和对应的员工基数
+      // 1. 获取当月所有有效的考勤记录和对应的员工基数（含正式与试用期员工）
       const [attendances] = await connection.query(
         `
         SELECT a.*, e.base_salary, e.split_base_salary, e.insurance_type, e.employment_status,
                e.position_allowance, e.housing_allowance, e.meal_allowance, e.overtime_rate
         FROM hr_attendance a
         JOIN hr_employees e ON a.employee_id = e.id
-        WHERE a.period = ? AND e.employment_status = 'active'
+        WHERE a.period = ? AND e.employment_status IN ('active', 'probation')
       `,
         [period]
       );

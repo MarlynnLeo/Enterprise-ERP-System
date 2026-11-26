@@ -31,11 +31,11 @@
   const employeeCount = ref('--')
   let disposed = false
   onBeforeUnmount(() => { disposed = true })
-  const statsCards = computed(() => authStore.hasPermission('hr:employees:view') ? [{
+  const statsCards = computed(() => authStore.hasPermission('hr:employees') ? [{
     label: '在职员工', value: String(employeeCount.value), icon: 'friends-o', color: 'bg-blue'
   }] : [])
   onMounted(async () => {
-    if (!authStore.hasPermission('hr:employees:view')) return
+    if (!authStore.hasPermission('hr:employees')) return
     try {
       const responses = await Promise.all(['active', 'probation'].map(status => hrApi.getEmployees({ status, page: 1, pageSize: 1 })))
       const totals = responses.map(response => extractApiTotal(response, NaN))

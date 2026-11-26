@@ -4,8 +4,25 @@
 
     <el-card class="data-card">
       <el-form :inline="true" class="mb-md">
-        <el-form-item label="生产任务ID">
-          <el-input v-model="taskId" placeholder="输入任务ID" class="form-control-lg" @keyup.enter="checkReadiness" />
+        <el-form-item label="生产任务">
+          <el-select
+            v-model="taskId"
+            filterable
+            remote
+            clearable
+            reserve-keyword
+            placeholder="输入任务编号或产品名称搜索"
+            :remote-method="searchTasks"
+            :loading="searchingTasks"
+            class="form-control-lg"
+          >
+            <el-option
+              v-for="task in taskOptions"
+              :key="task.id"
+              :label="`${task.code} - ${task.productName || '未知产品'}`"
+              :value="task.id"
+            />
+          </el-select>
         </el-form-item>
         <el-form-item>
           <el-button type="primary" @click="checkReadiness" :loading="loading">检查齐套</el-button>
@@ -14,7 +31,7 @@
 
       <template v-if="result">
         <el-alert
-          :title="result.ready ? '物料齐套 — 可以开始生产' : `存在缺料 — ${result.shortageItems} 种物料不足`"
+          :title="result.ready ? '物料齐套 — 可以开始生产' : (result.totalItems === 0 && result.message ? result.message : `存在缺料 — ${result.shortageItems} 种物料不足`)"
           :type="result.ready ? 'success' : 'warning'"
           :closable="false"
           show-icon
@@ -54,20 +71,46 @@
         </el-table>
       </template>
 
-      <EmptyState v-if="!result && !loading" description="输入生产任务ID开始检查" />
+      <EmptyState v-if="!result && !loading" description="选择生产任务开始检查" />
     </el-card>
   </div>
 </template>
 
 <script setup>
 import { getApiErrorMessage } from '@/utils/errorHandler'
-import { ref } from 'vue'
+import { ref, onMounted } from 'vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { productionAssistApi } from '@/api/productionAssist'
+import { productionApi } from '@/api'
+import { parseListData } from '@/utils/responseParser'
+import { createDebouncedRemoteSearch } from '@/utils/debouncedSearch'
 
 const taskId = ref('')
 const loading = ref(false)
+const searchingTasks = ref(false)
+const taskOptions = ref([])
 const result = ref(null)
+
+let taskSearchSeq = 0
+const executeTaskSearch = async (keyword = '') => {
+  const seq = ++taskSearchSeq
+  searchingTasks.value = true
+  try {
+    const res = await productionApi.getProductionTasks({
+      keyword: String(keyword || '').trim() || undefined,
+      page: 1,
+      pageSize: 50
+    }, { headers: { 'X-Data-Year': 'all' } })
+    if (seq === taskSearchSeq) taskOptions.value = parseListData(res, { enableLog: false })
+  } catch {
+    if (seq === taskSearchSeq) taskOptions.value = []
+  } finally {
+    if (seq === taskSearchSeq) searchingTasks.value = false
+  }
+}
+const searchTasks = createDebouncedRemoteSearch(executeTaskSearch)
+
+onMounted(() => { void executeTaskSearch('') })
 
 const checkReadiness = async () => {
   if (!taskId.value) return ElMessage.warning('请选择生产任务')

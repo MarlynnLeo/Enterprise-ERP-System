@@ -16,7 +16,7 @@
           v-model="form.equipmentId"
           filterable
           remote
-          :remote-method="loadEquipments"
+          :remote-method="debouncedLoadEquipments"
           :loading="equipmentLoading"
           placeholder="输入设备编号或名称搜索"
           class="w-full"
@@ -64,6 +64,7 @@
 
 <script setup>
 import { computed, reactive, ref, watch } from 'vue'
+import { createDebouncedRemoteSearch } from '@/utils/debouncedSearch'
 import dayjs from 'dayjs'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { equipmentApi } from '@/api'
@@ -107,6 +108,7 @@ const loadEquipments = async (search = '') => {
     if (request === equipmentRequest) equipmentLoading.value = false
   }
 }
+const debouncedLoadEquipments = createDebouncedRemoteSearch(loadEquipments)
 watch(() => props.modelValue, (visible) => {
   if (!visible) { equipmentRequest += 1; equipmentLoading.value = false; return }
   Object.assign(form, { equipmentId: null, date: dayjs().format(props.kind === 'failure' ? 'YYYY-MM-DD HH:mm:ss' : 'YYYY-MM-DD'), type: props.kind === 'maintenance' ? 'routine' : props.kind === 'inspection' ? '日常点检' : '', person: authStore.user?.realName || authStore.user?.username || '', description: '', result: 'pass', abnormalItems: '', actionTaken: '', nextDate: '', remarks: '' })

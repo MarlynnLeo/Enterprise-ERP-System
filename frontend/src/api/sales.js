@@ -20,7 +20,7 @@ export const salesApi = {
   convertQuotationToOrder: (id) => api.post(`/sales/quotations/${id}/convert`),
 
   // 销售订单管理
-  getOrders: (params) => fastApi.get('/sales/orders', { params }),
+  getOrders: (params, config = {}) => fastApi.get('/sales/orders', { ...config, params }),
   getOrderStats: () => fastApi.get('/sales/orders/statistics'),
   getOrderOperators: () => fastApi.get('/sales/orders/operators'),
   getOrder: (id) => fastApi.get(`/sales/orders/${id}`),
@@ -29,7 +29,10 @@ export const salesApi = {
   createOrder: (order) => api.post('/sales/orders', order),
   updateOrder: (id, order) => api.put(`/sales/orders/${id}`, order),
   deleteOrder: (id) => api.delete(`/sales/orders/${id}`),
-  updateOrderStatus: (id, statusData) => api.put(`/sales/orders/${id}/status`, statusData),
+  updateOrderStatus: (id, statusData) => {
+    const payload = typeof statusData === 'string' ? { newStatus: statusData } : statusData;
+    return api.put(`/sales/orders/${id}/status`, payload);
+  },
 
   // 销售订单导出导入
   exportOrders: (params) => api.post('/sales/orders/export', params, { responseType: 'blob' }),
@@ -47,12 +50,13 @@ export const salesApi = {
   getOrderLockStatus: (id) => api.get(`/sales/orders/${id}/lock-status`),
 
   // 销售出库管理
-  getOutbounds: (params) => fastApi.get('/sales/outbound', { params }),
+  getOutbounds: (params, config = {}) => fastApi.get('/sales/outbound', { ...config, params }),
   getOutboundStats: () => fastApi.get('/sales/outbound/statistics'),
   getOutbound: (id) => fastApi.get(`/sales/outbound/${id}`),
   createOutbound: (outbound) => api.post('/sales/outbound', outbound),
   updateOutbound: (id, outbound) => api.put(`/sales/outbound/${id}`, outbound),
   deleteOutbound: (id) => api.delete(`/sales/outbound/${id}`),
+  reverseOutbound: (id, data = {}) => api.post(`/sales/outbound/${id}/reverse`, data),
 
   // 销售退货管理
   getReturns: (params) => api.get('/sales/returns', { params }),
@@ -61,6 +65,8 @@ export const salesApi = {
   createReturn: (returnOrder) => api.post('/sales/returns', returnOrder),
   updateReturn: (id, returnOrder) => api.put(`/sales/returns/${id}`, returnOrder),
   deleteReturn: (id) => api.delete(`/sales/returns/${id}`),
+  updateReturnStatus: (id, status, remarks) =>
+    api.put(`/sales/returns/${id}/status`, { status, remarks }),
 
   // 销售换货管理
   getExchanges: (params) => api.get('/sales/exchanges', { params }),

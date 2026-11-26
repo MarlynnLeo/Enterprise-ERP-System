@@ -13,7 +13,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/api', () => ({ salesApi: {
   getDeliveryStats: mocks.list, getOrderDeliveryDetails: mocks.detail, createOutbound: mocks.create
 } }))
-vi.mock('vue-router', () => ({ useRoute: () => ({ query: {} }) }))
+vi.mock('vue-router', () => ({ useRoute: () => ({ query: {} }), useRouter: () => ({ push: vi.fn(), replace: vi.fn() }) }))
 vi.mock('@/stores/dictionary', () => ({ useDictionaryStore: () => ({ getOptions: () => [] }) }))
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ permissionsLoaded: true, hasPermission: () => true }) }))
 vi.mock('element-plus/es/components/message/index', () => ({ ElMessage: mocks }))

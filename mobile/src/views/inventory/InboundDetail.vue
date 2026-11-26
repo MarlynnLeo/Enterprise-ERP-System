@@ -122,21 +122,37 @@
         </div>
 
         <!-- 底部操作栏 - 根据状态显示不同操作按钮（与网页端一致） -->
-        <div class="bottom-actions" v-if="inboundOrder && showActions" v-permission="'inventory:inbound:update'">
-            <!-- 草稿状态: 取消 + 确认 -->
+        <div class="bottom-actions" v-if="inboundOrder && showActions">
+            <!-- 草稿状态: 删除 + 取消 + 确认入库 -->
             <template v-if="inboundOrder.status === 'draft'">
-                <van-button type="warning" plain :loading="submitting" @click="handleCancel" class="action-btn">
+                <van-button v-permission="'inventory:inbound:delete'" type="danger" plain :loading="submitting" @click="handleDelete" class="action-btn">
+                    删除
+                </van-button>
+                <van-button v-permission="'inventory:inbound:update'" type="warning" plain :loading="submitting" @click="handleCancel" class="action-btn">
                     取消
                 </van-button>
-                <van-button type="primary" :loading="submitting" @click="handleConfirm" class="action-btn flex-1">
+                <van-button v-if="canProgressInbound" v-permission="'inventory:inbound:update'" type="primary" :loading="submitting" @click="handleConfirm" class="action-btn flex-1">
                     确认入库
                 </van-button>
             </template>
 
-            <!-- 已确认状态: 完成入库 -->
+            <!-- 已确认状态: 取消 + 完成入库 -->
             <template v-else-if="inboundOrder.status === 'confirmed'">
-                <van-button type="primary" block :loading="submitting" @click="handleComplete">
+                <van-button v-permission="'inventory:inbound:update'" type="warning" plain :loading="submitting" @click="handleCancel" class="action-btn">
+                    取消
+                </van-button>
+                <van-button v-if="canProgressInbound" v-permission="'inventory:inbound:update'" type="primary" :loading="submitting" @click="handleComplete" class="action-btn flex-1">
                     完成入库
+                </van-button>
+            </template>
+
+            <!-- 已完成状态: 财审已审可提交撤销，财审驳回可重提 -->
+            <template v-else-if="inboundOrder.status === 'completed'">
+                <van-button v-if="inboundOrder.financeStatus === 'approved'" v-permission="'inventory:inbound:update'" type="danger" block :loading="submitting" @click="handleReverse">
+                    撤销入库
+                </van-button>
+                <van-button v-else-if="inboundOrder.financeStatus === 'rejected'" v-permission="'inventory:inbound:update'" type="warning" block :loading="submitting" @click="handleResubmit">
+                    重新提交审核
                 </van-button>
             </template>
         </div>
@@ -162,10 +178,17 @@ let detailRequest = 0
 let disposed = false
 const isCurrentOrder = id => !disposed && String(route.params.id) === String(id)
 
+const canProgressInbound = computed(() => {
+    const type = String(inboundOrder.value?.inboundType || '').toLowerCase()
+    return type !== 'purchase' && type !== 'other'
+})
+
 // 是否显示操作栏
 const showActions = computed(() => {
-    const s = inboundOrder.value?.status
-    return s === 'draft' || s === 'confirmed'
+    const order = inboundOrder.value
+    if (!order) return false
+    if (order.status === 'draft' || order.status === 'confirmed') return true
+    return order.status === 'completed' && ['approved', 'rejected'].includes(order.financeStatus)
 })
 
 // 获取详情
@@ -195,6 +218,7 @@ const getStatusText = (status) => {
         draft: '草稿',
         confirmed: '已确认',
         completed: '已完成',
+        reversed: '已冲销',
         cancelled: '已取消'
     }
     return map[status] || status
@@ -205,6 +229,7 @@ const getStatusIcon = (status) => {
         draft: 'notes',
         confirmed: 'check',
         completed: 'check-circle',
+        reversed: 'replay',
         cancelled: 'x-circle'
     }
     return map[status] || 'document-text'
@@ -215,6 +240,7 @@ const getStatusColorClass = (status) => {
         draft: 'status-draft',
         confirmed: 'status-confirmed',
         completed: 'status-completed',
+        reversed: 'status-draft',
         cancelled: 'status-cancelled'
     }
     return map[status] || 'status-draft'
@@ -325,6 +351,78 @@ const handleCancel = async () => {
             console.error('取消入库失败:', error)
             const errorMsg = getApiErrorMessage(error, '取消失败')
             showToast(errorMsg)
+        }
+    } finally {
+        submitting.value = false
+    }
+}
+
+const handleDelete = async () => {
+    if (submitting.value || loading.value || !inboundOrder.value?.id) return
+    const id = inboundOrder.value.id
+    submitting.value = true
+    try {
+        await showConfirmDialog({
+            title: '删除确认',
+            message: `确定要删除入库单 ${inboundOrder.value.inboundNo} 吗？\n此操作无法恢复。`
+        })
+        if (!isCurrentOrder(id)) return
+        await inventoryApi.deleteInbound(id)
+        if (!isCurrentOrder(id)) return
+        showToast({ type: 'success', message: '删除成功' })
+        router.back()
+    } catch (error) {
+        if (isCurrentOrder(id) && error !== 'cancel' && error !== 'close' && error?.message !== 'cancel' && error?.message !== 'close') {
+            console.error('删除入库单失败:', error)
+            showToast(getApiErrorMessage(error, '删除失败'))
+        }
+    } finally {
+        submitting.value = false
+    }
+}
+
+const handleReverse = async () => {
+    if (submitting.value || loading.value || !inboundOrder.value?.id) return
+    const id = inboundOrder.value.id
+    submitting.value = true
+    try {
+        await showConfirmDialog({
+            title: '撤销确认',
+            message: `确定要提交入库单 ${inboundOrder.value.inboundNo} 的反审核申请吗？财务审批通过后将冲销库存。`
+        })
+        if (!isCurrentOrder(id)) return
+        await inventoryApi.updateInboundStatus(id, 'reversed')
+        if (!isCurrentOrder(id)) return
+        showToast({ type: 'success', message: '反审核申请已提交，待财务审批后冲销库存' })
+        await fetchDetail()
+    } catch (error) {
+        if (isCurrentOrder(id) && error !== 'cancel' && error !== 'close' && error?.message !== 'cancel' && error?.message !== 'close') {
+            console.error('撤销入库失败:', error)
+            showToast(getApiErrorMessage(error, '撤销失败'))
+        }
+    } finally {
+        submitting.value = false
+    }
+}
+
+const handleResubmit = async () => {
+    if (submitting.value || loading.value || !inboundOrder.value?.id) return
+    const id = inboundOrder.value.id
+    submitting.value = true
+    try {
+        await showConfirmDialog({
+            title: '重新提交审核',
+            message: `确定要将入库单 ${inboundOrder.value.inboundNo} 重新提交财务审核吗？`
+        })
+        if (!isCurrentOrder(id)) return
+        await inventoryApi.updateInboundStatus(id, 'completed')
+        if (!isCurrentOrder(id)) return
+        showToast({ type: 'success', message: '已重新提交财务审核' })
+        await fetchDetail()
+    } catch (error) {
+        if (isCurrentOrder(id) && error !== 'cancel' && error !== 'close' && error?.message !== 'cancel' && error?.message !== 'close') {
+            console.error('重新提交审核失败:', error)
+            showToast(getApiErrorMessage(error, '重新提交审核失败'))
         }
     } finally {
         submitting.value = false

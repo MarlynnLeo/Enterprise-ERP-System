@@ -28,9 +28,8 @@
 
           <!-- 成本分析 -->
           <CellGroup inset title="质量成本分析">
-            <Cell title="返工成本" :value="formatCostCell(costData.reworkCost)" value-class="cost-blue" />
-            <Cell title="报废成本" :value="formatCostCell(costData.scrapCost)" value-class="cost-red" />
-            <Cell title="退货成本" :value="formatCostCell(costData.returnCost)" value-class="cost-orange" />
+            <Cell title="返工成本" :label="`${costData.reworkCount || 0} 次返工`" :value="formatCostCell(costData.reworkCost)" value-class="cost-blue" />
+            <Cell title="报废成本" :label="`${costData.scrapCount || 0} 次报废`" :value="formatCostCell(costData.scrapCost)" value-class="cost-red" />
             <Cell title="总质量成本" :value="formatCostCell(costData.totalCost)" value-class="cost-bold" />
           </CellGroup>
 
@@ -91,7 +90,14 @@
   const materialList = ref([])
 
   const dispositionLabels = { return: '退货', rework: '返工', scrap: '报废', use_as_is: '让步接收', pending: '待处理', replacement: '换货' }
-  const dispositionColors = { return: '#F56C6C', rework: '#E6A23C', scrap: '#909399', use_as_is: '#67C23A', pending: '#5E7BF6', replacement: '#00b4d8' }
+  const dispositionColors = {
+    return: 'var(--color-error)',
+    rework: 'var(--color-warning)',
+    scrap: 'var(--text-tertiary)',
+    use_as_is: 'var(--color-success)',
+    pending: 'var(--color-primary)',
+    replacement: 'var(--color-info)'
+  }
 
   const formatCostCell = (v) => formatMaskedPrice(v ?? 0, canViewCost.value)
 
@@ -105,15 +111,15 @@
         qualityApi.getMaterialDefectAnalysis()
       ])
 
-      // 概览（纯 camelCase）
+      // 概览（纯 camelCase，语义色走主题对比度安全 Token）
       const ov = ovRes.status === 'fulfilled' ? extractApiData(ovRes.value, {}) : {}
       overviewCards.value = [
-        { label: '不合格品总数', value: ov.totalNcp ?? 0, color: '#5E7BF6' },
-        { label: '待处理', value: ov.pendingCount ?? 0, color: '#FFAA00' },
-        { label: '退货', value: ov.returnCount ?? 0, color: '#F56C6C' },
-        { label: '返工', value: ov.reworkCount ?? 0, color: '#E6A23C' },
-        { label: '报废', value: ov.scrapCount ?? 0, color: '#909399' },
-        { label: '让步接收', value: ov.useAsIsCount ?? 0, color: '#67C23A' }
+        { label: '不合格品总数', value: ov.totalNcp ?? 0, color: 'var(--color-primary-text)' },
+        { label: '待处理', value: ov.pendingCount ?? 0, color: 'var(--color-warning-text)' },
+        { label: '退货', value: ov.returnCount ?? 0, color: 'var(--color-error-text)' },
+        { label: '返工', value: ov.reworkCount ?? 0, color: 'var(--color-warning-text)' },
+        { label: '报废', value: ov.scrapCount ?? 0, color: 'var(--text-secondary)' },
+        { label: '让步接收', value: ov.useAsIsCount ?? 0, color: 'var(--color-success-text)' }
       ]
 
       // 处置分布
@@ -124,7 +130,7 @@
         label: dispositionLabels[d.disposition] || d.disposition,
         count: d.count || 0,
         percent: Math.round(((d.count || 0) / maxCount) * 100),
-        color: dispositionColors[d.disposition] || '#5E7BF6'
+        color: dispositionColors[d.disposition] || 'var(--color-primary)'
       }))
 
       // 成本
@@ -148,24 +154,45 @@
 
 <style lang="scss" scoped>
   .page-container { min-height: 100%; background: var(--bg-primary); }
-  .page-body { padding: 0 12px var(--app-bottom-space); }
+  .page-body { padding: 8px 12px var(--app-bottom-space); }
   .stat-cards {
-    display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin-bottom: 12px;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0;
+    margin-bottom: 12px;
+    background: var(--bg-secondary);
+    border: 1px solid var(--surface-border, var(--border-subtle));
+    border-radius: var(--radius-md);
+    overflow: hidden;
   }
   .stat-card {
-    background: var(--van-background);
-    border: 1px solid var(--van-border-color);
-    border-radius: 10px; padding: 12px 8px; text-align: center;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    background: var(--bg-secondary);
+    border-right: 1px solid var(--surface-border, var(--border-subtle));
+    border-bottom: 1px solid var(--surface-border, var(--border-subtle));
+    padding: 10px 8px;
+    text-align: center;
   }
-  .stat-value { font-size: 1.25rem; font-weight: 700; }
-  .stat-label { font-size: 0.7rem; color: var(--text-secondary); margin-top: 2px; }
+  .stat-card:nth-child(3n) { border-right: 0; }
+  .stat-card:nth-last-child(-n + 3) { border-bottom: 0; }
+  .stat-value {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 1.125rem;
+    font-weight: 600;
+    line-height: 1.3;
+  }
+  .stat-label { font-size: 0.6875rem; color: var(--text-secondary); margin-top: 2px; }
 
   .bar-row { display: flex; align-items: center; gap: 6px; min-width: 120px; }
   .bar-fill { height: 14px; border-radius: 7px; min-width: 4px; transition: width 0.3s; }
-  .bar-num { font-size: 0.75rem; font-weight: 600; color: var(--text-primary); }
+  .bar-num { font-size: 0.75rem; font-weight: 600; font-family: var(--font-mono); color: var(--text-primary); }
 
-  :deep(.cost-blue) { color: #5E7BF6 !important; font-weight: 600; }
-  :deep(.cost-red) { color: #F56C6C !important; font-weight: 600; }
-  :deep(.cost-orange) { color: #E6A23C !important; font-weight: 600; }
+  :deep(.cost-blue) { color: var(--color-primary-text) !important; font-weight: 600; }
+  :deep(.cost-red) { color: var(--color-error-text) !important; font-weight: 600; }
+  :deep(.cost-orange) { color: var(--color-warning-text) !important; font-weight: 600; }
   :deep(.cost-bold) { color: var(--text-primary) !important; font-weight: 700; font-size: 1rem; }
 </style>

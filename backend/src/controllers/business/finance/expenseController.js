@@ -12,6 +12,7 @@ const { getAuthenticatedUserId } = require('../../../utils/authContext');
 const ScopeGuard = require('../../../authorization/ScopeGuard');
 const db = require('../../../config/db');
 const { safeParseId } = require('../../../utils/safeParseId');
+const { parsePagination } = require('../../../utils/safePagination');
 const { mapKeysToSnake } = require('../../../utils/fieldMap');
 const BusinessError = require('../../../utils/BusinessError');
 
@@ -146,8 +147,10 @@ const expenseController = {
     try {
       // HTTP query camel → snake filters
       const q = mapKeysToSnake(req.query || {});
-      const page = req.query.page || 1;
-      const pageSize = req.query.pageSize || 20;
+      const pagination = parsePagination(req.query.page, req.query.pageSize ?? req.query.limit, {
+        defaultPageSize: 20,
+        maxPageSize: 100,
+      });
 
       const filters = {};
       if (q.category_id || req.query.categoryId) {
@@ -156,14 +159,15 @@ const expenseController = {
       if (q.status || req.query.status) filters.status = q.status || req.query.status;
       if (req.query.startDate) filters.startDate = req.query.startDate;
       if (req.query.endDate) filters.endDate = req.query.endDate;
-      if (req.query.keyword) filters.keyword = req.query.keyword;
+      const keyword = req.query.keyword ?? req.query.search;
+      if (typeof keyword === 'string' && keyword.trim()) filters.keyword = keyword.trim();
       // 忽略查询串 created_by；创建人是审计字段，不是查询授权条件。
       filters.scopeClause = await ScopeGuard.applyListScope(req, 'expense', {
         tableAlias: 'e',
         ownerAlias: 'expense_owner_scope',
       });
 
-      const result = await expenseModel.getExpenses(filters, parseInt(page), parseInt(pageSize));
+      const result = await expenseModel.getExpenses(filters, pagination.page, pagination.pageSize);
       // 列表结构可能含 data/items/pagination — 整体转 camel
       ResponseHandler.success(res, result, '获取费用列表成功');
     } catch (error) {

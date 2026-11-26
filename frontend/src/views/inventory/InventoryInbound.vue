@@ -32,6 +32,16 @@
             <el-option v-for="status in ['draft', 'confirmed', 'completed', 'reversed', 'cancelled']" :key="status" :label="getStatusText(status)" :value="status" />
           </el-select>
         </el-form-item>
+        <el-form-item label="入库类型">
+          <el-select v-model="searchForm.inboundType" placeholder="全部类型" clearable>
+            <el-option v-for="item in inboundTypeFilterOptions" :key="item.value" :label="item.label" :value="item.value" />
+          </el-select>
+        </el-form-item>
+        <el-form-item v-if="authStore.canViewInventoryApproval" label="财务审核">
+          <el-select v-model="searchForm.financeStatus" placeholder="全部审核状态" clearable>
+            <el-option v-for="item in financeStatusOptions" :key="item.value" :label="item.label" :value="item.value" />
+          </el-select>
+        </el-form-item>
         <el-form-item label="入库单号">
           <el-input v-model="searchForm.inboundNo" placeholder="入库单号" clearable />
         </el-form-item>
@@ -77,6 +87,10 @@
         <div class="stat-label">已完成</div>
       </el-card>
       <el-card class="stat-card" shadow="hover">
+        <div class="stat-value">{{ inboundStats.reversedCount || 0 }}</div>
+        <div class="stat-label">已冲销</div>
+      </el-card>
+      <el-card class="stat-card" shadow="hover">
         <div class="stat-value">{{ inboundStats.cancelledCount || 0 }}</div>
         <div class="stat-label">已取消</div>
       </el-card>
@@ -106,11 +120,9 @@
         </template>
         <el-table-column type="selection" width="55" fixed="left" :selectable="() => !loading" />
         <el-table-column prop="inboundNo" label="入库单号" width="135" />
-        <el-table-column prop="inboundType" label="入库类型" width="110">
+        <el-table-column prop="inboundType" label="入库类型" min-width="96" align="center" header-align="center" show-overflow-tooltip>
           <template #default="{ row }">
-            <el-tag :type="getInboundTypeTagType(row.inboundType)" size="small">
-              {{ getInboundTypeText(row.inboundType) }}
-            </el-tag>
+            <span class="inbound-type-label">{{ getInboundTypeText(row.inboundType) }}</span>
           </template>
         </el-table-column>
         <el-table-column prop="materialCode" label="物料编码" width="120">
@@ -142,10 +154,11 @@
         </el-table-column>
         <el-table-column prop="inboundDate" label="入库日期" width="100" />
         <el-table-column prop="locationName" label="仓库" width="100" />
-        <el-table-column prop="status" label="状态" width="100">
+        <el-table-column prop="status" label="状态" column-key="status" :width="inboundColumnWidths.status" min-width="96"
+          align="center" header-align="center" class-name="content-fit-column" header-class-name="content-fit-column">
           <template #default="{ row }">
-            <el-tag :type="getStatusType(row.status)">
-              {{ getStatusText(row.status) }}
+            <el-tag :type="getSingleStatusDisplay(row).type">
+              {{ getSingleStatusDisplay(row).text }}
             </el-tag>
           </template>
         </el-table-column>
@@ -169,6 +182,22 @@
               <el-button v-if="canEditInbound(row)" size="small" type="primary" @click="handleEdit(detail ? currentInbound : row)">编辑</el-button>
               <el-popconfirm
                 v-if="row.status === 'draft'"
+                title="确定要删除该入库单吗？此操作无法恢复。"
+                @confirm="handleDeleteInbound(detail ? currentInbound : row)"
+                confirm-button-type="danger"
+              >
+                <template #reference>
+                  <el-button
+                    size="small"
+                    type="danger"
+                    v-permission="'inventory:inbound:delete'"
+                  >
+                    <el-icon><Delete /></el-icon> 删除
+                  </el-button>
+                </template>
+              </el-popconfirm>
+              <el-popconfirm
+                v-if="row.status === 'draft' && canProgressInbound(row)"
                 title="确定要确认该入库单吗？"
                 @confirm="handleUpdateStatus(row.id, 'confirmed')"
               >
@@ -183,7 +212,7 @@
                 </template>
               </el-popconfirm>
               <el-popconfirm
-                v-if="row.status === 'confirmed'"
+                v-if="row.status === 'confirmed' && canProgressInbound(row)"
                 title="确定要完成该入库单吗？"
                 @confirm="handleUpdateStatus(row.id, 'completed')"
               >
@@ -213,6 +242,16 @@
                   </el-button>
                 </template>
               </el-popconfirm>
+              <el-button
+                v-if="row.status === 'completed' && row.financeStatus === 'approved'"
+                size="small"
+                type="danger"
+                v-permission="'inventory:inbound:update'"
+                :loading="inboundActionBusy"
+                @click="handleReverseInbound(detail ? currentInbound : row)"
+              >
+                <el-icon><RefreshLeft /></el-icon> 撤销
+              </el-button>
             </TableRowActions>
           </template>
       </BusinessTable>
@@ -250,7 +289,7 @@
             <el-form-item label="入库类型" prop="inboundType">
               <el-select
                 v-model="form.inboundType"
-                :disabled="sourceLocked"
+                :disabled="sourceLocked || (dialogType === 'edit' && form.inboundType === 'other')"
                 placeholder="请选择入库类型"
                 class="w-full"
                 @change="handleInboundTypeChange"
@@ -293,7 +332,15 @@
             </el-form-item>
           </el-col>
         </el-row>
-        <!-- 生产退料时显示关联任务选择 -->
+        <el-alert
+          v-if="inboundTypeNotice"
+          :title="inboundTypeNotice"
+          :type="form.inboundType === 'other' ? 'warning' : 'info'"
+          :closable="false"
+          show-icon
+          class="mb-12"
+        />
+        <!-- 生产入库 / 生产退料时显示关联任务选择 -->
         <el-row :gutter="20" v-if="['production', 'production_return'].includes(form.inboundType)">
           <el-col :span="16">
             <el-form-item label="关联任务" prop="referenceNo">
@@ -384,7 +431,7 @@
               <el-input
                 :ref="(el) => setQuantityInputRef(el, $index)"
                 v-model="row.quantity"
-                @input="(val) => { row.quantity = Number(val) || 0; }"
+                @blur="normalizeInboundRowQuantity(row)"
                 @keydown.enter="handleQuantityEnter($index)"
                 placeholder="数量"
                 size="small"
@@ -462,6 +509,7 @@
       <div :aria-busy="viewLoading">
       <el-descriptions :column="2" border>
         <el-descriptions-item label="入库单号">{{ currentInbound.inboundNo }}</el-descriptions-item>
+        <el-descriptions-item label="入库类型">{{ getInboundTypeText(currentInbound.inboundType) }}</el-descriptions-item>
         <el-descriptions-item label="入库日期">{{ currentInbound.inboundDate }}</el-descriptions-item>
         <el-descriptions-item label="仓库">{{ currentInbound.locationName }}</el-descriptions-item>
         <el-descriptions-item label="状态">
@@ -469,8 +517,13 @@
             {{ getStatusText(currentInbound.status) }}
           </el-tag>
         </el-descriptions-item>
+        <el-descriptions-item v-if="authStore.canViewInventoryApproval && currentInbound.financeStatus" label="财务审核">
+          <el-tag size="small" :type="getInboundStatusDisplay(currentInbound).type">
+            {{ getInboundStatusDisplay(currentInbound).text }}
+          </el-tag>
+        </el-descriptions-item>
         <el-descriptions-item label="操作人">{{ currentInbound.operatorName || currentInbound.operator || '未知' }}</el-descriptions-item>
-        <el-descriptions-item label="备注">{{ currentInbound.remarks }}</el-descriptions-item>
+        <el-descriptions-item label="备注" :span="authStore.canViewInventoryApproval && currentInbound.financeStatus ? 1 : 2">{{ currentInbound.remarks }}</el-descriptions-item>
       </el-descriptions>
       <el-divider>入库明细</el-divider>
       <el-table :data="currentInbound.items" border class="w-full">
@@ -496,62 +549,6 @@
         <el-button type="primary" v-permission="'inventory:inbound:view'" @click="handlePrintInbound" :loading="printLoading" :disabled="inboundDetailBusy || !currentInbound.id">打印</el-button>
       </template>
     </AppDialog>
-    <!-- 物料选择对话框 -->
-    <AppDialog
-      v-model="materialDialogVisible"
-      :loading="materialLoading"
-      title="选择物料"
-      mode="form"
-      wide
-    >
-      <el-form :inline="true" class="search-form material-search-form" :model="materialSearchForm">
-        <el-form-item label="物料编码">
-          <el-input  v-model="materialSearchForm.code" placeholder="物料编码" clearable />
-        </el-form-item>
-        <el-form-item label="物料名称">
-          <el-input  v-model="materialSearchForm.name" placeholder="物料名称" clearable />
-        </el-form-item>
-        <el-form-item>
-          <el-button type="primary" @click="handleMaterialSearch">搜索</el-button>
-        </el-form-item>
-      </el-form>
-      <el-table
-        :data="materialTableData"
-        class="w-full"
-        :aria-busy="materialLoading"
-        @selection-change="handleMaterialSelectionChange"
-      >
-        <el-table-column type="selection" width="55" />
-        <el-table-column prop="code" label="物料编码" width="120" />
-        <el-table-column prop="name" label="物料名称" width="180" />
-        <el-table-column prop="specs" label="规格" width="220" />
-        <el-table-column prop="unitName" label="单位" width="80" />
-        <el-table-column label="操作" min-width="100" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header">
-          <template #default="{ row }">
-            <el-button type="primary" size="small" @click="handleAddSingleMaterial(row)">
-              <el-icon><Check /></el-icon> 选择
-            </el-button>
-          </template>
-        </el-table-column>
-      </el-table>
-      <div class="pagination-container">
-        <el-pagination
-          v-model:current-page="materialCurrentPage"
-          v-model:page-size="materialPageSize"
-          :page-sizes="PAGE_SIZE_OPTIONS"
-          :total="materialTotal"
-          layout="total, sizes, prev, pager, next, jumper"
-          @size-change="handleMaterialSizeChange"
-          @current-change="handleMaterialCurrentChange"
-        />
-      </div>
-      <template #footer>
-        <span class="dialog-footer">
-          <el-button @click="materialDialogVisible = false">取消</el-button>
-          <el-button type="primary" @click="handleMaterialConfirm">确定</el-button>
-        </span>
-      </template>
-        </AppDialog>
     <!-- 生产任务选择对话框 -->
     <AppDialog
       v-model="productionTaskDialogVisible"
@@ -675,7 +672,8 @@ import { formatLocalDate } from '@/utils/format';
 import { ref, reactive, onMounted, onBeforeUnmount, onDeactivated, computed, nextTick, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus/es/components/message/index'
-import { Plus, Check, Finished, Close, View as ViewIcon } from '@element-plus/icons-vue'
+import { ElMessageBox } from 'element-plus/es/components/message-box/index'
+import { Plus, Check, Finished, Close, Delete, RefreshLeft, View as ViewIcon } from '@element-plus/icons-vue'
 import { inventoryApi, baseDataApi, productionApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
 import { useDictionaryStore } from '@/stores/dictionary'
@@ -684,7 +682,6 @@ import {
   getInboundOutboundStatusText,
   getInboundOutboundStatusColor,
   getInventoryInboundTypeText,
-  getInventoryInboundTypeColor,
   getProductionStatusText,
   getProductionStatusColor,
 } from '@/constants/systemConstants'
@@ -692,7 +689,12 @@ import { searchMaterials } from '@/utils/searchConfig'
 import { parseListData, parsePaginatedData, parseResponseData } from '@/utils/responseParser'
 import { useListDetailNavigation } from '@/composables/useListDetailNavigation'
 import { usePageRequestScope } from '@/composables/usePageRequestScope'
+import { useTableColumnWidths } from '@/composables/useTableColumnWidths'
 import { loadLocationOptions } from '@/utils/optionLoaders'
+import {
+  getInboundDisplayStatus as resolveInboundDisplayStatus,
+  getInboundSingleStatus,
+} from '@/utils/inventory/outboundDisplayStatus'
 import printService from '@/services/printService'
 import TableRowActions from '@/components/common/TableRowActions.vue'
 import InventoryApprovalPanel from '@/components/inventory/InventoryApprovalPanel.vue'
@@ -701,10 +703,10 @@ const route = useRoute()
 // 权限store
 const authStore = useAuthStore()
 const dictionaryStore = useDictionaryStore()
-let productionReturnHandled = false
+let lastHandledReturnKey = ''
 const pageRequests = usePageRequestScope({
   onResume: () => initializePage(),
-  onLeave: () => { loading.value = false; materialLoading.value = false }
+  onLeave: () => { loading.value = false; lastHandledReturnKey = '' }
 })
 const getCurrentUserDisplayName = () => {
   const currentUser = authStore.user || tokenManager.getUser()
@@ -714,15 +716,25 @@ const getCurrentUserDisplayName = () => {
 const canCreate = computed(() => authStore.hasPermission && authStore.hasPermission('inventory:inbound:create'));
 const canUpdate = computed(() => Boolean(authStore.hasPermission?.('inventory:inbound:update')))
 const canBatchApprove = computed(() => Boolean(authStore.canViewInventoryApproval && authStore.canApproveInventoryApproval))
-const canEditInbound = (inbound) => canUpdate.value && ['draft', 'confirmed'].includes(inbound?.status)
+const isLegacyPurchaseInbound = (inbound) => String(inbound?.inboundType || '').toLowerCase() === 'purchase'
+const canProgressInbound = (inbound) => !isLegacyPurchaseInbound(inbound) && String(inbound?.inboundType || '').toLowerCase() !== 'other'
+const canEditInbound = (inbound) => canUpdate.value && ['draft', 'confirmed'].includes(inbound?.status) && !isLegacyPurchaseInbound(inbound)
 // 搜索表单
 const searchForm = reactive({
   materialName: '',
   inboundNo: '',
   locationId: '',
+  inboundType: '',
+  financeStatus: '',
   status: '',
   dateRange: []
 })
+const financeStatusOptions = [
+  { value: 'pending', label: '待财审' },
+  { value: 'approved', label: '财审已审' },
+  { value: 'rejected', label: '财审驳回' },
+  { value: 'reversed', label: '财审反审' },
+]
 // 表格数据
 const tableData = ref([])
 const {
@@ -734,6 +746,10 @@ const {
 } = useListDetailNavigation(tableData)
 const loading = ref(false)
 const inboundTableRef = ref(null)
+const inboundColumnWidths = useTableColumnWidths(inboundTableRef, {
+  status: undefined,
+  operations: 360,
+})
 const selectedInbounds = ref([])
 const canSelectInbound = (row) => !loading.value && canBatchApprove.value && row.status === 'completed' &&
   (!row.financeStatus || row.financeStatus === 'pending')
@@ -741,12 +757,16 @@ const handleInboundSelectionChange = (selection) => {
   selectedInbounds.value = selection.filter(canSelectInbound)
 }
 const batchActions = [
+  { key: 'delete', label: '删除', type: 'danger', permission: 'inventory:inbound:delete',
+    canRun: row => row.status === 'draft',
+    executeBatch: rows => inventoryApi.batchDeleteInbound(rows.map(row => row.id)) },
   ...[
-    { key: 'confirm', label: '确认', status: 'confirmed', states: ['draft'] },
-    { key: 'complete', label: '完成入库', status: 'completed', states: ['confirmed'] },
+    { key: 'confirm', label: '确认', status: 'confirmed', states: ['draft'], requiresProgressable: true },
+    { key: 'complete', label: '完成入库', status: 'completed', states: ['confirmed'], requiresProgressable: true },
     { key: 'cancel', label: '取消', status: 'cancelled', states: ['draft', 'confirmed'], type: 'danger' }
   ].map(action => ({ ...action, type: action.type || 'success', permission: 'inventory:inbound:update',
-    canRun: row => action.states.includes(row.status), execute: row => inventoryApi.updateInboundStatus(row.id, action.status) })),
+    canRun: row => action.states.includes(row.status) && (!action.requiresProgressable || canProgressInbound(row)),
+    execute: row => inventoryApi.updateInboundStatus(row.id, action.status) })),
   { key: 'resubmit', label: '重新提交财务审核', type: 'warning', permission: 'inventory:inbound:update',
     canRun: row => row.status === 'completed' && row.financeStatus === 'rejected',
     execute: row => inventoryApi.updateInboundStatus(row.id, 'completed') }
@@ -782,7 +802,7 @@ const form = reactive({
   status: 'draft',
   items: [],
   // 新增字段：入库类型和关联单据
-  inboundType: 'other',
+  inboundType: 'production',
   referenceType: null,
   referenceId: null,
   referenceNo: null,
@@ -791,34 +811,54 @@ const form = reactive({
 })
 const sourceLocked = computed(() => dialogType.value === 'edit' && Boolean(form.inspectionId))
 const inboundTypeDefinitions = Object.freeze([
-  { value: 'other', dictionaryCode: 'inbound', fallbackLabel: '其他入库' },
-  { value: 'production', dictionaryCode: 'production_inbound', fallbackLabel: '生产入库' },
-  { value: 'production_return', dictionaryCode: 'production_return', fallbackLabel: '生产退料' },
-  { value: 'defective_return', dictionaryCode: 'defective_return', fallbackLabel: '不良退回' },
-  { value: 'outsourced', dictionaryCode: 'outsourced_inbound', fallbackLabel: '委外入库' },
-  { value: 'sales_return', dictionaryCode: 'sales_return', fallbackLabel: '销售退货' },
+  { value: 'production', dictionaryCode: 'production_inbound', fallbackLabel: '生产入库', creatable: true },
+  { value: 'production_return', dictionaryCode: 'production_return', fallbackLabel: '生产退料', creatable: true },
+  { value: 'defective_return', dictionaryCode: 'defective_return', fallbackLabel: '不良退回', creatable: true },
+  { value: 'outsourced', dictionaryCode: 'outsourced_inbound', fallbackLabel: '委外入库', creatable: true },
+  { value: 'sales_return', dictionaryCode: 'sales_return', fallbackLabel: '销售退货', creatable: true },
+  { value: 'other', dictionaryCode: 'inbound', fallbackLabel: '其他入库', creatable: false },
+  { value: 'purchase', dictionaryCode: 'purchase_inbound', fallbackLabel: '采购入库', creatable: false },
 ])
-// 入库单类型来自“系统管理 → 业务类型”的 inventory_transaction / 入库分类。
-// 已有单据仍使用 purchase/production 等领域编码，因此在展示层映射到字典标准编码。
-const inboundTypeOptions = computed(() => {
+const resolveInboundTypeItems = (includeNonCreatable = false) => {
   const configured = dictionaryStore.groups.inventory_transaction || []
+  const defs = includeNonCreatable
+    ? inboundTypeDefinitions
+    : inboundTypeDefinitions.filter((item) => item.creatable)
   if (!dictionaryStore.isLoaded || configured.length === 0) {
-    return inboundTypeDefinitions.map((item) => ({
-      value: item.value,
-      label: item.fallbackLabel,
-    }))
+    return defs.map((item) => ({ value: item.value, label: item.fallbackLabel }))
   }
-
   const configuredByCode = new Map(configured.map((item) => [item.code, item]))
-  return inboundTypeDefinitions.flatMap((definition) => {
+  return defs.flatMap((definition) => {
     const item = configuredByCode.get(definition.dictionaryCode)
     return item ? [{ value: definition.value, label: item.name }] : []
   })
+}
+const inboundTypeFilterOptions = computed(() => resolveInboundTypeItems(true))
+// 新建入口仅保留可闭环入库类型，独立无源单入库统一归口至“手工出入库”；编辑历史“其他入库”时保留当前值回显。
+const inboundTypeOptions = computed(() => {
+  const base = resolveInboundTypeItems(false)
+  if (dialogType.value === 'edit' && form.inboundType && !base.some((item) => item.value === form.inboundType)) {
+    const fallbackDef = inboundTypeDefinitions.find((item) => item.value === form.inboundType)
+    return [...base, { value: form.inboundType, label: getInboundTypeText(form.inboundType) || fallbackDef?.fallbackLabel || form.inboundType }]
+  }
+  return base
+})
+const inboundTypeNotice = computed(() => {
+  if (form.inboundType === 'other') {
+    return '历史“其他入库”草稿缺少财务来源，不能确认入库；独立库存变动请到“手工出入库”办理，当前草稿仅支持取消或删除。'
+  }
+  if (['sales_return', 'defective_return'].includes(form.inboundType)) {
+    return '退货/不良退回完成入库时需校验原出库批次与可证明成本，请填写准确批次号（不良退回可按原单追溯）。'
+  }
+  if (form.inboundType === 'outsourced') {
+    return '委外入库完成时需提供批次号；正式委外加工按委外单收货流程办理，如仅补录批次请确认物料成本已维护。'
+  }
+  return ''
 })
 const getDefaultInboundType = () =>
-  inboundTypeOptions.value.find((item) => item.value === 'other')?.value ||
+  inboundTypeOptions.value.find((item) => item.value === 'production')?.value ||
   inboundTypeOptions.value[0]?.value ||
-  'other'
+  'production'
 // 生产退料相关
 const productionTaskDialogVisible = ref(false)
 const productionTasks = ref([])
@@ -854,20 +894,7 @@ const canResubmitInbound = computed(() => viewDialogVisible.value && !viewLoadin
   canUpdate.value && currentInbound.status === 'completed' && currentInbound.financeStatus === 'rejected')
 // 基础数据
 const locations = ref([])
-const _materials = ref([])
 const units = ref([])
-// 物料选择对话框相关
-const materialDialogVisible = ref(false)
-const materialSearchForm = reactive({
-  code: '',
-  name: ''
-})
-const materialTableData = ref([])
-const materialLoading = ref(false)
-const materialCurrentPage = ref(1)
-const materialPageSize = ref(10)
-const materialTotal = ref(0)
-const selectedMaterials = ref([])
 // 表单验证规则
 const rules = {
   inboundDate: [
@@ -886,16 +913,31 @@ const inboundStats = reactive({
   draftCount: 0,
   confirmedCount: 0,
   completedCount: 0,
+  reversedCount: 0,
   cancelledCount: 0
 });
 // 获取状态类型
-const getStatusType = (status) => getInboundOutboundStatusColor(status) || 'info';
+const getStatusType = (status) => {
+  if (status === 'reversed') return 'info'
+  return getInboundOutboundStatusColor(status) || 'info'
+};
 // 获取状态文本
-const getStatusText = (status) => getInboundOutboundStatusText(status) || status;
+const getStatusText = (status) => {
+  if (status === 'reversed') return '已冲销'
+  return getInboundOutboundStatusText(status) || status
+};
+const getInboundStatusDisplay = (row) => resolveInboundDisplayStatus(row, (status) => ({
+  text: getStatusText(status),
+  type: getStatusType(status),
+}))
+const getSingleStatusDisplay = (row) =>
+  getInboundSingleStatus(
+    row,
+    (status) => ({ text: getStatusText(status), type: getStatusType(status) }),
+    authStore.canViewInventoryApproval
+  )
 // 获取入库类型文本
 const getInboundTypeText = (type) => getInventoryInboundTypeText(type) || type || '未知'
-// 获取入库类型标签样式
-const getInboundTypeTagType = (type) => getInventoryInboundTypeColor(type) || 'info'
 // 加载仓库列表
 const loadLocations = async () => {
   const isCurrent = pageRequests.start('locations')
@@ -914,31 +956,6 @@ const loadLocations = async () => {
     locations.value = [];
   }
 };
-// 加载物料列表
-const loadMaterials = async () => {
-  const isCurrent = pageRequests.start('materials')
-  if (!isCurrent()) return
-  try {
-    materialLoading.value = true
-    const params = {
-      page: materialCurrentPage.value,
-      pageSize: materialPageSize.value,
-      name: materialSearchForm.name,
-      code: materialSearchForm.code
-    }
-    const response = await baseDataApi.getMaterials(params)
-    if (!isCurrent()) return
-    const { list, total } = parsePaginatedData(response)
-    materialTableData.value = list
-    materialTotal.value = total
-  } catch (error) {
-    if (!isCurrent()) return
-    console.error('加载物料数据失败:', error)
-    ElMessage.error('加载物料数据失败')
-  } finally {
-    if (isCurrent()) materialLoading.value = false
-  }
-}
 // 加载单位数据
 const loadUnits = async () => {
   const isCurrent = pageRequests.start('units')
@@ -968,6 +985,8 @@ const loadInbounds = async () => {
       materialName: searchForm.materialName,
       inboundNo: searchForm.inboundNo,
       locationId: searchForm.locationId,
+      inboundType: searchForm.inboundType || undefined,
+      financeStatus: searchForm.financeStatus || undefined,
       status: searchForm.status,
       startDate: searchForm.dateRange && searchForm.dateRange[0] ? searchForm.dateRange[0] : '',
       endDate: searchForm.dateRange && searchForm.dateRange[1] ? searchForm.dateRange[1] : ''
@@ -1162,6 +1181,46 @@ const handleUpdateStatus = async (id, newStatus) => {
   }
 }
 
+const handleDeleteInbound = async (row) => {
+  const id = row?.id
+  if (!id || inboundActionBusy.value || !authStore.hasPermission?.('inventory:inbound:delete') || row.status !== 'draft') return
+  inboundActionBusy.value = true
+  try {
+    await inventoryApi.deleteInbound(id)
+    ElMessage.success('入库单删除成功')
+    if (viewDialogVisible.value && String(currentInbound.id) === String(id)) viewDialogVisible.value = false
+    await loadInbounds()
+  } catch (error) {
+    console.error('删除入库单失败:', error)
+    ElMessage.error(getApiErrorMessage(error, '删除入库单失败'))
+  } finally {
+    inboundActionBusy.value = false
+  }
+}
+
+const handleReverseInbound = async (row) => {
+  const id = row?.id
+  if (!id || inboundActionBusy.value || !canUpdate.value || row.status !== 'completed' || row.financeStatus !== 'approved') return
+  inboundActionBusy.value = true
+  try {
+    await ElMessageBox.confirm(
+      `入库单 ${row.inboundNo || id} 已完成财务审核入账。撤销将提交反审核申请，待财务审核通过后冲回库存并回滚关联状态。确定继续吗？`,
+      '撤销入库确认',
+      { confirmButtonText: '提交反审核申请', cancelButtonText: '取消', type: 'warning' }
+    )
+    await inventoryApi.updateInboundStatus(id, { newStatus: 'reversed' })
+    ElMessage.success('撤销申请已提交，待财务审核后冲销库存')
+    await loadInbounds()
+    if (viewDialogVisible.value && String(currentInbound.id) === String(id)) await handleView(id)
+  } catch (error) {
+    if (error === 'cancel' || error === 'close') return
+    console.error('提交入库反审核失败:', error)
+    ElMessage.error(getApiErrorMessage(error, '提交入库反审核失败'))
+  } finally {
+    inboundActionBusy.value = false
+  }
+}
+
 const handleResubmitInbound = async (status) => {
   if (!currentInbound.id || status !== 'completed' || !canResubmitInbound.value || resubmittingInbound.value) return
   const id = currentInbound.id
@@ -1315,8 +1374,18 @@ const handleQuantityEnter = (index) => {
   }
 }
 // 仓库选择变化
+const normalizeInboundRowQuantity = (row) => {
+  if (!row) return
+  const num = Number(row.quantity)
+  row.quantity = Number.isFinite(num) && num >= 0 ? Number(num.toFixed(6)) : 0
+}
 const handleLocationChange = () => {
-  form.items = []
+  if (!form.locationId) return
+  form.items.forEach((item) => {
+    if (!item.locationId) {
+      item.locationId = form.locationId
+    }
+  })
 }
 // 入库类型变化
 const handleInboundTypeChange = () => {
@@ -1596,7 +1665,7 @@ const handleSubmit = async () => {
       inspectionNo: form.inspectionNo,
       items: form.items.map(item => ({
         materialId: item.materialId,
-        quantity: item.quantity,
+        quantity: Number(item.quantity) || 0,
         unitId: item.unitId,
         batchNo: String(item.batchNo || '').trim(),
         locationId: item.locationId || form.locationId,
@@ -1633,147 +1702,13 @@ const handleCurrentChange = (val) => {
   pagination.currentPage = val;
   loadInbounds();
 };
-// 物料搜索
-const handleMaterialSearch = () => {
-  materialCurrentPage.value = 1
-  loadMaterials()
-}
-// 物料选择变化
-const handleMaterialSelectionChange = (selection) => {
-  selectedMaterials.value = selection
-}
-// 确认选择物料
-const handleMaterialConfirm = async () => {
-  if (selectedMaterials.value.length === 0) {
-    ElMessage.warning('请选择至少一个物料')
-    return
-  }
-
-  // 确保已加载单位数据
-  if (units.value.length === 0) {
-    await loadUnits();
-    }
-
-  // 添加选中的物料到表单
-  for (const material of selectedMaterials.value) {
-    // 获取物料详细信息
-    try {
-      const materialDetail = await baseDataApi.getMaterial(material.id);
-      const detailedMaterial = materialDetail.data;
-
-      // 确保每个物料都有 unitId
-      const unitId = detailedMaterial.unitId || (units.value.length > 0 ? units.value[0].id : null);
-      let unitName = '';
-
-      // 查找单位名称
-      if (unitId) {
-        const unit = units.value.find(u => u.id === unitId);
-        if (unit) {
-          unitName = unit.name;
-        }
-      }
-
-      form.items.push({
-        materialId: detailedMaterial.id,
-        materialCode: detailedMaterial.code,
-        materialName: detailedMaterial.name,
-        specification: detailedMaterial.specs,
-        quantity: 0,
-        unitId: unitId,
-        unitName: unitName,
-        batchNo: '',
-        remarks: ''
-      });
-    } catch (error) {
-      console.error(`获取物料${material.id}详情失败:`, error);
-
-      // 使用列表中的简略信息
-      const unitId = material.unitId || (units.value.length > 0 ? units.value[0].id : null);
-      let unitName = material.unitName || '';
-
-      // 查找单位名称
-      if (unitId && !unitName) {
-        const unit = units.value.find(u => u.id === unitId);
-        if (unit) {
-          unitName = unit.name;
-        }
-      }
-
-      form.items.push({
-        materialId: material.id,
-        materialCode: material.code,
-        materialName: material.name,
-        specification: material.specs,
-        quantity: 0,
-        unitId: unitId,
-        unitName: unitName,
-        batchNo: '',
-        remarks: ''
-      });
-    }
-  }
-
-  materialDialogVisible.value = false;
-  selectedMaterials.value = [];
-}
-// 分页大小变化
-const handleMaterialSizeChange = (val) => {
-  materialPageSize.value = val
-  loadMaterials()
-}
-// 页码变化
-const handleMaterialCurrentChange = (val) => {
-  materialCurrentPage.value = val
-  loadMaterials()
-}
-// 直接添加单个物料
-const handleAddSingleMaterial = async (material) => {
-  try {
-    // 获取物料详情
-    const materialDetail = await baseDataApi.getMaterial(material.id);
-    const detailedMaterial = materialDetail.data;
-
-    // 确保已加载单位数据
-    if (units.value.length === 0) {
-      await loadUnits();
-    }
-
-    // 设置单位
-    const unitId = detailedMaterial.unitId || (units.value.length > 0 ? units.value[0].id : null);
-    let unitName = '';
-
-    if (unitId) {
-      const unit = units.value.find(u => u.id === unitId);
-      if (unit) {
-        unitName = unit.name;
-      }
-    }
-
-    // 添加到物料列表
-    form.items.push({
-      materialId: detailedMaterial.id,
-      materialCode: detailedMaterial.code,
-      materialName: detailedMaterial.name,
-      specification: detailedMaterial.specs,
-      quantity: 0,
-      unitId: unitId,
-      unitName: unitName,
-      batchNo: '',
-      remarks: ''
-    });
-
-    materialDialogVisible.value = false;
-    ElMessage.success(`已添加物料: ${detailedMaterial.code} - ${detailedMaterial.name}`);
-  } catch (error) {
-    console.error('添加单个物料失败:', error);
-    ElMessage.error('添加物料失败');
-  }
-}
 // 重置搜索
 const resetSearch = () => {
   searchForm.materialName = '';
   searchForm.inboundNo = '';
   searchForm.locationId = '';
+  searchForm.inboundType = '';
+  searchForm.financeStatus = '';
   searchForm.status = '';
   searchForm.dateRange = [];
   pagination.currentPage = 1;
@@ -1789,6 +1724,8 @@ const updateStats = async (isListCurrent = () => true) => {
       materialName: searchForm.materialName || undefined,
       inboundNo: searchForm.inboundNo || undefined,
       locationId: searchForm.locationId || undefined,
+      inboundType: searchForm.inboundType || undefined,
+      financeStatus: searchForm.financeStatus || undefined,
       status: searchForm.status || undefined
     };
     if (searchForm.dateRange && searchForm.dateRange.length === 2) {
@@ -1802,6 +1739,7 @@ const updateStats = async (isListCurrent = () => true) => {
     inboundStats.draftCount = Number(stats.draftCount) || 0;
     inboundStats.confirmedCount = Number(stats.confirmedCount) || 0;
     inboundStats.completedCount = Number(stats.completedCount) || 0;
+    inboundStats.reversedCount = Number(stats.reversedCount) || 0;
     inboundStats.cancelledCount = Number(stats.cancelledCount) || 0;
   } catch (error) {
     if (!isCurrent()) return
@@ -1818,12 +1756,11 @@ const initializePage = async () => {
     if (!isCurrent()) return
     await loadLocations();
     if (!isCurrent()) return
-    await Promise.all([loadMaterials(), loadUnits(), loadInbounds()]);
+    await Promise.all([loadUnits(), loadInbounds()]);
     if (!isCurrent()) return
     // 检查是否从生产工序页面跳转过来（退料操作）
-    if (!productionReturnHandled && route.query.action === 'return' && route.query.taskId) {
-      productionReturnHandled = true
-      await handleReturnFromProduction(route.query.taskId, route.query.taskCode)
+    if (route.query.action === 'return' && route.query.taskId) {
+      await tryHandleProductionReturnRoute()
     }
   } catch (error) {
     if (!isCurrent()) return
@@ -1878,6 +1815,25 @@ const handleReturnFromProduction = async (taskId, taskCode) => {
     ElMessage.warning('该任务暂无可退的领料记录')
   }
 }
+
+async function tryHandleProductionReturnRoute() {
+  if (route.query.action !== 'return' || !route.query.taskId) return
+  const returnKey = `${route.query.taskId}:${route.query.taskCode || ''}`
+  if (lastHandledReturnKey === returnKey) return
+  lastHandledReturnKey = returnKey
+  await handleReturnFromProduction(route.query.taskId, route.query.taskCode)
+}
+
+watch(
+  () => [route.query.action, route.query.taskId, route.query.taskCode],
+  ([action, taskId]) => {
+    if (action === 'return' && taskId) {
+      tryHandleProductionReturnRoute()
+    } else if (!action) {
+      lastHandledReturnKey = ''
+    }
+  }
+)
 </script>
 <style scoped>
 .header-card {
@@ -1908,5 +1864,12 @@ const handleReturnFromProduction = async (taskId, taskCode) => {
 :deep(.el-table__cell) {
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.inbound-type-label {
+  color: var(--color-text-secondary);
+  font-size: 13px;
+}
+.mb-12 {
+  margin-bottom: 12px;
 }
 </style>

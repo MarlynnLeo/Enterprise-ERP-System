@@ -41,7 +41,13 @@
         <el-input v-model="form.batchNo" placeholder="留空时由后端按生产任务生成" />
       </el-form-item>
       <el-form-item label="计划日期" prop="plannedDate">
-        <el-date-picker v-model="form.plannedDate" type="date" placeholder="选择日期" class="w-full" />
+        <el-date-picker
+          v-model="form.plannedDate"
+          type="date"
+          value-format="YYYY-MM-DD"
+          placeholder="选择日期"
+          class="w-full"
+        />
       </el-form-item>
       <el-form-item label="检验员">
         <el-input v-model="form.inspectorName" placeholder="自动获取" disabled />
@@ -58,6 +64,7 @@
 </template>
 
 <script setup>
+import dayjs from 'dayjs'
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
@@ -87,18 +94,20 @@ const selectedTask = ref(null)
 // 使用常量定义默认值
 const { DEFAULT_QTY, DEFAULT_FULL_INSPECTION_THRESHOLD } = FIRST_ARTICLE_CONFIG
 
-const form = ref({
-  task_id: null,
-  batch_no: '',
-  first_article_qty: DEFAULT_QTY,
-  planned_date: new Date(),
-  inspector_name: authStore.user?.realName || authStore.user?.username || '',
+const getDefaultForm = () => ({
+  taskId: null,
+  batchNo: '',
+  firstArticleQty: DEFAULT_QTY,
+  plannedDate: dayjs().format('YYYY-MM-DD'),
+  inspectorName: authStore.user?.realName || authStore.user?.username || '',
   note: ''
 })
 
+const form = ref(getDefaultForm())
+
 const rules = {
-  task_id: [{ required: true, message: '请选择生产任务', trigger: 'change' }],
-  planned_date: [{ required: true, message: '请选择计划日期', trigger: 'change' }]
+  taskId: [{ required: true, message: '请选择生产任务', trigger: 'change' }],
+  plannedDate: [{ required: true, message: '请选择计划日期', trigger: 'change' }]
 }
 
 const isFullInspection = computed(() => {
@@ -114,8 +123,9 @@ const fetchTasks = async () => {
     const res = await productionApi.getProductionTasks({
       status: 'in_progress',
       has_started_process: true,
-      pageSize: 50,
-    })
+      allYears: true,
+      pageSize: 200,
+    }, { headers: { 'X-Data-Year': 'all' } })
     if (request !== tasksRequest) return
     const data = res.data || res
     taskOptions.value = data.list || data.items || data || []
@@ -153,15 +163,15 @@ const handleSubmit = async () => {
   submitting.value = true
   try {
     await qualityApi.createFirstArticleInspection({
-      task_id: form.value.taskId,
-      product_id: selectedTask.value.productId,
-      product_code: selectedTask.value.productCode,
-      product_name: selectedTask.value.productName,
-      production_quantity: selectedTask.value.quantity,
-      first_article_qty: form.value.firstArticleQty,
-      batch_no: form.value.batchNo || undefined,
-      planned_date: form.value.plannedDate,
-      inspector_name: form.value.inspectorName,
+      taskId: form.value.taskId,
+      productId: selectedTask.value.productId,
+      productCode: selectedTask.value.productCode,
+      productName: selectedTask.value.productName,
+      productionQuantity: selectedTask.value.quantity,
+      firstArticleQty: form.value.firstArticleQty,
+      batchNo: form.value.batchNo || undefined,
+      plannedDate: form.value.plannedDate ? dayjs(form.value.plannedDate).format('YYYY-MM-DD') : dayjs().format('YYYY-MM-DD'),
+      inspectorName: form.value.inspectorName,
       note: form.value.note
     })
     ElMessage.success('首检单创建成功')
@@ -176,6 +186,7 @@ const handleSubmit = async () => {
 
 const handleClose = () => {
   formRef.value?.resetFields()
+  form.value = getDefaultForm()
   selectedTask.value = null
 }
 

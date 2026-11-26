@@ -1,6 +1,7 @@
 const { pool } = require('../../config/db');
 const { logger } = require('../../utils/logger');
 const { toNumber } = require('../../utils/money');
+const { toLocalDateString } = require('../../utils/dateUtils');
 
 const DEFAULT_METAL_SYMBOL = 'ALUMINUM';
 
@@ -37,15 +38,18 @@ function normalizeMetalSymbol(value) {
 
 function formatDateOnly(value) {
   if (!value) return null;
-  if (value instanceof Date && !Number.isNaN(value.getTime())) {
-    return value.toISOString().slice(0, 10);
+  if (value instanceof Date) {
+    if (Number.isNaN(value.getTime())) return null;
+    return toLocalDateString(value);
   }
   const text = String(value).trim();
   if (!text) return null;
   if (/^\d{4}-\d{2}-\d{2}/.test(text)) return text.slice(0, 10);
-  const parsed = new Date(text);
-  if (Number.isNaN(parsed.getTime())) return null;
-  return parsed.toISOString().slice(0, 10);
+  try {
+    return toLocalDateString(text);
+  } catch {
+    return null;
+  }
 }
 
 function roundPrice(value, digits = 6) {

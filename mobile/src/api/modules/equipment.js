@@ -7,6 +7,12 @@ export const equipmentApi = {
   getList(params) {
     return api.get('/equipment/list', { params })
   },
+  getEquipments(params) {
+    return api.get('/equipment/list', { params })
+  },
+  getEquipmentList(params) {
+    return api.get('/equipment/list', { params })
+  },
   getTypes(params) {
     return api.get('/equipment/types', { params })
   },
@@ -22,10 +28,22 @@ export const equipmentApi = {
   getStats() {
     return api.get('/equipment/stats')
   },
+  getStatistics() {
+    return api.get('/equipment/stats')
+  },
+  getEquipmentStats() {
+    return api.get('/equipment/stats')
+  },
   getMaintenanceRecords(params) {
     return api.get('/equipment/maintenance', { params })
   },
+  getMaintenances(params) {
+    return api.get('/equipment/maintenance', { params })
+  },
   getFailureRecords(params) {
+    return api.get('/equipment/failures', { params })
+  },
+  getFailures(params) {
     return api.get('/equipment/failures', { params })
   },
   updateMaintenance(id, data) {
@@ -37,16 +55,34 @@ export const equipmentApi = {
   getInspectionRecords(params) {
     return api.get('/equipment/inspections', { params })
   },
+  getInspections(params) {
+    return api.get('/equipment/inspections', { params })
+  },
   getById(id) {
+    return api.get(`/equipment/${id}`)
+  },
+  getEquipment(id) {
+    return api.get(`/equipment/${id}`)
+  },
+  getEquipmentById(id) {
     return api.get(`/equipment/${id}`)
   },
   addInspection(equipmentId, data) {
     return api.post(`/equipment/${equipmentId}/inspection`, data)
   },
+  createInspection(equipmentId, data) {
+    return api.post(`/equipment/${equipmentId}/inspection`, data)
+  },
   addFailure(equipmentId, data) {
     return api.post(`/equipment/${equipmentId}/failure`, data)
   },
+  createFailure(equipmentId, data) {
+    return api.post(`/equipment/${equipmentId}/failure`, data)
+  },
   addMaintenance(equipmentId, data) {
+    return api.post(`/equipment/${equipmentId}/maintenance`, data)
+  },
+  createMaintenance(equipmentId, data) {
     return api.post(`/equipment/${equipmentId}/maintenance`, data)
   }
 }

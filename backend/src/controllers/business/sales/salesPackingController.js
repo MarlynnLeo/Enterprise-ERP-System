@@ -19,6 +19,7 @@ const { getAuthenticatedUserId } = require('../../../utils/authContext');
 const ScopeGuard = require('../../../authorization/ScopeGuard');
 const Precision = require('../../../utils/precision');
 const TaskRepository = require('../../../repositories/TaskRepository');
+const { toLocalDateString } = require('../../../utils/dateUtils');
 
 async function assertPackingListWriteAccess(req, packingListId) {
   const [[row]] = await db.pool.execute(
@@ -45,8 +46,10 @@ exports.getPackingLists = async (req, res) => {
   try {
     const {
       page = 1,
-      pageSize = 20,
-      search = '',
+      pageSize,
+      limit,
+      search: rawSearch = '',
+      keyword = '',
       status = '',
       startDate = '',
       endDate = '',
@@ -54,14 +57,24 @@ exports.getPackingLists = async (req, res) => {
       sort = 'packingListNo',
       order = 'desc',
     } = req.query;
+    const search = rawSearch || keyword || '';
 
     // 确保分页参数是有效的数字
     const currentPage = Math.max(1, parseInt(page) || 1);
-    const currentPageSize = Math.max(1, Math.min(100, parseInt(pageSize, 10) || 20));
+    const currentPageSize = Math.max(1, Math.min(100, parseInt(pageSize ?? limit, 10) || 20));
     const offset = (currentPage - 1) * currentPageSize;
 
+    const scopeClause = await ScopeGuard.applyListScope(req, 'packing_list', {
+      tableAlias: 'pl',
+      ownerAlias: 'packing_list_owner_scope',
+      accessMode: 'read',
+    });
+
     const whereConditions = ['pl.deleted_at IS NULL'];
-    const queryParams = [];
+    const queryParams = [...scopeClause.params];
+    if (scopeClause.where) {
+      whereConditions.push(scopeClause.where.replace(/^\s*AND\s+/i, ''));
+    }
 
     // 搜索条件
     if (search) {
@@ -111,6 +124,7 @@ exports.getPackingLists = async (req, res) => {
         COALESCE(pl.customer_name, '') as customer_name,
         COALESCE(pl.sales_order_no, '') as sales_order_no
       FROM packing_lists pl
+      ${scopeClause.join}
       ${whereClause}
       ORDER BY ${sortColumn} ${direction}, pl.id ${direction}
       LIMIT ${currentPageSize} OFFSET ${offset}
@@ -123,6 +137,7 @@ exports.getPackingLists = async (req, res) => {
     const countSql = `
       SELECT COUNT(*) as total
       FROM packing_lists pl
+      ${scopeClause.join}
       ${whereClause}
       `;
 
@@ -132,19 +147,23 @@ exports.getPackingLists = async (req, res) => {
         : await db.pool.execute(countSql);
 
     // 获取统计数据
-    const [statsResult] = await db.pool.execute(`
+    const [statsResult] = await db.pool.execute(
+      `
       SELECT
       COUNT(*) as total_lists,
-        COALESCE(SUM(total_boxes), 0) as total_boxes,
-        COALESCE(SUM(total_quantity), 0) as total_quantity,
-        SUM(CASE WHEN status = 'draft' THEN 1 ELSE 0 END) as draft_count,
-        SUM(CASE WHEN status = 'confirmed' THEN 1 ELSE 0 END) as confirmed_count,
-        SUM(CASE WHEN status = 'packing' THEN 1 ELSE 0 END) as packing_count,
-        SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) as completed_count,
-        SUM(CASE WHEN status = 'cancelled' THEN 1 ELSE 0 END) as cancelled_count
+        COALESCE(SUM(pl.total_boxes), 0) as total_boxes,
+        COALESCE(SUM(pl.total_quantity), 0) as total_quantity,
+        SUM(CASE WHEN pl.status = 'draft' THEN 1 ELSE 0 END) as draft_count,
+        SUM(CASE WHEN pl.status = 'confirmed' THEN 1 ELSE 0 END) as confirmed_count,
+        SUM(CASE WHEN pl.status = 'packing' THEN 1 ELSE 0 END) as packing_count,
+        SUM(CASE WHEN pl.status = 'completed' THEN 1 ELSE 0 END) as completed_count,
+        SUM(CASE WHEN pl.status = 'cancelled' THEN 1 ELSE 0 END) as cancelled_count
       FROM packing_lists pl
-      WHERE pl.deleted_at IS NULL
-        `);
+      ${scopeClause.join}
+      WHERE pl.deleted_at IS NULL${scopeClause.where}
+        `,
+      scopeClause.params
+    );
 
     return ResponseHandler.paginated(
       res,
@@ -171,6 +190,13 @@ exports.getPackingLists = async (req, res) => {
 exports.getPackingList = async (req, res) => {
   try {
     const { id } = req.params;
+    if (
+      !(await ScopeGuard.assertAccess(db.pool, req, 'packing_list', id, {
+        accessMode: 'read',
+      }))
+    ) {
+      return ResponseHandler.error(res, '无权访问该装箱单或记录不存在', 'FORBIDDEN', 403);
+    }
 
     // 获取装箱单基本信息
     const [packingListRows] = await db.pool.execute(
@@ -286,19 +312,24 @@ exports.updatePackingListStatus = async (req, res) => {
 exports.getPackingListStatistics = async (req, res) => {
   try {
     const { startDate, endDate } = req.query;
+    const scopeClause = await ScopeGuard.applyListScope(req, 'packing_list', {
+      tableAlias: 'pl',
+      ownerAlias: 'packing_list_stats_scope',
+      accessMode: 'read',
+    });
 
-    let dateCondition = 'WHERE deleted_at IS NULL';
-    let queryParams = [];
+    let dateCondition = `${scopeClause.join} WHERE pl.deleted_at IS NULL${scopeClause.where}`;
+    const queryParams = [...scopeClause.params];
 
     if (startDate && endDate) {
-      dateCondition = 'WHERE deleted_at IS NULL AND packing_date BETWEEN ? AND ?';
-      queryParams = [startDate, endDate];
+      dateCondition += ' AND pl.packing_date BETWEEN ? AND ?';
+      queryParams.push(startDate, endDate);
     } else if (startDate) {
-      dateCondition = 'WHERE deleted_at IS NULL AND packing_date >= ?';
-      queryParams = [startDate];
+      dateCondition += ' AND pl.packing_date >= ?';
+      queryParams.push(startDate);
     } else if (endDate) {
-      dateCondition = 'WHERE deleted_at IS NULL AND packing_date <= ?';
-      queryParams = [endDate];
+      dateCondition += ' AND pl.packing_date <= ?';
+      queryParams.push(endDate);
     }
 
     // 获取基础统计
@@ -306,14 +337,14 @@ exports.getPackingListStatistics = async (req, res) => {
       `
   SELECT
   COUNT(*) as total_lists,
-    SUM(total_boxes) as total_boxes,
-    SUM(total_quantity) as total_quantity,
-    SUM(CASE WHEN status = 'draft' THEN 1 ELSE 0 END) as draft_count,
-    SUM(CASE WHEN status = 'confirmed' THEN 1 ELSE 0 END) as confirmed_count,
-    SUM(CASE WHEN status = 'packing' THEN 1 ELSE 0 END) as packing_count,
-    SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) as completed_count,
-    SUM(CASE WHEN status = 'cancelled' THEN 1 ELSE 0 END) as cancelled_count
-      FROM packing_lists
+    SUM(pl.total_boxes) as total_boxes,
+    SUM(pl.total_quantity) as total_quantity,
+    SUM(CASE WHEN pl.status = 'draft' THEN 1 ELSE 0 END) as draft_count,
+    SUM(CASE WHEN pl.status = 'confirmed' THEN 1 ELSE 0 END) as confirmed_count,
+    SUM(CASE WHEN pl.status = 'packing' THEN 1 ELSE 0 END) as packing_count,
+    SUM(CASE WHEN pl.status = 'completed' THEN 1 ELSE 0 END) as completed_count,
+    SUM(CASE WHEN pl.status = 'cancelled' THEN 1 ELSE 0 END) as cancelled_count
+      FROM packing_lists pl
       ${dateCondition}
   `,
       queryParams
@@ -323,13 +354,13 @@ exports.getPackingListStatistics = async (req, res) => {
     const [dailyStats] = await db.pool.execute(
       `
   SELECT
-  DATE(packing_date) as date,
+  DATE(pl.packing_date) as date,
     COUNT(*) as count,
-    SUM(total_boxes) as boxes,
-    SUM(total_quantity) as quantity
-      FROM packing_lists
+    SUM(pl.total_boxes) as boxes,
+    SUM(pl.total_quantity) as quantity
+      FROM packing_lists pl
       ${dateCondition}
-      GROUP BY DATE(packing_date)
+      GROUP BY DATE(pl.packing_date)
       ORDER BY date DESC
       LIMIT 30
     `,
@@ -340,13 +371,13 @@ exports.getPackingListStatistics = async (req, res) => {
     const [customerStats] = await db.pool.execute(
       `
   SELECT
-  customer_name,
+  pl.customer_name,
     COUNT(*) as count,
-    SUM(total_boxes) as boxes,
-    SUM(total_quantity) as quantity
-      FROM packing_lists
+    SUM(pl.total_boxes) as boxes,
+    SUM(pl.total_quantity) as quantity
+      FROM packing_lists pl
       ${dateCondition}
-      GROUP BY customer_id, customer_name
+      GROUP BY pl.customer_id, pl.customer_name
       ORDER BY count DESC
       LIMIT 10
     `,
@@ -576,8 +607,8 @@ async function generateProductionAndPurchasePlans(
               `${material_name || material_code} 生产计划`,
               material_id,
               shortage,
-              startDate.toISOString().split('T')[0],
-              endDate.toISOString().split('T')[0],
+              toLocalDateString(startDate),
+              toLocalDateString(endDate),
               'draft',
               remarkText,
               contractCode || null,
@@ -707,7 +738,7 @@ async function generateProductionAndPurchasePlans(
 
           const [reqResult] = await connection.execute(insertReqQuery, [
             reqNo,
-            requiredDate.toISOString().split('T')[0],
+            toLocalDateString(requiredDate),
             requester,
             contractCode || null, // 合同编码单独保存
             realName,

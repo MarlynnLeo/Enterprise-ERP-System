@@ -9,6 +9,7 @@ const EventBus = require('../../events/EventBus');
 const ScopeGuard = require('../../authorization/ScopeGuard');
 const FileAccessService = require('../FileAccessService');
 const { parsePagination, appendPaginationSQL } = require('../../utils/safePagination');
+const { currentDateString } = require('../../utils/dateUtils');
 
 const TASK_CONTEXT_FIELDS = `pt.plan_id, pl.code AS plan_code, pl.name AS plan_name,
   pt.product_id, m.code AS product_code, m.name AS product_name, m.specs AS specification,
@@ -42,8 +43,7 @@ class AnomalyReportService {
    * 生成异常编号 ANM-YYMMDD-NNN
    */
   static async generateCode(connection = pool) {
-    const today = new Date();
-    const dateStr = today.toISOString().slice(2, 10).replace(/-/g, '');
+    const dateStr = currentDateString().slice(2).replace(/-/g, '');
     const prefix = `ANM-${dateStr}`;
     const [rows] = await connection.query(
       'SELECT code FROM anomaly_reports WHERE code LIKE ? ORDER BY id DESC LIMIT 1',
@@ -331,10 +331,20 @@ class AnomalyReportService {
 
   /** 指派处理人 (open → processing) */
   static async assign(id, assignedTo) {
+    const assigneeId = Number(assignedTo);
+    if (!Number.isInteger(assigneeId) || assigneeId <= 0) {
+      throw validationError('无效的处理人用户ID');
+    }
+    const [userRows] = await pool.query('SELECT id FROM users WHERE id = ? AND status = 1', [
+      assigneeId,
+    ]);
+    if (userRows.length === 0) {
+      throw validationError('指定的处理人不存在或已禁用');
+    }
     const [result] = await pool.query(
       `UPDATE anomaly_reports SET assigned_to = ?, status = 'processing', updated_at = NOW()
        WHERE id = ? AND status = 'open' AND deleted_at IS NULL`,
-      [assignedTo, id]
+      [assigneeId, id]
     );
     if (result.affectedRows === 0) {
       throw new Error('指派失败: 异常报告不存在或当前状态不允许指派(仅 open 状态可指派)');

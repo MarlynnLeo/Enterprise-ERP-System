@@ -82,7 +82,6 @@
             v-show="activeTab === 'basic' || activeTab === 'password'"
             :active-tab="activeTab"
             :user-form="userForm"
-            :location-options="locationOptions"
             :is-editing="isEditing"
             :saving="saving"
             @start-editing="isEditing = true"
@@ -102,6 +101,10 @@
           <div v-show="activeTab === 'activities'">
             <ActivityLog
               :activities="userActivities"
+              :has-more="activityHasMore"
+              :loading="activityLoading"
+              server-filtered
+              @filter-change="handleActivityFilterChange"
               @load-more="loadMoreActivities"
               @export="exportActivities"
             />
@@ -112,6 +115,9 @@
               :efficiency-score="efficiencyScore"
               :average-response-time="averageResponseTime"
               :days-active="userStats.daysActive"
+              :completed-todos="userStats.tasksCompleted"
+              :total-todos="userStats.totalTodos"
+              :monthly-activity="userStats.monthlyActivity"
               :login-count="userStats.loginCount"
               :tasks-completed="userStats.tasksCompleted"
             />
@@ -134,7 +140,7 @@
 <script setup>
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import { formatLocalDate } from '@/utils/format';
-import { ref, reactive, onMounted, computed, watch } from 'vue'
+import { ref, reactive, onMounted, onActivated, onBeforeUnmount, computed, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { useAuthStore } from '../stores/auth'
@@ -171,18 +177,24 @@ const userForm = reactive({
   phone: '',
   role: '',
   avatar: '',
-  location: [],
   bio: '',
   createdAt: null
 })
 // 数据
 const userActivities = ref([])
+const activityPage = ref(1)
+const activityHasMore = ref(false)
+const activityLoading = ref(false)
+const activityFilters = ref({})
+let activityRequestSeq = 0
+let statsRequestSeq = 0
+let isDisposed = false
 const userStats = reactive({
   loginCount: 0,
   daysActive: 0,
   tasksCompleted: 0,
-  projectsParticipated: 0,
-  praiseCount: 0,
+  totalTodos: 0,
+  monthlyActivity: 0,
   lastLogin: new Date(),
   todayOnlineTime: 0,
   totalOnlineTime: 0
@@ -190,9 +202,9 @@ const userStats = reactive({
 // 计算属性
 const statsData = computed(() => {
   return [
-    { icon: User, label: '项目参与', value: userStats.projectsParticipated },
-    { icon: TrendCharts, label: '任务完成', value: userStats.tasksCompleted },
-    { icon: StarFilled, label: '获赞统计', value: userStats.praiseCount }
+    { icon: User, label: '登录次数', value: userStats.loginCount },
+    { icon: TrendCharts, label: '待办完成', value: userStats.tasksCompleted },
+    { icon: StarFilled, label: '近30天活跃', value: `${userStats.daysActive}天` }
   ]
 })
 const daysFromRegistration = computed(() => {
@@ -201,8 +213,8 @@ const daysFromRegistration = computed(() => {
   const now = new Date()
   return Math.floor((now - created) / (1000 * 60 * 60 * 24)) || 1
 })
-const efficiencyScore = ref(85)
-const averageResponseTime = ref('2.3小时')
+const efficiencyScore = ref(0)
+const averageResponseTime = ref('暂无')
 // 选项
 const tabs = [
   { id: 'basic', label: '基本信息', description: '资料维护', icon: User },
@@ -213,22 +225,6 @@ const tabs = [
   { id: 'avatar', label: '头像特效', description: '动态装扮', icon: StarFilled }
 ]
 const activeTabInfo = computed(() => tabs.find(tab => tab.id === activeTab.value) || tabs[0])
-const locationOptions = [
-  {
-    value: 'beijing', label: '北京',
-    children: [
-      { value: 'haidian', label: '海淀区' },
-      { value: 'chaoyang', label: '朝阳区' }
-    ]
-  },
-  {
-    value: 'shanghai', label: '上海',
-    children: [
-      { value: 'pudong', label: '浦东新区' },
-      { value: 'huangpu', label: '黄浦区' }
-    ]
-  }
-]
 // 头像特效配置
 const avatarFrames = AVATAR_FRAME_OPTIONS
 const selectedAvatarFrame = computed(() => getAvatarFrameConfig(currentAvatarFrame.value))
@@ -252,17 +248,31 @@ watch(
   { immediate: true }
 )
 
-// 初始化
-onMounted(async () => {
+// 初始化与 KeepAlive 激活刷新
+let hasInitializedProfile = false
+const refreshUserProfileView = async () => {
   try {
-    isLoading.value = true
+    isLoading.value = !hasInitializedProfile
     await loadUserProfile()
-    await loadActivities()
-    await loadUserStats()
+    await Promise.all([loadActivities(1, false), loadUserStats()])
     currentAvatarFrame.value = normalizeAvatarFrameId(authStore.user?.avatarFrame)
+    hasInitializedProfile = true
   } finally {
-    isLoading.value = false
+    if (!isDisposed) isLoading.value = false
   }
+}
+onMounted(() => {
+  void refreshUserProfileView()
+})
+onActivated(() => {
+  if (hasInitializedProfile) {
+    void refreshUserProfileView()
+  }
+})
+onBeforeUnmount(() => {
+  isDisposed = true
+  activityRequestSeq += 1
+  statsRequestSeq += 1
 })
 // API 方法
 const loadUserProfile = async () => {
@@ -275,7 +285,6 @@ const loadUserProfile = async () => {
         phone: user.phone || '',
         role: user.roleName || user.roleNames || user.role || '未分配角色',
         avatar: user.avatar,
-        location: user.location || [],
         bio: user.bio || '',
         createdAt: user.createdAt || null
       })
@@ -284,19 +293,43 @@ const loadUserProfile = async () => {
     console.error('Failed to load profile', error)
   }
 }
-const loadActivities = async () => {
+const loadActivities = async (page = 1, append = false) => {
+  const token = ++activityRequestSeq
+  activityLoading.value = true
   try {
-    const response = await userApi.getActivities({ page: 1, limit: 20 })
+    const params = { page, limit: 20, ...activityFilters.value }
+    const response = await userApi.getActivities(params)
+    if (isDisposed || token !== activityRequestSeq) return
     const data = parseDataObject(response, { enableLog: false }) || {}
-    userActivities.value = data.activities || parseListData(response, { enableLog: false })
+    const list = Array.isArray(data.activities) ? data.activities : parseListData(response, { enableLog: false })
+    const pagination = data.pagination || {}
+    const totalPages = Number(pagination.totalPages)
+    const currentPage = Number(pagination.page) || page
+    activityPage.value = currentPage
+    userActivities.value = append ? [...userActivities.value, ...list] : list
+    activityHasMore.value = Number.isFinite(totalPages) && totalPages > 0
+      ? currentPage < totalPages
+      : list.length >= 20
   } catch (error) {
+    if (isDisposed || token !== activityRequestSeq) return
     console.error('Failed to load activities', error)
-    userActivities.value = []
+    if (!append) {
+      userActivities.value = []
+      activityHasMore.value = false
+    } else {
+      ElMessage.error('加载更多活动记录失败')
+    }
+  } finally {
+    if (!isDisposed && token === activityRequestSeq) {
+      activityLoading.value = false
+    }
   }
 }
 const loadUserStats = async () => {
+  const token = ++statsRequestSeq
   try {
     const response = await userApi.getStatistics()
+    if (isDisposed || token !== statsRequestSeq) return
     const data = parseDataObject(response, { enableLog: false }) || {}
     const loginStats = data.loginStats || {}
     const todoStats = data.todoStats || {}
@@ -305,38 +338,52 @@ const loadUserStats = async () => {
     userStats.loginCount = loginStats.totalLogins || 0
     userStats.daysActive = loginStats.daysActive || 0
     userStats.tasksCompleted = todoStats.completedTodos || 0
+    userStats.totalTodos = todoStats.totalTodos ?? todoStats.total ?? 0
+    userStats.monthlyActivity = activityStats.monthlyActivity ?? 0
     userStats.todayOnlineTime = loginStats.todayOnlineTime || 0
     userStats.totalOnlineTime = loginStats.totalOnlineTime || 0
     userStats.lastLogin = loginStats.lastLogin || null
-    userStats.projectsParticipated = activityStats.projectsParticipated || 0
-    userStats.praiseCount = activityStats.praiseCount || 0
     efficiencyScore.value = activityStats.efficiencyScore || 0
-    averageResponseTime.value = activityStats.averageResponseTime || ''
+    averageResponseTime.value = activityStats.averageResponseTime || '暂无'
   } catch (error) {
-    console.error('Failed to load user stats', error)
+    if (!isDisposed && token === statsRequestSeq) {
+      console.error('Failed to load user stats', error)
+    }
   }
 }
-const loadMoreActivities = async () => {
+const handleActivityFilterChange = (filters = {}) => {
+  activityFilters.value = {
+    category: filters.category || undefined,
+    startDate: filters.startDate || undefined,
+    endDate: filters.endDate || undefined
+  }
+  void loadActivities(1, false)
+}
+const loadMoreActivities = () => {
+  if (activityLoading.value || !activityHasMore.value) return
+  void loadActivities(activityPage.value + 1, true)
+}
+const exportActivities = async (filters = {}) => {
   try {
-    const nextPage = Math.floor(userActivities.value.length / 20) + 1
-    const response = await userApi.getActivities({ page: nextPage, limit: 20 })
+    const response = await userApi.getActivities({
+      page: 1,
+      limit: 100,
+      category: filters.category || activityFilters.value.category || undefined,
+      startDate: filters.startDate || activityFilters.value.startDate || undefined,
+      endDate: filters.endDate || activityFilters.value.endDate || undefined
+    })
     const data = parseDataObject(response, { enableLog: false }) || {}
-    const more = data.activities || parseListData(response, { enableLog: false })
-    userActivities.value.push(...more)
+    const list = Array.isArray(data.activities) ? data.activities : parseListData(response, { enableLog: false })
+    const blob = new Blob([JSON.stringify(list, null, 2)], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `activities-${formatLocalDate(new Date())}.json`
+    a.click()
+    URL.revokeObjectURL(url)
   } catch (error) {
-    console.error('Failed to load more activities', error)
-    ElMessage.error('加载更多活动记录失败')
+    ElMessage.error(getApiErrorMessage(error, '导出活动记录失败'))
   }
-}
-const exportActivities = () => {
-  const data = JSON.stringify(userActivities.value, null, 2)
-  const blob = new Blob([data], { type: 'application/json' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = `activities-${formatLocalDate(new Date())}.json`
-  a.click()
-  URL.revokeObjectURL(url)
 }
 // 业务逻辑
 const updateUserForm = (nextUserForm) => {

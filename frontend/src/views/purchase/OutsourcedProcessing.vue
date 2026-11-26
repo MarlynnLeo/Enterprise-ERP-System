@@ -314,7 +314,7 @@
                     clearable
                     placeholder="搜索并选择加工厂"
                     class="w-full"
-                    :remote-method="loadSuppliers"
+                    :remote-method="debouncedLoadSuppliers"
                     :loading="supplierLoading"
                     @focus="() => { if (supplierOptions.length === 0) loadSuppliers(''); }"
                     @change="handleSupplierChange"
@@ -604,7 +604,8 @@ import { getApiErrorMessage } from '@/utils/errorHandler'
 import { handleTableRowView } from '@/utils/tableRowView';
 import { formatLocalDate } from '@/utils/format';
 import { formatDate } from '@/utils/helpers/dateUtils';
-import { ref, reactive, onMounted, onUnmounted, onDeactivated, watch, computed } from 'vue';
+import { ref, reactive, onMounted, onActivated, onUnmounted, onDeactivated, watch, computed } from 'vue';
+import { createDebouncedRemoteSearch } from '@/utils/debouncedSearch';
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index';
 import { purchaseApi } from '@/api';
@@ -785,6 +786,7 @@ const loadSuppliers = async (query = '') => {
     }
   }
 };
+const debouncedLoadSuppliers = createDebouncedRemoteSearch(loadSuppliers);
 
 // 供应商选择联动
 const handleSupplierChange = (supplierId) => {
@@ -1217,6 +1219,7 @@ const resetSearch = () => {
 
 // 分页处理
 const handleSizeChange = (val) => {
+  pagination.page = 1;
   pagination.pageSize = val;
   fetchProcessingList();
 };
@@ -1296,7 +1299,15 @@ const handleDeleteProcessing = (row) => {
   }).catch(() => {});
 };
 
+let outsourcedActivatedOnce = false;
 onMounted(() => {
+  fetchProcessingList();
+});
+onActivated(() => {
+  if (!outsourcedActivatedOnce) {
+    outsourcedActivatedOnce = true;
+    return;
+  }
   fetchProcessingList();
 });
 

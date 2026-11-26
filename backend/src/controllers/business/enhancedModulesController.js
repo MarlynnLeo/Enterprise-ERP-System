@@ -60,7 +60,7 @@ const codingRules = {
       ResponseHandler.success(res, await CodeGeneratorService.getRules(_toSnake(req.query || {})));
     } catch (e) {
       logger.error('获取编码规则失败:', e);
-      ResponseHandler.error(res, e.message);
+      ResponseHandler.error(res, e.message, e.errorCode || e.code || 'ERROR', e.statusCode || 500, e);
     }
   },
   async getById(req, res) {
@@ -68,7 +68,7 @@ const codingRules = {
       ResponseHandler.success(res, await CodeGeneratorService.getRuleById(req.params.id));
     } catch (e) {
       logger.error('获取编码规则详情失败:', e);
-      ResponseHandler.error(res, e.message);
+      ResponseHandler.error(res, e.message, e.errorCode || e.code || 'ERROR', e.statusCode || 500, e);
     }
   },
   async create(req, res) {
@@ -102,7 +102,7 @@ const codingRules = {
       });
     } catch (e) {
       logger.error('预览编码失败:', e);
-      ResponseHandler.error(res, e.message);
+      ResponseHandler.error(res, e.message, e.errorCode || e.code || 'ERROR', e.statusCode || 500, e);
     }
   },
   async resetSequence(req, res) {
@@ -135,7 +135,7 @@ const codingRules = {
       ResponseHandler.success(res, await CodeGeneratorService.getSequences(req.params.type));
     } catch (e) {
       logger.error('获取编码序列失败:', e);
-      ResponseHandler.error(res, e.message);
+      ResponseHandler.error(res, e.message, e.errorCode || e.code || 'ERROR', e.statusCode || 500, e);
     }
   },
 };
@@ -259,7 +259,7 @@ const docLinks = {
       ResponseHandler.success(res, DocumentLinkService.getTypeLabels());
     } catch (e) {
       logger.error('获取单据类型标签失败:', e);
-      ResponseHandler.error(res, e.message);
+      ResponseHandler.error(res, e.message, e.errorCode || e.code || 'ERROR', e.statusCode || 500, e);
     }
   },
 };
@@ -284,8 +284,8 @@ const exchangeRates = {
     try {
       // HTTP query camel → service snake
       const q = mapKeysToSnake(req.query || {});
-      const { rows, total, page, pageSize } = await ExchangeRateService.getList(q);
-      ResponseHandler.paginated(res, rows, total, page, pageSize);
+      const { rows, total, page, pageSize, stats } = await ExchangeRateService.getList(q);
+      ResponseHandler.paginated(res, rows, total, page, pageSize, '获取成功', { stats });
     } catch (e) {
       logger.error('获取汇率列表失败:', e);
       exchangeRateError(res, e);
@@ -377,7 +377,7 @@ const performance = {
       ResponseHandler.paginated(res, rows, total, pagination.page, pagination.pageSize);
     } catch (e) {
       logger.error('获取绩效指标失败:', e);
-      ResponseHandler.error(res, e.message);
+      ResponseHandler.error(res, e.message, e.errorCode || e.code || 'ERROR', e.statusCode || 500, e);
     }
   },
   async createIndicator(req, res) {
@@ -442,7 +442,7 @@ const performance = {
       ResponseHandler.success(res, null, '已删除');
     } catch (e) {
       logger.error('删除绩效指标失败:', e);
-      ResponseHandler.error(res, e.message);
+      ResponseHandler.error(res, e.message, e.errorCode || e.code || 'ERROR', e.statusCode || 500, e);
     }
   },
   // 考核周期
@@ -454,7 +454,7 @@ const performance = {
       ResponseHandler.success(res, rows);
     } catch (e) {
       logger.error('获取考核周期失败:', e);
-      ResponseHandler.error(res, e.message);
+      ResponseHandler.error(res, e.message, e.errorCode || e.code || 'ERROR', e.statusCode || 500, e);
     }
   },
   async createPeriod(req, res) {
@@ -558,7 +558,7 @@ const performance = {
       ResponseHandler.paginated(res, rows, total, pagination.page, pagination.pageSize);
     } catch (e) {
       logger.error('获取绩效评估列表失败:', e);
-      ResponseHandler.error(res, e.message);
+      ResponseHandler.error(res, e.message, e.errorCode || e.code || 'ERROR', e.statusCode || 500, e);
     }
   },
   async getEvaluationById(req, res) {
@@ -578,7 +578,7 @@ const performance = {
       ResponseHandler.success(res, ev);
     } catch (e) {
       logger.error('获取绩效评估详情失败:', e);
-      ResponseHandler.error(res, e.message);
+      ResponseHandler.error(res, e.message, e.errorCode || e.code || 'ERROR', e.statusCode || 500, e);
     }
   },
   async createEvaluation(req, res) {
@@ -1066,7 +1066,7 @@ const ecn = {
       ResponseHandler.paginated(res, rows, total, pagination.page, pagination.pageSize);
     } catch (e) {
       logger.error('获取ECN列表失败:', e);
-      ResponseHandler.error(res, e.message);
+      ResponseHandler.error(res, e.message, e.errorCode || e.code || 'ERROR', e.statusCode || 500, e);
     }
   },
   async getById(req, res) {
@@ -1079,19 +1079,28 @@ const ecn = {
       if (!canAccessDepartment(req, order.department_id))
         return ResponseHandler.forbidden(res, '无权访问该ECN');
       const [items] = await pool.query(
-        'SELECT id, ecn_id, change_type, material_id, material_code, material_name, bom_id, field_name, old_value, new_value, remark FROM ecn_order_items WHERE ecn_id = ?',
+        `SELECT i.id, i.ecn_id, i.change_type, i.material_id, i.material_code, i.material_name,
+                i.bom_id, i.field_name, i.old_value, i.new_value, i.remark,
+                CASE
+                  WHEN b.id IS NOT NULL THEN CONCAT_WS(' ', NULLIF(CONCAT(COALESCE(p.code, ''), IF(p.name IS NOT NULL, CONCAT(' ', p.name), '')), ''), b.version)
+                  ELSE NULL
+                END AS bom_label
+         FROM ecn_order_items i
+         LEFT JOIN boms b ON b.id = i.bom_id
+         LEFT JOIN materials p ON p.id = b.product_id
+         WHERE i.ecn_id = ?`,
         [order.id]
       );
       order.items = items;
       ResponseHandler.success(res, order);
     } catch (e) {
       logger.error('获取ECN详情失败:', e);
-      ResponseHandler.error(res, e.message);
+      ResponseHandler.error(res, e.message, e.errorCode || e.code || 'ERROR', e.statusCode || 500, e);
     }
   },
   async create(req, res) {
     try {
-      const d = req.body;
+      const d = _toSnake(req.body || {});
       const validationError = validateEcnPayload(d);
       if (validationError)
         return ResponseHandler.error(res, validationError, 'VALIDATION_ERROR', 400);
@@ -1338,7 +1347,7 @@ const ecn = {
     }
   },
   async update(req, res) {
-    const d = req.body;
+    const d = _toSnake(req.body || {});
     const validationError = validateEcnPayload(d);
     if (validationError)
       return ResponseHandler.error(res, validationError, 'VALIDATION_ERROR', 400);
@@ -1457,7 +1466,7 @@ const ecn = {
     } catch (e) {
       await conn.rollback();
       logger.error('删除ECN失败:', e);
-      ResponseHandler.error(res, e.message);
+      ResponseHandler.error(res, e.message, e.errorCode || e.code || 'ERROR', e.statusCode || 500, e);
     } finally {
       conn.release();
     }
@@ -1693,6 +1702,9 @@ async function applyEcnChanges(ecnId, userId, conn) {
     const BomExplosionService = require('../../services/BomExplosionService');
     for (const bomId of changedBomIds) await BomExplosionService.invalidateCache(bomId, conn);
   }
+  if (items.some((item) => item.change_type === 'material_modify')) {
+    await require('../../services/materialService').clearMaterialCaches?.();
+  }
   logger.info(`ECN#${ecnId}: 已应用 ${items.length} 条变更明细`);
 }
 
@@ -1700,20 +1712,26 @@ async function applyEcnChanges(ecnId, userId, conn) {
 const documents = {
   async getList(req, res) {
     try {
-      const keywordValue = scalarQueryValue(req.query?.keyword);
+      const keywordValue = scalarQueryValue(req.query?.keyword ?? req.query?.search);
       const categoryValue = scalarQueryValue(req.query?.category);
-      const businessTypeValue = scalarQueryValue(req.query?.business_type);
-      const businessIdValue = scalarQueryValue(req.query?.business_id);
+      const businessTypeValue = scalarQueryValue(
+        req.query?.business_type ?? req.query?.businessType
+      );
+      const businessIdValue = scalarQueryValue(req.query?.business_id ?? req.query?.businessId);
       const pageValue = scalarQueryValue(req.query?.page) ?? 1;
-      const pageSizeValue = scalarQueryValue(req.query?.pageSize) ?? 20;
+      const pageSizeValue = scalarQueryValue(req.query?.pageSize ?? req.query?.limit) ?? 20;
       if (
         [
           req.query?.keyword,
+          req.query?.search,
           req.query?.category,
           req.query?.business_type,
+          req.query?.businessType,
           req.query?.business_id,
+          req.query?.businessId,
           req.query?.page,
           req.query?.pageSize,
+          req.query?.limit,
         ].some(hasMultipleQueryValues)
       ) {
         return ResponseHandler.validationError(res, '查询参数不得重复提供');
@@ -1888,7 +1906,7 @@ const documents = {
       );
     } catch (e) {
       logger.error('获取文档列表失败:', e);
-      ResponseHandler.error(res, e.message);
+      ResponseHandler.error(res, e.message, e.errorCode || e.code || 'ERROR', e.statusCode || 500, e);
     }
   },
   async create(req, res) {
@@ -2091,7 +2109,7 @@ const documents = {
       ResponseHandler.success(res, null, '更新成功');
     } catch (e) {
       logger.error('更新文档失败:', e);
-      ResponseHandler.error(res, e.message);
+      ResponseHandler.error(res, e.message, e.errorCode || e.code || 'ERROR', e.statusCode || 500, e);
     }
   },
   async delete(req, res) {
@@ -2123,7 +2141,7 @@ const documents = {
       ResponseHandler.success(res, null, '已删除');
     } catch (e) {
       logger.error('删除文档失败:', e);
-      ResponseHandler.error(res, e.message);
+      ResponseHandler.error(res, e.message, e.errorCode || e.code || 'ERROR', e.statusCode || 500, e);
     }
   },
   async download(req, res) {
@@ -2170,7 +2188,7 @@ const documents = {
       });
     } catch (e) {
       logger.error('下载文档失败:', e);
-      ResponseHandler.error(res, e.message);
+      ResponseHandler.error(res, e.message, e.errorCode || e.code || 'ERROR', e.statusCode || 500, e);
     }
   },
 };
@@ -2185,7 +2203,7 @@ const alerts = {
       ResponseHandler.success(res, rows);
     } catch (e) {
       logger.error('获取业务告警失败:', e);
-      ResponseHandler.error(res, e.message);
+      ResponseHandler.error(res, e.message, e.errorCode || e.code || 'ERROR', e.statusCode || 500, e);
     }
   },
   async update(req, res) {
@@ -2241,7 +2259,7 @@ const alerts = {
       ResponseHandler.success(res, null, '更新成功');
     } catch (e) {
       logger.error('更新业务告警失败:', e);
-      ResponseHandler.error(res, e.message);
+      ResponseHandler.error(res, e.message, e.errorCode || e.code || 'ERROR', e.statusCode || 500, e);
     }
   },
 };

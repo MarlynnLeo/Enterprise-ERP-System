@@ -154,6 +154,14 @@ const qualityInspectionMap = {
       isFirstArticle: row.is_first_article != null ? Boolean(row.is_first_article) : null,
       isFullInspection: row.is_full_inspection != null ? Boolean(row.is_full_inspection) : null,
       isAql: row.is_aql != null ? Boolean(row.is_aql) : null,
+      ...(row.receipt_auto_created !== undefined
+        ? { receiptAutoCreated: Boolean(row.receipt_auto_created) }
+        : {}),
+      ...(row.receipt_id !== undefined ? { receiptId: row.receipt_id ?? null } : {}),
+      ...(row.receipt_no !== undefined ? { receiptNo: row.receipt_no ?? null } : {}),
+      ...(row.receipt_existed !== undefined
+        ? { receiptExisted: Boolean(row.receipt_existed) }
+        : {}),
       createdAt: formatDate(row.created_at),
       updatedAt: formatDate(row.updated_at),
     };

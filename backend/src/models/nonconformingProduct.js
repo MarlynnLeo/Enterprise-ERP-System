@@ -583,7 +583,7 @@ class NonconformingProduct {
       const actor = await resolveActorLabel(connection);
       await connection.query(
         `INSERT INTO nonconforming_product_actions (ncp_id, action_type, action_description, action_by)
-         VALUES (?, 'delete', ?, ?)`,
+         VALUES (?, 'close', ?, ?)`,
         [id, `Deleted NCP ${ncp.ncp_no}`, actor]
       );
       await softDelete(connection, 'nonconforming_products', 'id', id);

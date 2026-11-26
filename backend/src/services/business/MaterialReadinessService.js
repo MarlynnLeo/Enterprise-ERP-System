@@ -5,6 +5,7 @@
 
 const { pool } = require('../../config/db');
 const Precision = require('../../utils/precision');
+const BomExplosionService = require('../BomExplosionService');
 
 class MaterialReadinessService {
   /**
@@ -23,9 +24,9 @@ class MaterialReadinessService {
     }
     const task = tasks[0];
 
-    // 2. 获取产品的 BOM
+    // 2. 获取产品的已审核有效 BOM
     const [bomMasters] = await pool.query(
-      'SELECT id FROM bom_masters WHERE product_id = ? ORDER BY id DESC LIMIT 1',
+      'SELECT id FROM bom_masters WHERE product_id = ? AND deleted_at IS NULL AND (status = 1 OR approved_by IS NOT NULL) ORDER BY status DESC, id DESC LIMIT 1',
       [task.product_id]
     );
     if (bomMasters.length === 0) {
@@ -42,9 +43,10 @@ class MaterialReadinessService {
       };
     }
 
-    // 3. 获取 BOM 明细
-    const [bomDetails] = await pool.query(
-      `SELECT bd.id AS bom_detail_id, bd.material_id, bd.quantity AS unit_quantity,
+    // 3. 获取 BOM 明细（若存在多级子BOM或树形明细，自动递归展开叶子物料）
+    const [rawBomDetails] = await pool.query(
+      `SELECT bd.id AS bom_detail_id, bd.material_id, bd.parent_id, bd.has_sub_bom,
+              (bd.quantity / COALESCE(NULLIF(bd.base_quantity, 0), 1)) AS unit_quantity,
               m.code AS material_code, m.name AS material_name,
               u.name AS unit
        FROM bom_details bd
@@ -53,6 +55,28 @@ class MaterialReadinessService {
        WHERE bd.bom_id = ? ORDER BY bd.id`,
       [bomMasters[0].id]
     );
+
+    let bomDetails = rawBomDetails;
+    if (rawBomDetails.some((d) => Number(d.has_sub_bom) === 1 || d.parent_id)) {
+      const exploded = await BomExplosionService.explodeBom(
+        task.product_id,
+        bomMasters[0].id,
+        task.quantity,
+        true
+      );
+      if (exploded.length > 0) {
+        const leafRows = exploded.filter((item) => item.is_leaf !== false);
+        const sourceRows = leafRows.length > 0 ? leafRows : exploded;
+        bomDetails = sourceRows.map((item) => ({
+          bom_detail_id: item.bom_detail_id ?? null,
+          material_id: item.material_id,
+          unit_quantity: Number(item.quantity_per) || 0,
+          material_code: item.material_code,
+          material_name: item.material_name,
+          unit: item.unit_name,
+        }));
+      }
+    }
 
     if (bomDetails.length === 0) {
       return {
@@ -74,21 +98,32 @@ class MaterialReadinessService {
       const existing = requirements.get(key);
       if (existing) {
         existing.unit_quantity = Precision.add(existing.unit_quantity, item.unit_quantity);
-        existing.bom_detail_ids.push(item.bom_detail_id);
+        if (item.bom_detail_id != null) existing.bom_detail_ids.push(item.bom_detail_id);
       } else {
         requirements.set(key, {
           ...item,
           unit_quantity: Number(item.unit_quantity),
-          bom_detail_ids: [item.bom_detail_id],
+          bom_detail_ids: item.bom_detail_id != null ? [item.bom_detail_id] : [],
         });
       }
     }
     const materialIds = [...requirements.values()].map((item) => item.material_id);
+    const materialPh = materialIds.map(() => '?').join(',');
     const [stockRows] = await pool.query(
-      `SELECT material_id, SUM(quantity) AS available_qty
-       FROM inventory_stock_balances
-       WHERE material_id IN (${materialIds.map(() => '?').join(',')})
-       GROUP BY material_id`,
+      `SELECT isb.material_id,
+              GREATEST(
+                0,
+                SUM(isb.quantity) - COALESCE((
+                  SELECT SUM(ir.reserved_quantity)
+                    FROM inventory_reservations ir
+                   WHERE ir.material_id = isb.material_id
+                     AND ir.status = 'active'
+                ), 0)
+              ) AS available_qty
+       FROM inventory_stock_balances isb
+       WHERE isb.material_id IN (${materialPh})
+         AND isb.batch_number <> '__LOCATION_LOCK__'
+       GROUP BY isb.material_id`,
       materialIds
     );
 
@@ -97,9 +132,47 @@ class MaterialReadinessService {
       stockMap[s.material_id] = Math.max(0, Number(s.available_qty) || 0);
     });
 
+    // 4b. 扣除该生产任务已完成发料（并回补退料）的净已领用数量，避免已发料后重复报缺料
+    const [issuedRows] = await pool.query(
+      `SELECT movement.material_id, SUM(movement.signed_qty) AS net_issued_qty
+       FROM (
+         SELECT ioi.material_id,
+                GREATEST(0, COALESCE(NULLIF(ioi.actual_quantity, 0), ioi.quantity)) AS signed_qty
+         FROM inventory_outbound o
+         JOIN inventory_outbound_items ioi ON ioi.outbound_id = o.id
+         WHERE o.status IN ('completed', 'partial_completed')
+           AND o.deleted_at IS NULL
+           AND (o.production_task_id = ? OR (o.reference_type = 'production_task' AND o.reference_id = ?))
+           AND ioi.material_id IN (${materialPh})
+         UNION ALL
+         SELECT ii.material_id, -ii.quantity AS signed_qty
+         FROM inventory_inbound i
+         JOIN inventory_inbound_items ii ON ii.inbound_id = i.id
+         LEFT JOIN inventory_outbound source_outbound
+           ON i.reference_type IN ('outbound', 'outbound_supplement')
+          AND (source_outbound.id = i.reference_id
+            OR (i.reference_id IS NULL AND source_outbound.outbound_no = i.reference_no COLLATE utf8mb4_unicode_ci))
+         WHERE i.inbound_type = 'production_return'
+           AND COALESCE(i.is_deleted, 0) = 0 AND i.deleted_at IS NULL
+           AND i.status = 'completed'
+           AND ii.material_id IN (${materialPh})
+           AND ((i.reference_type = 'production_task' AND i.reference_id = ?)
+             OR (source_outbound.reference_type = 'production_task' AND source_outbound.reference_id = ?)
+             OR source_outbound.production_task_id = ?)
+       ) movement
+       GROUP BY movement.material_id`,
+      [task.id, task.id, ...materialIds, ...materialIds, task.id, task.id, task.id]
+    );
+    const issuedMap = {};
+    (issuedRows || []).forEach((r) => {
+      issuedMap[r.material_id] = Math.max(0, Number(r.net_issued_qty) || 0);
+    });
+
     // 5. 汇总结果
     const details = [...requirements.values()].map((item) => {
-      const requiredQty = Precision.mul(item.unit_quantity, task.quantity);
+      const grossRequiredQty = Precision.mul(item.unit_quantity, task.quantity);
+      const issuedQty = Math.min(grossRequiredQty, issuedMap[item.material_id] || 0);
+      const requiredQty = Math.max(0, Precision.sub(grossRequiredQty, issuedQty));
       const key = String(item.material_id);
       if (stockBudget && !stockBudget.has(key)) stockBudget.set(key, stockMap[key] || 0);
       const availableQty = stockBudget ? stockBudget.get(key) : stockMap[key] || 0;
@@ -113,6 +186,8 @@ class MaterialReadinessService {
         material_name: item.material_name,
         unit: item.unit,
         unit_quantity: Number(item.unit_quantity),
+        gross_required_qty: grossRequiredQty,
+        issued_qty: issuedQty,
         required_qty: requiredQty,
         available_qty: availableQty,
         shortage_qty: shortageQty,

@@ -174,8 +174,9 @@
 import { handleTableRowView } from '@/utils/tableRowView';
 import { formatLocalDate } from '@/utils/format';
 import { ref, onMounted, watch, nextTick } from 'vue';
+import { usePageRequestScope } from '@/composables/usePageRequestScope';
 import { useRouter } from 'vue-router';
-import Chart from '@/utils/chartCore';
+import { loadChartJS } from '@/utils/lazyCharts';
 import { financeApi } from '@/api';
 // 权限计算属性
 import { ArrowDown, ArrowUp, InfoFilled } from '@element-plus/icons-vue';
@@ -211,6 +212,20 @@ const { initChart, initAllCharts } = useCharts(chartRefs);
 // 银行账户数据
 const bankAccounts = ref([]);
 const financialMetrics = ref([]);
+let activeMonthCashFlowPromise = null;
+
+function fetchCurrentMonthCashFlow() {
+  if (!activeMonthCashFlowPromise) {
+    activeMonthCashFlowPromise = financeApi.getCashFlowStatistics({
+      startDate: getMonthStart(),
+      endDate: getMonthEnd(),
+    }).catch((error) => {
+      activeMonthCashFlowPromise = null;
+      throw error;
+    });
+  }
+  return activeMonthCashFlowPromise;
+}
 // 获取指标颜色类名
 function getMetricColorClass(metric) {
   if (metric.type === 'percentage') {
@@ -230,20 +245,17 @@ function getTrendIcon(direction) {
 // 加载财务数据
 async function loadFinanceData({ isCurrent }) {
   try {
-    // 并行获取多个数据源
+    activeMonthCashFlowPromise = null;
+    // 并行获取所有核心财务与银行数据源，消除串行等待
     const [financialStats, receivablesAging, payablesAging] = await Promise.allSettled([
-      financeApi.getCashFlowStatistics({
-        startDate: getMonthStart(),
-        endDate: getMonthEnd(),
-      }),
+      fetchCurrentMonthCashFlow(),
       financeApi.getReceivablesAging(),
       financeApi.getPayablesAging(),
+      loadBankAccounts(isCurrent),
     ]);
     const failed = [financialStats, receivablesAging, payablesAging].find(result => result.status === 'rejected');
     if (failed) throw failed.reason;
     // Only the current refresh may publish its auxiliary state.
-    if (!isCurrent()) return null;
-    await loadBankAccounts(isCurrent);
     if (!isCurrent()) return null;
     // 处理统计数据 - API返回格式: { success, data: { summary, byType, timeSeries } }
     let stats = getDefaultStatistics('finance');
@@ -400,10 +412,13 @@ async function initIncomeExpenseChart({ isCurrent }) {
   if (!chartRefs.incomeExpense?.value) return null;
   const canvas = chartRefs.incomeExpense.value;
   const ctx = canvas.getContext('2d');
-  // 从API获取真实的月度收支数据（根据时间范围动态获取）
+  // 趋势数据请求与 Chart.js 懒加载并行执行，消除串行阻塞
   const months =
     timeRange.value === 'year' ? new Date().getMonth() + 1 : parseInt(timeRange.value) || 12;
-  const { labels, incomeData, expenseData } = await getMonthlyTrendData(months);
+  const [{ labels, incomeData, expenseData }, Chart] = await Promise.all([
+    getMonthlyTrendData(months),
+    loadChartJS(),
+  ]);
   if (!isCurrent() || chartRefs.incomeExpense.value !== canvas) return null;
   const config = createBarChartConfig({
     yAxisTitle: '金额(元)',
@@ -440,16 +455,11 @@ async function initIncomeCategoryChart({ isCurrent }) {
   const ctx = canvas.getContext('2d');
   let labels = [];
   let categoryData = [];
+  const chartPromise = loadChartJS();
 
   try {
-    const now = new Date();
-    const startDate = new Date(now.getFullYear(), now.getMonth(), 1);
-    const endDate = new Date(now.getFullYear(), now.getMonth() + 1, 0);
-
-    const response = await financeApi.getCashFlowStatistics({
-      startDate: formatLocalDate(startDate),
-      endDate: formatLocalDate(endDate),
-    });
+    // 复用当月收支统计响应，避免同一页面周期内重复请求相同端点
+    const response = await fetchCurrentMonthCashFlow();
 
     const data = response.data || response;
     const byType = data.byType || [];
@@ -466,6 +476,7 @@ async function initIncomeCategoryChart({ isCurrent }) {
     console.error('获取交易分类数据失败:', error);
   }
 
+  const Chart = await chartPromise;
   if (!isCurrent() || chartRefs.incomeCategory.value !== canvas) return null;
   if (labels.length === 0) {
     labels = ['暂无数据'];
@@ -519,23 +530,30 @@ async function initIncomeCategoryChart({ isCurrent }) {
   return instance;
 }
 
-// 生命周期钩子
-onMounted(async () => {
-  try {
-    await loadData();
-  } catch (error) {
-    console.error('加载财务统计数据失败:', error);
-  }
-
-  try {
-    await nextTick();
-    await initAllCharts({
+usePageRequestScope({
+  onResume: () => {
+    activeMonthCashFlowPromise = null;
+    void loadData(false).catch(() => {});
+    void initAllCharts({
       incomeExpense: initIncomeExpenseChart,
       incomeCategory: initIncomeCategoryChart,
     });
-  } catch (error) {
+  },
+});
+
+// 生命周期钩子
+onMounted(async () => {
+  const statsTask = loadData().catch((error) => {
+    console.error('加载财务统计数据失败:', error);
+  });
+  await nextTick();
+  const chartsTask = initAllCharts({
+    incomeExpense: initIncomeExpenseChart,
+    incomeCategory: initIncomeCategoryChart,
+  }).catch((error) => {
     handleDashboardError(error, '财务仪表盘图表初始化失败');
-  }
+  });
+  await Promise.allSettled([statsTask, chartsTask]);
 });
 // 获取本月开始日期
 function getMonthStart() {

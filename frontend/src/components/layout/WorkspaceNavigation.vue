@@ -227,10 +227,13 @@ const filteredFavorites = computed(() => {
 // 精确判定常用项在当前路由中的高亮激活状态
 const isFavoriteActive = (path) => Boolean(path) && isRouteMatch(path, route.fullPath)
 
-// 从常用功能直接点击跳转：保持左侧常用面板不切走，右侧直接切换显示页面
+let pendingFavoritePath = null
+
+// 从常用功能直接点击跳转：仅在当前这次常用功能跳转期间保持左侧面板不切走
 const navigateFavorite = (path) => {
   if (!path) return
   isStayingInFavorites.value = true
+  pendingFavoritePath = path === route.fullPath ? null : path
   if (route.fullPath !== path) {
     emit('navigate', path)
   }
@@ -268,9 +271,19 @@ const openChain = computed(() => {
 })
 
 // 监听菜单树和路由变化
-watch([menus, () => route.fullPath], () => {
+watch([menus, () => route.fullPath], ([, currentFullPath], [, prevFullPath]) => {
   const focusedElement = document.activeElement
   const ownedFocus = navigationRoot.value?.contains(focusedElement)
+
+  const routeChanged = prevFullPath !== undefined && currentFullPath !== prevFullPath
+  const matchedFavoriteClick = Boolean(pendingFavoritePath) && isRouteMatch(pendingFavoritePath, currentFullPath)
+  if (matchedFavoriteClick) {
+    pendingFavoritePath = null
+  } else if (routeChanged && isStayingInFavorites.value) {
+    // 经顶部页签、菜单搜索或页内钻取切换路由时解除常用面板锁定，确保左侧高亮同步更新
+    pendingFavoritePath = null
+    isStayingInFavorites.value = false
+  }
 
   // 当用户处于常用功能面板下时，保持左侧模块不被路由强行切走，右边直接显示该业务页面
   if (isStayingInFavorites.value && dashboardMenu.value) {

@@ -107,8 +107,25 @@
       :before-close="done => { if (!saving) done() }"
     >
       <el-form :model="form" label-width="100px" :disabled="saving">
-        <el-form-item label="员工ID" required v-if="!editId">
-          <el-input v-model="form.userId" type="number" placeholder="输入员工用户ID" />
+        <el-form-item label="员工" required v-if="!editId">
+          <el-select
+            v-model="form.userId"
+            filterable
+            remote
+            clearable
+            reserve-keyword
+            placeholder="输入姓名/账号搜索员工"
+            :remote-method="searchEmployeeUsers"
+            :loading="searchingUsers"
+            class="w-full"
+          >
+            <el-option
+              v-for="user in userOptions"
+              :key="user.id"
+              :label="`${user.realName || user.username}${user.department ? ` (${user.department})` : ''}`"
+              :value="user.id"
+            />
+          </el-select>
         </el-form-item>
         <el-form-item label="技能名称" required>
           <el-input v-model="form.skillName" placeholder="如：SMT焊接、电装装配" />
@@ -162,11 +179,13 @@
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { getApiErrorMessage } from '@/utils/errorHandler'
-import { ref, onMounted, onBeforeUnmount, watch } from 'vue'
+import { ref, onMounted, onActivated, onBeforeUnmount, watch } from 'vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { Edit, Delete } from '@element-plus/icons-vue'
 import { employeeSkillApi } from '@/api/productionAssist'
+import { searchUserOptions } from '@/utils/optionLoaders'
+import { createDebouncedRemoteSearch } from '@/utils/debouncedSearch'
 import dayjs from 'dayjs'
 
 const viewMode = ref('list')
@@ -178,9 +197,26 @@ const pageSize = ref(getThemeDefaultPageSize(20))
 const total = ref(0)
 const tableData = ref([])
 const categories = ref([])
+const userOptions = ref([])
+const searchingUsers = ref(false)
 const formVis = ref(false)
 const editId = ref(null)
 const matrixData = ref({ employees: [], skills: [] })
+
+let userSearchSeq = 0
+const executeUserSearch = async (query = '') => {
+  const seq = ++userSearchSeq
+  searchingUsers.value = true
+  try {
+    const list = await searchUserOptions(String(query || '').trim(), { pageSize: 50 })
+    if (!disposed && seq === userSearchSeq) userOptions.value = list
+  } catch {
+    if (!disposed && seq === userSearchSeq) userOptions.value = []
+  } finally {
+    if (seq === userSearchSeq) searchingUsers.value = false
+  }
+}
+const searchEmployeeUsers = createDebouncedRemoteSearch(executeUserSearch)
 
 const filters = ref({ keyword: '', skillCategory: '', level: '' })
 
@@ -250,6 +286,7 @@ const openForm = (row) => {
   } else {
     editId.value = null
     form.value = { userId: '', skillName: '', skillCategory: '', level: 'beginner', certifiedDate: null, expiryDate: null, certificateNo: '', remark: '' }
+    if (!userOptions.value.length) void executeUserSearch('')
   }
   formVis.value = true
 }
@@ -258,7 +295,7 @@ const submitForm = async () => {
   if (saving.value) return
   if (!form.value.skillName?.trim()) return ElMessage.warning('请填写技能名称')
   if (!form.value.skillCategory?.trim()) return ElMessage.warning('请填写技能类别')
-  if (!editId.value && (!Number.isSafeInteger(Number(form.value.userId)) || Number(form.value.userId) <= 0)) return ElMessage.warning('请输入有效的员工用户ID')
+  if (!editId.value && (!Number.isSafeInteger(Number(form.value.userId)) || Number(form.value.userId) <= 0)) return ElMessage.warning('请选择员工')
   if (form.value.certifiedDate && form.value.expiryDate && form.value.expiryDate < form.value.certifiedDate) return ElMessage.warning('到期日期不能早于认证日期')
   saving.value = true
   try {
@@ -288,7 +325,13 @@ const handleDelete = async (id) => {
   finally { saving.value = false }
 }
 
-onMounted(() => { fetchData(); fetchCategories() })
+let activatedMounted = false
+onMounted(() => { activatedMounted = true; fetchData(); fetchCategories() })
+onActivated(() => {
+  if (!activatedMounted) return
+  fetchData()
+  if (viewMode.value === 'matrix') fetchMatrix()
+})
 const batchActions = [
   { key: 'delete', label: '删除', type: 'danger', permission: 'hr:skills:delete', execute: row => employeeSkillApi.delete(row.id) }
 ]

@@ -30,7 +30,7 @@
                 filterable
                 remote
                 reserve-keyword
-                :remote-method="searchProducts"
+                :remote-method="debouncedSearchProducts"
                 :loading="loadingProducts"
                 no-data-text="没有找到匹配的产品"
                 loading-text="搜索中..."
@@ -142,7 +142,7 @@
                   filterable
                   remote
                   reserve-keyword
-                  :remote-method="(query) => searchMaterialsForRow(query, scope.row)"
+                  :remote-method="(query) => debouncedSearchMaterialsForRow(query, scope.row)"
                   :loading="scope.row.loading || false"
                   @change="handleMaterialCodeChangeByRow($event, scope.row)"
                   no-data-text="没有找到匹配的物料"
@@ -392,6 +392,7 @@
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination';
 import { getThemeDefaultPageSize } from '@/utils/themePageSize';
 import { ref, reactive, computed, watch, nextTick, onBeforeUnmount } from 'vue';
+import { createDebouncedRemoteSearch } from '@/utils/debouncedSearch';
 import { Plus, Delete, InfoFilled, Search } from '@element-plus/icons-vue';
 import { ElMessage } from 'element-plus/es/components/message/index';
 import { ElImageViewer } from 'element-plus/es/components/image-viewer/index';
@@ -623,6 +624,7 @@ const searchProducts = async (query) => {
     productOptions.value = current ? [current] : productOptions.value;
   }
 };
+const debouncedSearchProducts = createDebouncedRemoteSearch(searchProducts);
 
 /** 根据已有 BOM 计算下一版本号 V1.1 → V1.2 */
 const calcNextVersion = (versions = []) => {
@@ -873,6 +875,7 @@ const removeSelectedDetails = () => {
 };
 const searchMaterialsForRow = async (query, row) => {
   if (editingLocked.value || !props.modelValue || !form.details.includes(row)) return;
+  const seq = (row._materialSearchSeq = (row._materialSearchSeq || 0) + 1);
   if (query) {
     row.loading = true;
     try {
@@ -881,17 +884,21 @@ const searchMaterialsForRow = async (query, row) => {
         page: 1,
         pageSize: 20,
       });
+      if (seq !== row._materialSearchSeq || !form.details.includes(row) || !props.modelValue) return;
       row.materialOptions = parseListData(res);
     } catch (error) {
-      console.error('搜索物料失败:', error);
-      row.materialOptions = [];
+      if (seq === row._materialSearchSeq) {
+        console.error('搜索物料失败:', error);
+        row.materialOptions = [];
+      }
     } finally {
-      row.loading = false;
+      if (seq === row._materialSearchSeq) row.loading = false;
     }
   } else {
     row.materialOptions = [];
   }
 };
+const debouncedSearchMaterialsForRow = createDebouncedRemoteSearch(searchMaterialsForRow);
 const clearMaterialRow = (row) => {
   row.materialCode = '';
   row.materialId = null;

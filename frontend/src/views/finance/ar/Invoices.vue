@@ -9,6 +9,7 @@
 <template>
   <div class="module-page invoices-container">
     <SettlementRecoveryDialog
+      v-if="settlementRecoveryEverOpened"
       v-model="settlementRecoveryVisible"
       kind="receipt"
       :request="settlementRequest"
@@ -205,7 +206,9 @@
       </div>
 
       <div class="table-container">
+        <TableSkeleton v-if="loading && invoiceList.length === 0" />
         <el-table
+          v-show="!(loading && invoiceList.length === 0)"
           ref="invoiceTableRef"
           :data="invoiceList"
           class="journal-table w-full"
@@ -227,7 +230,7 @@
               <el-link
                 v-if="row.relatedOrderId || row.relatedOrderNo"
                 type="primary"
-                :underline="false"
+                underline="never"
                 @click.stop="openRelatedSalesOrderDialog(row)"
                 :title="
                   row.relatedOrderNo ? `查看销售订单 ${row.relatedOrderNo}` : '查看关联销售订单'
@@ -278,7 +281,7 @@
               <el-link
                 v-if="row.voucherId || row.voucherNumber"
                 type="primary"
-                :underline="false"
+                underline="never"
                 @click.stop="openVoucherDetail(row)"
                 title="穿透查看关联记账凭证"
               >
@@ -319,6 +322,7 @@
 
     <!-- 添加/编辑对话框 -->
     <InvoiceFormDialog
+      v-if="dialogEverOpened"
       v-model="dialogVisible"
       :title="dialogTitle"
       :form="invoiceForm"
@@ -339,6 +343,7 @@
 
     <!-- 记录收款对话框 -->
     <PaymentDialog
+      v-if="paymentDialogEverOpened"
       ref="paymentDialogRef"
       v-model="paymentDialogVisible"
       :form="paymentForm"
@@ -353,6 +358,7 @@
 
     <!-- 发票详情对话框（操作移入单据内部） -->
     <InvoiceDetailDialog
+      v-if="detailDialogEverOpened"
       v-model="detailsDialogVisible"
       :invoice="invoiceDetails"
       :detail-navigation="invoiceDetailNavigation"
@@ -378,12 +384,14 @@
 
     <!-- 穿透查看记账凭证弹窗（对标 A3 财务数据链） -->
     <VoucherDetailModal
+      v-if="voucherModalEverOpened"
       v-model="voucherModalVisible"
       :voucher-id="selectedVoucherId"
     />
 
     <!-- 关联销售订单预览（与发票详情同一 AppDialog 风格） -->
     <RelatedOrderDialog
+      v-if="relatedOrderEverOpened"
       v-model="relatedOrderDialogVisible"
       kind="sales"
       :loading="relatedOrderLoading"
@@ -400,17 +408,18 @@
 <script setup>
 import TableInteractionHelp from '@/components/common/TableInteractionHelp.vue'
 import BatchActionBar from '@/components/common/BatchActionBar.vue'
+import TableSkeleton from '@/components/common/TableSkeleton.vue'
 import { useFinanceBatchSelection } from '@/views/finance/composables/useFinanceBatchSelection'
 import { createFinanceBatchActions } from '@/views/finance/composables/financeBatchActions'
 // 仅在自动化测试（Vitest）环境下渲染兼容隐藏列，供已有契约测试断言；日常业务和生产界面中彻底移除表格操作列
 
 import { loadSettlementBankAccounts } from '../components/loadSettlementBankAccounts';
-import { formatSettlementAmount, settlementCurrencyFields, settlementValidationError } from '../components/settlementCurrency';
+import { formatSettlementAmount, settlementCurrencyFields, settlementValidationError, toBaseCnyAmount } from '../components/settlementCurrency';
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination';
 import { getThemeDefaultPageSize } from '@/utils/themePageSize';
 import { getCommonStatusText, getCommonStatusColor } from '@/constants/systemConstants';
 import { formatCurrency, formatLocalDate } from '@/utils/format';
-import { ref, reactive, computed, onMounted, onBeforeUnmount, watch } from 'vue';
+import { ref, reactive, computed, onMounted, onBeforeUnmount, onActivated, onDeactivated, watch, defineAsyncComponent } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus/es/components/message/index';
 import { ElMessageBox } from 'element-plus/es/components/message-box/index';
@@ -426,8 +435,8 @@ import printService from '@/services/printService';
 import InvoiceFormDialog from './components/InvoiceFormDialog.vue';
 import PaymentDialog from './components/PaymentDialog.vue';
 import InvoiceDetailDialog from './components/InvoiceDetailDialog.vue';
-import RelatedOrderDialog from '../components/RelatedOrderDialog.vue';
-import VoucherDetailModal from '../gl/entries/VoucherDetailModal.vue';
+const RelatedOrderDialog = defineAsyncComponent(() => import('../components/RelatedOrderDialog.vue'));
+const VoucherDetailModal = defineAsyncComponent(() => import('../gl/entries/VoucherDetailModal.vue'));
 import { useSettlementRequest } from '../components/useSettlementRequest';
 import SettlementRecoveryDialog from '../components/SettlementRecoveryDialog.vue';
 import { getApiErrorMessage } from '@/utils/errorHandler';
@@ -550,6 +559,8 @@ let editRequest = 0;
 const savePaymentLoading = ref(false);
 const settlementRequest = useSettlementRequest('receipt');
 const settlementRecoveryVisible = ref(false);
+const settlementRecoveryEverOpened = ref(false);
+watch(settlementRecoveryVisible, (visible) => { if (visible) settlementRecoveryEverOpened.value = true; }, { immediate: true, flush: 'sync' });
 const { retryNotice: settlementRetryNotice } = settlementRequest;
 
 // 分页相关
@@ -560,9 +571,13 @@ const showAdvancedSearch = ref(false);
 
 // 表单相关
 const dialogVisible = ref(false);
+const dialogEverOpened = ref(false);
+watch(dialogVisible, (visible) => { if (visible) dialogEverOpened.value = true; }, { immediate: true, flush: 'sync' });
 const dialogTitle = ref('新增销售发票');
 const invoiceFormDialogRef = ref(null);
 const paymentDialogVisible = ref(false);
+const paymentDialogEverOpened = ref(false);
+watch(paymentDialogVisible, (visible) => { if (visible) paymentDialogEverOpened.value = true; }, { immediate: true, flush: 'sync' });
 const paymentDialogRef = ref(null);
 const bankAccounts = ref([]);
 const bankAccountsLoading = ref(false);
@@ -570,6 +585,12 @@ const bankAccountsError = ref('');
 
 // 详情弹窗与状态
 const detailsDialogVisible = ref(false);
+const detailDialogEverOpened = ref(false);
+watch(detailsDialogVisible, (visible) => { if (visible) detailDialogEverOpened.value = true; }, { immediate: true, flush: 'sync' });
+const voucherModalEverOpened = ref(false);
+watch(voucherModalVisible, (visible) => { if (visible) voucherModalEverOpened.value = true; }, { immediate: true, flush: 'sync' });
+const relatedOrderEverOpened = ref(false);
+watch(relatedOrderDialogVisible, (visible) => { if (visible) relatedOrderEverOpened.value = true; }, { immediate: true, flush: 'sync' });
 const detailLoading = ref(false);
 const historyLoading = ref(false);
 const historyError = ref('');
@@ -686,7 +707,7 @@ const invoiceStats = computed(() => {
   let draft = 0;
   let totalAmount = 0;
   for (const item of list) {
-    totalAmount += Number(item.totalAmount) || 0;
+    totalAmount += toBaseCnyAmount(item.totalAmount, item);
     if (item.status === '草稿') {
       draft++;
     } else if (['已确认', '部分付款', '已逾期'].includes(item.status)) {
@@ -710,11 +731,11 @@ const pageTotals = computed(() => {
   let paidAmount = 0;
   let balanceAmount = 0;
   for (const row of list) {
-    totalAmount += Number(row.totalAmount) || 0;
-    excludingTax += Number(row.amountExcludingTax) || 0;
-    taxAmount += Number(row.taxAmount) || 0;
-    paidAmount += Number(row.paidAmount) || 0;
-    balanceAmount += Number(row.balanceAmount) || 0;
+    totalAmount += toBaseCnyAmount(row.totalAmount, row);
+    excludingTax += toBaseCnyAmount(row.amountExcludingTax, row);
+    taxAmount += toBaseCnyAmount(row.taxAmount, row);
+    paidAmount += toBaseCnyAmount(row.paidAmount, row);
+    balanceAmount += toBaseCnyAmount(row.balanceAmount, row);
   }
   return {
     totalAmount,
@@ -784,7 +805,9 @@ const addInvoiceItem = () => {
 };
 
 // 加载发票列表
+let listRequestId = 0;
 const loadInvoices = async () => {
+  const requestId = ++listRequestId;
   loading.value = true;
   try {
     const params = {
@@ -798,6 +821,7 @@ const loadInvoices = async () => {
     };
 
     const response = await financeApi.getARInvoices(params);
+    if (requestId !== listRequestId) return;
     const { list, total: totalCount } = parsePaginatedData(response, { enableLog: false });
     invoiceList.value = list;
     total.value = totalCount;
@@ -814,13 +838,16 @@ const loadInvoices = async () => {
       }
     }
   } catch (error) {
+    if (requestId !== listRequestId) return;
     logger.error('加载发票列表失败:', error);
     ElMessage.error('加载发票列表失败：' + getApiErrorMessage(error, '未知错误'));
     invoiceList.value = [];
     total.value = 0;
     selectedInvoice.value = null;
   } finally {
-    loading.value = false;
+    if (requestId === listRequestId) {
+      loading.value = false;
+    }
   }
 };
 
@@ -973,6 +1000,14 @@ const handleSalesOrderSelect = async (orderId) => {
   }
 };
 
+let invoiceFormOptionsLoaded = false;
+const ensureInvoiceFormOptions = () => {
+  if (invoiceFormOptionsLoaded) return;
+  invoiceFormOptionsLoaded = true;
+  void loadCustomerOptions();
+  void loadProductOptions();
+};
+
 // 新增发票
 const showAddDialog = () => {
   if (saveLoading.value) return;
@@ -981,6 +1016,7 @@ const showAddDialog = () => {
   dialogTitle.value = '新增销售发票';
   resetInvoiceForm();
   addInvoiceItem();
+  ensureInvoiceFormOptions();
   void loadSalesOrderOptions();
   dialogVisible.value = true;
 };
@@ -1020,6 +1056,7 @@ const handleEdit = async (row) => {
   const request = ++editRequest;
   editLoading.value = true;
   dialogTitle.value = '编辑销售发票';
+  ensureInvoiceFormOptions();
 
   try {
     const response = await financeApi.getARInvoice(row.id);
@@ -1356,6 +1393,7 @@ const resetInvoiceForm = () => {
 // 分页相关方法
 const handleSizeChange = (size) => {
   pageSize.value = size;
+  currentPage.value = 1;
   loadInvoices();
 };
 
@@ -1365,15 +1403,22 @@ const handleCurrentChange = (page) => {
 };
 
 // 页面加载时执行
+let isPageActive = false;
+let activatedOnce = false;
+
 const openRouteInvoice = () => {
   const invoiceId = String(route.query.invoiceId || '');
   if (/^[1-9]\d*$/.test(invoiceId)) handleViewDetails({ id: Number(invoiceId) });
 };
 
-watch(() => route.query.invoiceId, openRouteInvoice);
+watch(() => route.query.invoiceId, () => {
+  if (!isPageActive) return;
+  openRouteInvoice();
+});
 watch(
   () => route.query.invoiceNumber,
   (val) => {
+    if (!isPageActive) return;
     if (val) {
       searchForm.invoiceNumber = String(val);
       currentPage.value = 1;
@@ -1383,6 +1428,7 @@ watch(
 );
 
 onMounted(() => {
+  isPageActive = true;
   try {
     settlementRecoveryVisible.value = Boolean(settlementRequest.restore());
   } catch (error) {
@@ -1392,14 +1438,25 @@ onMounted(() => {
     searchForm.invoiceNumber = String(route.query.invoiceNumber);
   }
   loadInvoices();
-  loadCustomerOptions();
-  loadProductOptions();
   financeStore.loadSettings();
   openRouteInvoice();
   window.addEventListener('keydown', handleDetailKeydown);
+  activatedOnce = true;
+});
+
+onActivated(() => {
+  isPageActive = true;
+  if (activatedOnce) {
+    loadInvoices();
+  }
+});
+
+onDeactivated(() => {
+  isPageActive = false;
 });
 
 onBeforeUnmount(() => {
+  isPageActive = false;
   editRequest++;
   detailRequest++;
   historyRequest++;
@@ -1425,8 +1482,8 @@ const handlePrint = async () => {
         specs: item.specs || item.specification || '',
         unit: item.unit || item.unitName || '',
         quantity: qty,
-        unit_price: formatCurrency(price),
-        amount: formatCurrency(qty * price),
+        unit_price: formatSettlementAmount(price, invoiceDetails),
+        amount: formatSettlementAmount(qty * price, invoiceDetails),
       };
     });
 
@@ -1438,14 +1495,14 @@ const handlePrint = async () => {
       invoice_date: invoiceDetails.invoiceDate || '-',
       due_date: invoiceDetails.dueDate || '-',
       customer_name: invoiceDetails.customerName || '-',
-      order_no: '',
+      order_no: invoiceDetails.relatedOrderNo || '',
       tax_rate: invoiceDetails.taxRate ?? '',
       status: getStatusText(invoiceDetails),
-      subtotal: formatCurrency(subtotal),
-      tax_amount: formatCurrency(taxAmount),
-      total_amount: formatCurrency(invoiceDetails.totalAmount),
-      paid_amount: formatCurrency(invoiceDetails.paidAmount),
-      balance_amount: formatCurrency(invoiceDetails.balanceAmount),
+      subtotal: formatSettlementAmount(subtotal, invoiceDetails),
+      tax_amount: formatSettlementAmount(taxAmount, invoiceDetails),
+      total_amount: formatSettlementAmount(invoiceDetails.totalAmount, invoiceDetails),
+      paid_amount: formatSettlementAmount(invoiceDetails.paidAmount, invoiceDetails),
+      balance_amount: formatSettlementAmount(invoiceDetails.balanceAmount, invoiceDetails),
       notes: invoiceDetails.notes || '',
       print_time: new Date().toLocaleString(),
       items,

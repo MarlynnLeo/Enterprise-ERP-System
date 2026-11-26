@@ -11,6 +11,7 @@ const pool = db.pool;
 const QualityIntegrationService = require('../../../services/business/QualityIntegrationService');
 const businessConfig = require('../../../config/businessConfig');
 const { parsePagination, appendPaginationSQL } = require('../../../utils/safePagination');
+const { currentDateString } = require('../../../utils/dateUtils');
 
 // 从统一配置获取状态常量
 const STATUS = {
@@ -463,7 +464,7 @@ const completeTask = async (req, res) => {
       `UPDATE rework_tasks
        SET actual_date = ?, rework_cost = ?, status = 'completed', progress = 100, updated_at = CURRENT_TIMESTAMP
        WHERE id = ?`,
-      [actual_date || new Date().toISOString().slice(0, 10), effectiveCost, id]
+      [actual_date || currentDateString(), effectiveCost, id]
     );
 
     await QualityIntegrationService.recordQualityCost(
@@ -555,7 +556,7 @@ const updateStatus = async (req, res) => {
       // 更新状态为已完成
       await connection.query(
         `UPDATE rework_tasks SET status = ?, progress = 100, actual_date = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-        ['completed', new Date().toISOString().slice(0, 10), id]
+        ['completed', currentDateString(), id]
       );
 
       await QualityIntegrationService.recordQualityCost(
@@ -704,7 +705,7 @@ const updateProgress = async (req, res) => {
         `UPDATE rework_tasks
          SET status = ?, actual_date = ?, updated_at = CURRENT_TIMESTAMP
          WHERE id = ?`,
-        [STATUS.REWORK.COMPLETED, new Date().toISOString().slice(0, 10), id]
+        [STATUS.REWORK.COMPLETED, currentDateString(), id]
       );
 
       const taskObj = checkResult[0];

@@ -1,3 +1,4 @@
+const { currentDateString } = require('../../../utils/dateUtils');
 const { logger } = require('../../../utils/logger');
 const { ResponseHandler } = require('../../../utils/responseHandler');
 const db = require('../../../config/db');
@@ -78,7 +79,7 @@ const parsePositiveNumber = (value) => {
 };
 
 const buildRequestNo = (prefix) => {
-  const date = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+  const date = currentDateString().replace(/-/g, '');
   const seed = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`.toUpperCase();
   return `${prefix}${date}${seed}`;
 };
@@ -122,12 +123,13 @@ const tryStartRequestWorkflow = async ({
 // ========== W-06 + S-05: 员工列表添加分页 + 显式列名 ==========
 const getEmployees = async (req, res) => {
   try {
-    const { keyword, status } = req.query;
+    const keyword = req.query.keyword ?? req.query.search;
+    const { status } = req.query;
     const result = await HrService.getEmployees({
       keyword,
       status,
       page: req.query.page,
-      pageSize: req.query.pageSize,
+      pageSize: req.query.pageSize ?? req.query.limit,
       req,
     });
     return ResponseHandler.paginated(res, result.rows, result.total, result.page, result.pageSize);
@@ -141,6 +143,7 @@ const createEmployee = async (req, res) => {
   try {
     // HTTP camel → DB snake
     const data = employeeInput(req.body, { create: true });
+    const canEditSalary = await HrService.hasSalaryPermission(req);
     const insertData = {
       employee_no: data.employee_no,
       name: data.name,
@@ -148,14 +151,14 @@ const createEmployee = async (req, res) => {
       department_id: data.department_id || null,
       user_id: data.user_id || null,
       join_date: data.join_date || null,
-      base_salary: data.base_salary || 0,
-      split_base_salary: data.split_base_salary || 0,
+      base_salary: canEditSalary ? (data.base_salary || 0) : 0,
+      split_base_salary: canEditSalary ? (data.split_base_salary || 0) : 0,
       insurance_type: data.insurance_type || '有社有公',
       employment_status: data.employment_status || 'active',
-      position_allowance: data.position_allowance ?? 0,
-      housing_allowance: data.housing_allowance ?? 0,
-      meal_allowance: data.meal_allowance ?? 0,
-      overtime_rate: data.overtime_rate ?? 0,
+      position_allowance: canEditSalary ? (data.position_allowance ?? 0) : 0,
+      housing_allowance: canEditSalary ? (data.housing_allowance ?? 0) : 0,
+      meal_allowance: canEditSalary ? (data.meal_allowance ?? 0) : 0,
+      overtime_rate: canEditSalary ? (data.overtime_rate ?? 0) : 0,
     };
 
     const [result] = await pool.query('INSERT INTO hr_employees SET ?', [insertData]);
@@ -183,6 +186,8 @@ const updateEmployee = async (req, res) => {
     }
     const data = employeeInput(req.body);
 
+    const canEditSalary = await HrService.hasSalaryPermission(req);
+    const salaryFieldSet = new Set(HrService.EMPLOYEE_SALARY_FIELDS || []);
     const allowedFields = [
       'name',
       'department_id',
@@ -201,6 +206,7 @@ const updateEmployee = async (req, res) => {
     ];
     const updateData = {};
     for (const field of allowedFields) {
+      if (!canEditSalary && salaryFieldSet.has(field)) continue;
       if (data[field] !== undefined) updateData[field] = data[field];
     }
 

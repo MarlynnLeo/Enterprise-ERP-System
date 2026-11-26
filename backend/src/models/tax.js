@@ -544,7 +544,7 @@ const taxModel = {
    */
   getTaxReturns: async (filters = {}) => {
     try {
-      const { return_type, status, year, limit = 50, offset = 0 } = filters;
+      const { return_type, status, year, startDate, endDate, limit = 50, offset = 0 } = filters;
 
       let query = `
         SELECT
@@ -570,6 +570,15 @@ const taxModel = {
       if (year) {
         query += ' AND tr.return_period LIKE ?';
         params.push(`${year}%`);
+      } else {
+        if (startDate) {
+          query += ' AND tr.return_period >= ?';
+          params.push(String(startDate).slice(0, 7));
+        }
+        if (endDate) {
+          query += ' AND tr.return_period <= ?';
+          params.push(String(endDate).slice(0, 7));
+        }
       }
 
       // 注意：LIMIT 和 OFFSET 不能使用参数绑定，必须直接嵌入 SQL

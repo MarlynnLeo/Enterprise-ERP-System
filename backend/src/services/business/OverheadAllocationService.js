@@ -177,6 +177,117 @@ class OverheadAllocationService {
   }
 
   /**
+   * 一次性加载指定生效日期下所有有效制造费用分摊规则（供批量计算消除 N+1 查询）
+   */
+  static async loadActiveConfigsForDate(date = null, executor = db.pool) {
+    const calcDate = toLocalDateString(date || currentDateString());
+    const [configs] = await executor.execute(
+      `SELECT id, name, allocation_base, rate, cost_center_id, product_id, product_category, effective_date, expiry_date, priority, is_active
+         FROM overhead_allocation_config
+        WHERE is_active = 1
+          AND deleted_at IS NULL
+          AND effective_date <= ?
+          AND (expiry_date IS NULL OR expiry_date >= ?)
+        ORDER BY priority DESC, effective_date DESC`,
+      [calcDate, calcDate]
+    );
+    return configs || [];
+  }
+
+  /**
+   * 从已预加载规则集中按精确优先级选择并计算制造费用（零 SQL 查询）
+   */
+  static calculateOverheadFromConfigs(configs, params = {}) {
+    const candidates = [];
+    for (let idx = 0; idx < (configs || []).length; idx++) {
+      const cfg = configs[idx];
+      const costCenterOk = params.costCenterId
+        ? cfg.cost_center_id == null || Number(cfg.cost_center_id) === Number(params.costCenterId)
+        : cfg.cost_center_id == null;
+      const productIdOk = params.productId
+        ? cfg.product_id == null || Number(cfg.product_id) === Number(params.productId)
+        : cfg.product_id == null;
+      const productCategoryOk = params.productCategory
+        ? cfg.product_category == null || cfg.product_category === params.productCategory
+        : cfg.product_category == null;
+      if (costCenterOk && productIdOk && productCategoryOk) {
+        candidates.push({ cfg, idx });
+      }
+    }
+
+    if (candidates.length === 0) {
+      throw new BusinessError(
+        '系统未找到适用于当前条件（成本中心、产品大类）的制造费用分摊配置',
+        { route: '/finance/cost/settings', buttonText: '配置分摊费率' }
+      );
+    }
+
+    candidates.sort((a, b) => {
+      const pDiff = (a.cfg.product_id == null ? 1 : 0) - (b.cfg.product_id == null ? 1 : 0);
+      if (pDiff !== 0) return pDiff;
+      const cDiff =
+        (a.cfg.product_category == null ? 1 : 0) - (b.cfg.product_category == null ? 1 : 0);
+      if (cDiff !== 0) return cDiff;
+      const prioDiff = Number(b.cfg.priority || 0) - Number(a.cfg.priority || 0);
+      if (prioDiff !== 0) return prioDiff;
+      const ccDiff =
+        (a.cfg.cost_center_id == null ? 1 : 0) - (b.cfg.cost_center_id == null ? 1 : 0);
+      if (ccDiff !== 0) return ccDiff;
+      return a.idx - b.idx;
+    });
+
+    return OverheadAllocationService.applyAllocationConfig(candidates[0].cfg, params);
+  }
+
+  static applyAllocationConfig(config, params = {}) {
+    const rawRate = parseFloat(config.rate);
+    if (!Number.isFinite(rawRate) || rawRate < 0) {
+      throw new BusinessError(`制造费用分摊配置费率无效: ${config.rate}`, {
+        route: '/finance/cost/settings',
+        buttonText: '检查分摊费率',
+      });
+    }
+    const normalizeRatioRate = (rateValue) =>
+      rateValue > 1 ? Precision.div(rateValue, 100) : rateValue;
+    let effectiveRate = rawRate;
+    let overhead;
+
+    switch (config.allocation_base) {
+      case 'labor_cost':
+        effectiveRate = normalizeRatioRate(rawRate);
+        overhead = Precision.mul(params.laborCost || 0, effectiveRate);
+        break;
+      case 'labor_hours':
+        overhead = Precision.mul(params.laborHours || 0, rawRate);
+        break;
+      case 'machine_hours':
+        overhead = Precision.mul(params.machineHours || 0, rawRate);
+        break;
+      case 'quantity':
+        overhead = Precision.mul(params.quantity || 0, rawRate);
+        break;
+      case 'material_cost':
+        effectiveRate = normalizeRatioRate(rawRate);
+        overhead = Precision.mul(params.materialCost || 0, effectiveRate);
+        break;
+      default:
+        throw new BusinessError(`遇到未受支持的费用分摊计算基准: ${config.allocation_base}`, {
+          route: '/finance/cost/settings',
+          buttonText: '修改基准设定',
+        });
+    }
+
+    return {
+      overhead: Precision.round2(overhead),
+      allocation_base: config.allocation_base,
+      rate: rawRate,
+      effective_rate: effectiveRate,
+      config_id: config.id,
+      config_name: config.name,
+    };
+  }
+
+  /**
    * 计算制造费用（多分摊基础）
    * @param {Object} params - 计算参数
    * @param {number} params.costCenterId - 成本中心ID
@@ -241,60 +352,13 @@ class OverheadAllocationService {
         );
       }
 
-      const config = configs[0];
-      const rawRate = parseFloat(config.rate);
-      if (!Number.isFinite(rawRate) || rawRate < 0) {
-        throw new BusinessError(`制造费用分摊配置费率无效: ${config.rate}`, {
-          route: '/finance/cost/settings',
-          buttonText: '检查分摊费率',
-        });
-      }
-      const normalizeRatioRate = (rateValue) =>
-        rateValue > 1 ? Precision.div(rateValue, 100) : rateValue;
-      let effectiveRate = rawRate;
-      let overhead = 0;
-
-      // 2. 根据分摊基础计算费用（比例类基准兼容百分数如 15 => 0.15 与小数如 0.5 => 0.5）
-      switch (config.allocation_base) {
-        case 'labor_cost':
-          effectiveRate = normalizeRatioRate(rawRate);
-          overhead = Precision.mul(params.laborCost || 0, effectiveRate);
-          break;
-        case 'labor_hours':
-          overhead = Precision.mul(params.laborHours || 0, rawRate);
-          break;
-        case 'machine_hours':
-          overhead = Precision.mul(params.machineHours || 0, rawRate);
-          break;
-        case 'quantity':
-          overhead = Precision.mul(params.quantity || 0, rawRate);
-          break;
-        case 'material_cost':
-          effectiveRate = normalizeRatioRate(rawRate);
-          overhead = Precision.mul(params.materialCost || 0, effectiveRate);
-          break;
-        default:
-          throw new BusinessError(`遇到未受支持的费用分摊计算基准: ${config.allocation_base}`, {
-            route: '/finance/cost/settings',
-            buttonText: '修改基准设定',
-          });
-      }
-
-      // 保留2位小数
-      overhead = Precision.round2(overhead);
+      const calculated = OverheadAllocationService.applyAllocationConfig(configs[0], params);
 
       logger.info(
-        `[OverheadAllocation] 计算制造费用: base=${config.allocation_base}, rate=${config.rate}, effectiveRate=${effectiveRate}, result=${overhead}`
+        `[OverheadAllocation] 计算制造费用: base=${calculated.allocation_base}, rate=${calculated.rate}, effectiveRate=${calculated.effective_rate}, result=${calculated.overhead}`
       );
 
-      return {
-        overhead,
-        allocation_base: config.allocation_base,
-        rate: rawRate,
-        effective_rate: effectiveRate,
-        config_id: config.id,
-        config_name: config.name,
-      };
+      return calculated;
     } catch (error) {
       logger.error('[OverheadAllocation] 计算制造费用失败:', error);
       throw error;

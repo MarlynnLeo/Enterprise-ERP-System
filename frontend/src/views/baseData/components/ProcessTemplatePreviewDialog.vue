@@ -14,27 +14,29 @@
   >
     <!-- Word文档预览 -->
     <VueOfficeDocx
-      v-if="fileType === '.docx' || fileType === '.doc'"
-      :src="fileUrl"
+      v-if="(fileType === '.docx' || fileType === '.doc') && previewObjectUrl"
+      :src="previewObjectUrl"
       class="preview-fill"
       @error="handleDocError"
     />
 
     <!-- Excel文档预览 -->
     <VueOfficeExcel
-      v-else-if="fileType === '.xlsx' || fileType === '.xls'"
-      :src="fileUrl"
+      v-else-if="(fileType === '.xlsx' || fileType === '.xls') && previewObjectUrl"
+      :src="previewObjectUrl"
       class="preview-fill"
       @error="handleDocError"
     />
 
-    <!-- 其他文件类型使用iframe -->
-    <iframe
-      v-else
-      :src="fileUrl"
-      class="preview-iframe"
-      frameborder="0"
-    ></iframe>
+    <!-- 图片直接安全预览（避免 iframe 触及 CSP frame-src 'none'） -->
+    <div v-else-if="isImageType && previewObjectUrl" class="preview-image-box">
+      <el-image :src="previewObjectUrl" fit="contain" />
+    </div>
+
+    <!-- 其它文件类型（如 PDF）提示通过受控下载接口查看，避免被 CSP frame-src 'none' 拦截 -->
+    <div v-else class="preview-fallback">
+      <el-empty :description="previewLoading ? '正在加载附件预览...' : '该文件格式需下载到本地查看，请点击下方“下载文件”按钮'" />
+    </div>
 
     <template #footer>
       <el-button @click="visible = false">关闭</el-button>
@@ -45,9 +47,10 @@
 
 <script setup>
 import { getApiErrorMessage } from '@/utils/errorHandler'
-import { defineAsyncComponent, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { commonApi } from '@/api'
+import { buildResourceUrl } from '@/config/app'
 import '@vue-office/docx/lib/v3/index.css'
 import '@vue-office/excel/lib/v3/index.css'
 
@@ -63,22 +66,87 @@ const emit = defineEmits(['update:modelValue'])
 
 const visible = ref(false)
 const fileUrl = ref('')
+const controlledDownloadUrl = ref('')
+const previewObjectUrl = ref('')
+const previewLoading = ref(false)
 const fileName = ref('')
 const fileType = ref('')
+let previewRequest = 0
 
-watch(() => props.modelValue, (val) => { visible.value = val })
+const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.svg', '.avif'])
+const isImageType = computed(() => IMAGE_EXTENSIONS.has(fileType.value))
+
+const revokePreviewUrl = () => {
+  if (previewObjectUrl.value) {
+    window.URL.revokeObjectURL(previewObjectUrl.value)
+    previewObjectUrl.value = ''
+  }
+}
+
+const toControlledDownloadPath = (rawUrl) => {
+  const trimmed = String(rawUrl || '').trim()
+  if (!trimmed) return ''
+  if (trimmed.startsWith('/api/base-data/download-file?filePath=')) return trimmed
+  if (trimmed.startsWith('/uploads/')) {
+    return `/api/base-data/download-file?filePath=${encodeURIComponent(trimmed)}`
+  }
+  return buildResourceUrl(trimmed)
+}
+
+const loadPreviewBlob = async () => {
+  revokePreviewUrl()
+  const target = controlledDownloadUrl.value
+  if (!props.modelValue || !target) return
+  if (!target.startsWith('/api/base-data/download-file?filePath=')) return
+  const ext = fileType.value
+  if (!['.docx', '.doc', '.xlsx', '.xls'].includes(ext) && !IMAGE_EXTENSIONS.has(ext)) return
+  const token = ++previewRequest
+  previewLoading.value = true
+  try {
+    const response = await commonApi.downloadResource(target)
+    if (token !== previewRequest || !props.modelValue) return
+    previewObjectUrl.value = window.URL.createObjectURL(new Blob([response.data]))
+  } catch (error) {
+    if (token === previewRequest) {
+      console.error('预览加载失败:', error)
+    }
+  } finally {
+    if (token === previewRequest) previewLoading.value = false
+  }
+}
+
+watch(() => props.modelValue, (val) => {
+  visible.value = val
+  if (val) void loadPreviewBlob()
+  else revokePreviewUrl()
+})
 watch(visible, (val) => { emit('update:modelValue', val) })
 
 watch(() => props.doc, (doc) => {
   if (doc && doc.url) {
     fileUrl.value = doc.url
+    controlledDownloadUrl.value = toControlledDownloadPath(doc.url)
     fileName.value = doc.name || doc.url
-    fileType.value = fileName.value.substring(fileName.value.lastIndexOf('.')).toLowerCase()
+    const idx = fileName.value.lastIndexOf('.')
+    fileType.value = idx >= 0 ? fileName.value.substring(idx).toLowerCase() : ''
+    if (visible.value) void loadPreviewBlob()
+  } else {
+    fileUrl.value = ''
+    controlledDownloadUrl.value = ''
+    fileName.value = ''
+    fileType.value = ''
+    revokePreviewUrl()
   }
 }, { immediate: true })
 
+onBeforeUnmount(() => {
+  previewRequest += 1
+  revokePreviewUrl()
+})
+
 const handleClose = () => {
   visible.value = false
+  revokePreviewUrl()
 }
 
 
@@ -89,10 +157,11 @@ const handleDocError = (error) => {
 
 const handleDownload = async () => {
   try {
-    if (!fileUrl.value.startsWith('/api/base-data/download-file?filePath=')) {
+    const downloadUrl = controlledDownloadUrl.value || toControlledDownloadPath(fileUrl.value)
+    if (!downloadUrl.startsWith('/api/base-data/download-file?filePath=')) {
       throw new Error('拒绝下载非受控附件地址')
     }
-    const response = await commonApi.downloadResource(fileUrl.value)
+    const response = await commonApi.downloadResource(downloadUrl)
     const blob = new Blob([response.data])
     const url = window.URL.createObjectURL(blob)
     const link = document.createElement('a')
@@ -114,9 +183,17 @@ const handleDownload = async () => {
 .preview-fill {
   height: 100%;
 }
-.preview-iframe {
+.preview-image-box {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 240px;
+}
+.preview-image-box .el-image {
   width: 100%;
-  height: 100%;
-  border: none;
+  height: 65vh;
+}
+.preview-fallback {
+  padding: 24px 0;
 }
 </style>

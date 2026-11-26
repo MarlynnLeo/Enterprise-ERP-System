@@ -18,6 +18,7 @@
 
   const pageConfig = computed(() => ({
     title: '员工档案',
+    showDataYear: false,
     searchPlaceholder: '搜索员工姓名或工号',
 
     filterTabs: [

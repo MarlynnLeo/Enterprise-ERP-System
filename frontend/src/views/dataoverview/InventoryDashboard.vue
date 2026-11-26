@@ -156,6 +156,7 @@
 <script setup>
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { usePageRequestScope } from '@/composables/usePageRequestScope'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import Chart from '@/utils/chartCore'
@@ -394,6 +395,7 @@ const loadData = async () => {
   }
 }
 
+usePageRequestScope({ onResume: () => { void loadData() } })
 onMounted(loadData)
 onBeforeUnmount(() => { loadVersion += 1; destroyCharts() })
 </script>

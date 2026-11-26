@@ -49,6 +49,7 @@
             range-separator="至"
             start-placeholder="开始日期"
             end-placeholder="结束日期"
+            value-format="YYYY-MM-DD"
             @change="handleSearch"
           />
         </el-form-item>
@@ -147,6 +148,7 @@
             </el-button>
             <el-button
               v-if="canResubmitReturn(scope.row)"
+              v-permission="'sales:returns:update'"
               size="small" type="warning" :loading="statusUpdating"
               @click="handleComplete(scope.row)"
             >重新提交入库审核</el-button>
@@ -370,7 +372,8 @@ import { handleTableRowView } from '@/utils/tableRowView'
 import { formatDate, formatDateTime } from '@/utils/helpers/dateUtils'
 import { formatCurrency } from '@/utils/helpers/formatters'
 import dayjs from 'dayjs'
-import { ref, reactive, onMounted, computed, watch, onBeforeUnmount, onDeactivated } from 'vue'
+import { ref, reactive, onMounted, onActivated, computed, watch, onBeforeUnmount, onDeactivated } from 'vue'
+import { usePageRequestScope } from '@/composables/usePageRequestScope'
 import { useAuthStore } from '@/stores/auth'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
@@ -546,9 +549,10 @@ const loadOutbounds = async () => {
       page: outboundDialog.page,
       pageSize: outboundDialog.pageSize,
       search: outboundDialog.keyword || undefined,
-      status: 'completed' // 只获取已完成的出库单
+      status: 'completed', // 只获取已完成的出库单
+      allYears: true
     }
-    const resp = await salesApi.getOutbounds(params)
+    const resp = await salesApi.getOutbounds(params, { headers: { 'X-Data-Year': 'all' } })
     if (!session.isCurrent()) return
     // 适配后端的 { list, total } 结构和其他常见数据结构
     const responseData = resp.data || resp;
@@ -667,11 +671,15 @@ const resetSearch = () => {
   searchQuery.value = ''
   statusFilter.value = ''
   dateRange.value = []
+  currentPage.value = 1
   fetchData()
 }
 
 // 获取退货单数据（从后端）
+const listRequests = usePageRequestScope({ onLeave: () => { loading.value = false } })
 const fetchData = async () => {
+  const isCurrent = listRequests.start('list')
+  if (!isCurrent()) return
   const request = ++listRequestSequence
   loading.value = true
   try {
@@ -684,7 +692,7 @@ const fetchData = async () => {
       endDate: Array.isArray(dateRange.value) && dateRange.value[1] ? dateRange.value[1] : undefined
     }
     const resp = await salesApi.getReturns(params)
-    if (request !== listRequestSequence) return
+    if (!isCurrent() || request !== listRequestSequence) return
     const data = parseResponseData(resp, {})
     const items = Array.isArray(data.items) ? data.items : (Array.isArray(data) ? data : [])
 
@@ -724,7 +732,15 @@ const fetchData = async () => {
 }
 
 // 在组件挂载时获取数据
+let returnsActivatedOnce = false
 onMounted(() => {
+  fetchData()
+})
+onActivated(() => {
+  if (!returnsActivatedOnce) {
+    returnsActivatedOnce = true
+    return
+  }
   fetchData()
 })
 
@@ -870,6 +886,7 @@ const handleComplete = async (row) => {
 
 // 处理每页显示数量变化
 const handleSizeChange = (val) => {
+  currentPage.value = 1
   pageSize.value = val
   fetchData()
 }
@@ -892,7 +909,7 @@ const handlePrintReturn = async () => {
       customerName: ret.customerName || '',
       orderNo: ret.orderNo || '',
       reason: ret.returnReason || '',
-      operator: ret.created_by_name || '',
+      operator: ret.createdByName || '',
       items: (ret.items || []).map((item, idx) => ({
         index: idx + 1,
         materialCode: item.materialCode || item.productCode || '',

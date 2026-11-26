@@ -61,6 +61,7 @@
           <List
             v-model:loading="loading"
             :finished="finished"
+            :immediate-check="false"
             finished-text="没有更多了"
             @load="onLoad"
           >
@@ -431,32 +432,42 @@
 
   const formatTime = (d) => d ? dayjs(d).format('MM-DD HH:mm') : ''
 
+  let anomalyListVersion = 0
+
   // 数据加载
   const loadData = async (isRefresh = false) => {
+    const version = ++anomalyListVersion
+    const requestedPage = isRefresh ? 1 : page.value
     if (isRefresh) {
       list.value = []
       page.value = 1
       finished.value = false
     }
     try {
-      const params = { page: page.value, pageSize: 20 }
+      const params = { page: requestedPage, pageSize: 20 }
       if (activeStatus.value) params.status = activeStatus.value
       const res = await productionApi.getAnomalies(params)
+      if (version !== anomalyListVersion) return
       const data = res.data || res
       const items = data.list || []
 
       if (isRefresh) {
         list.value = items
       } else {
-        list.value.push(...items)
+        const known = new Set(list.value.map((row) => row.id))
+        list.value.push(...items.filter((row) => row?.id == null || !known.has(row.id)))
       }
-      finished.value = items.length < 20
-      page.value++
+      const total = extractApiTotal(res, -1)
+      finished.value =
+        items.length === 0 || (total >= 0 ? list.value.length >= total : items.length < 20)
+      page.value = requestedPage + 1
     } catch {
-      showToast('加载失败')
+      if (version === anomalyListVersion) showToast('加载失败')
     } finally {
-      loading.value = false
-      refreshing.value = false
+      if (version === anomalyListVersion) {
+        loading.value = false
+        refreshing.value = false
+      }
     }
   }
 

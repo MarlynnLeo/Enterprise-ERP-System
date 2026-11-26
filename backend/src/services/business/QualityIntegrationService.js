@@ -11,6 +11,7 @@ const {
 const { financeConfig } = require('../../config/financeConfig');
 const { normalizeUserId, firstValidUserId } = require('../../utils/userUtils');
 const { resolveActorLabel } = require('../../utils/userUtils');
+const { currentDateString, toLocalDateString } = require('../../utils/dateUtils');
 
 class QualityIntegrationService {
   static toNumber(value, fallback = 0) {
@@ -19,8 +20,8 @@ class QualityIntegrationService {
   }
 
   static toDateOnly(value) {
-    if (value) return String(value).slice(0, 10);
-    return new Date().toISOString().slice(0, 10);
+    if (value) return value instanceof Date ? toLocalDateString(value) : String(value).slice(0, 10);
+    return currentDateString();
   }
 
   static createdById(value) {

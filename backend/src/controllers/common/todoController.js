@@ -706,7 +706,7 @@ exports.getAvailableUsers = async (req, res) => {
     const safe = users.map((u) => ({
       id: u.id,
       username: u.username,
-      real_name: u.realName || u.username,
+      real_name: u.real_name || u.realName || u.username,
       department_id: u.department_id || null,
     }));
 
@@ -778,17 +778,30 @@ exports.filterTodos = async (req, res) => {
       };
     }
 
-    // 根据日期范围搜索
+    // 根据日期范围搜索（合并保留已有状态日期条件，避免覆盖 overdue/today/upcoming）
     if (fromDate || toDate) {
-      whereClause.deadline = {};
+      const deadlineFilter =
+        whereClause.deadline && typeof whereClause.deadline === 'object'
+          ? { ...whereClause.deadline }
+          : {};
 
       if (fromDate) {
-        whereClause.deadline[Op.gte] = new Date(fromDate);
+        const parsedFrom = new Date(fromDate);
+        if (Number.isNaN(parsedFrom.getTime())) {
+          return ResponseHandler.error(res, '开始日期格式无效', 'VALIDATION_ERROR', 400);
+        }
+        deadlineFilter[Op.gte] = parsedFrom;
       }
 
       if (toDate) {
-        whereClause.deadline[Op.lte] = new Date(toDate);
+        const parsedTo = new Date(toDate);
+        if (Number.isNaN(parsedTo.getTime())) {
+          return ResponseHandler.error(res, '结束日期格式无效', 'VALIDATION_ERROR', 400);
+        }
+        deadlineFilter[Op.lte] = parsedTo;
       }
+
+      whereClause.deadline = deadlineFilter;
     }
 
     const todos = await models.Todo.findAll({

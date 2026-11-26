@@ -51,6 +51,7 @@
         <List
           v-model:loading="loading"
           :finished="finished"
+          :immediate-check="false"
           finished-text="没有更多数据了"
           @load="onLoad"
         >
@@ -117,7 +118,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, onMounted } from 'vue';
+import { ref, reactive, onMounted, onActivated } from 'vue';
 import { useRouter } from 'vue-router';
 import { NavBar, Search, Empty, PullRefresh, List, showToast } from 'vant';
 import SvgIcon from '@/components/icons/index.vue';
@@ -193,10 +194,15 @@ const onRefresh = () => {
   });
 };
 
+let listRequestSeq = 0;
+let activatedOnce = false;
+
 // 重置列表
 const resetList = () => {
+  listRequestSeq += 1;
   outboundList.value = [];
   pagination.page = 1;
+  pagination.total = 0;
   finished.value = false;
 };
 
@@ -207,38 +213,54 @@ const onLoad = () => {
 
 // 加载出库单列表
 const loadOutboundList = async () => {
+  const token = ++listRequestSeq;
   loading.value = true;
   try {
     const params = {
       page: pagination.page,
       limit: pagination.limit,
       search: searchValue.value || undefined,
-      status: statusTabs[activeTab.value].value || undefined
+      status: statusTabs[activeTab.value].value || undefined,
+      statusMode: 'business'
     };
 
     const response = await inventoryApi.getOutboundList(params);
+    if (token !== listRequestSeq) return;
 
     // 后端 ResponseHandler.paginated 返回 { data: { list, total } }
     // 经 axios 响应拦截器解包后，response.data = { list, total }
     const resData = response.data || response || {};
     const list = resData.list || resData.items || [];
-    if (list.length > 0) {
-      outboundList.value = [...outboundList.value, ...list];
-      pagination.total = resData.total || 0;
-      finished.value = outboundList.value.length >= pagination.total;
-    } else {
-      finished.value = true;
-    }
+    const knownIds = new Set(outboundList.value.map((row) => row.id));
+    const additions = list.filter((row) => row?.id == null || !knownIds.has(row.id));
+    outboundList.value = [...outboundList.value, ...additions];
+    const total = Number(resData.total);
+    pagination.total = Number.isFinite(total) ? total : outboundList.value.length;
+    finished.value =
+      list.length === 0 ||
+      (Number.isFinite(total) ? outboundList.value.length >= total : list.length < pagination.limit);
 
     pagination.page++;
   } catch (error) {
+    if (token !== listRequestSeq) return;
     console.error('获取出库单列表失败:', error);
     showToast('获取出库单列表失败');
     finished.value = true;
   } finally {
-    loading.value = false;
+    if (token === listRequestSeq) {
+      loading.value = false;
+    }
   }
 };
+
+onActivated(() => {
+  if (!activatedOnce) {
+    activatedOnce = true;
+    return;
+  }
+  resetList();
+  loadOutboundList();
+});
 
 // 获取出库单状态类型（使用统一常量）
 ;

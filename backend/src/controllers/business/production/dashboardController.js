@@ -12,6 +12,7 @@ const { handleError } = require('./shared/errorHandler');
 const { PRODUCTION_STATUS_KEYS } = require('../../../constants/systemConstants');
 const ScopeGuard = require('../../../authorization/ScopeGuard');
 const appCache = require('../../../utils/appCache');
+const { currentDateString, toLocalDateString } = require('../../../utils/dateUtils');
 
 /**
  * 获取仪表盘统计数据
@@ -24,7 +25,7 @@ exports.getDashboardStatistics = async (req, res) => {
       return ResponseHandler.success(res, cached);
     }
     const { buildDateRangeSql } = require('../../../middleware/dataYearScope');
-    const today = new Date().toISOString().split('T')[0];
+    const today = currentDateString();
     const planDateRange = buildDateRangeSql(
       'pp.created_at',
       req.query?.startDate,
@@ -58,10 +59,10 @@ exports.getDashboardStatistics = async (req, res) => {
       `
       SELECT
         COUNT(*) as total,
-        SUM(CASE WHEN status = '${PRODUCTION_STATUS_KEYS.COMPLETED}' THEN 1 ELSE 0 END) as completed,
-        SUM(CASE WHEN status = '${PRODUCTION_STATUS_KEYS.IN_PROGRESS}' THEN 1 ELSE 0 END) as in_progress,
-        SUM(CASE WHEN status NOT IN ('${PRODUCTION_STATUS_KEYS.COMPLETED}', '${PRODUCTION_STATUS_KEYS.CANCELLED}') THEN 1 ELSE 0 END) as pending,
-        SUM(CASE WHEN status = '${PRODUCTION_STATUS_KEYS.DRAFT}' THEN 1 ELSE 0 END) as draft
+        SUM(CASE WHEN pp.status = '${PRODUCTION_STATUS_KEYS.COMPLETED}' THEN 1 ELSE 0 END) as completed,
+        SUM(CASE WHEN pp.status = '${PRODUCTION_STATUS_KEYS.IN_PROGRESS}' THEN 1 ELSE 0 END) as in_progress,
+        SUM(CASE WHEN pp.status NOT IN ('${PRODUCTION_STATUS_KEYS.COMPLETED}', '${PRODUCTION_STATUS_KEYS.CANCELLED}') THEN 1 ELSE 0 END) as pending,
+        SUM(CASE WHEN pp.status = '${PRODUCTION_STATUS_KEYS.DRAFT}' THEN 1 ELSE 0 END) as draft
       FROM production_plans pp
       ${planScope.join || ''}
       WHERE pp.deleted_at IS NULL${planScope.where || ''}${planDateRange.sql}
@@ -336,13 +337,13 @@ exports.getDashboardTrends = async (req, res) => {
 
       const planMap = new Map(
         planRows.map((r) => {
-          const dateStr = typeof r.day === 'string' ? r.day : r.day.toISOString().split('T')[0];
+          const dateStr = typeof r.day === 'string' ? r.day.slice(0, 10) : toLocalDateString(r.day);
           return [dateStr, Number(r.planned) || 0];
         })
       );
       const completedMap = new Map(
         completedRows.map((r) => {
-          const dateStr = typeof r.day === 'string' ? r.day : r.day.toISOString().split('T')[0];
+          const dateStr = typeof r.day === 'string' ? r.day.slice(0, 10) : toLocalDateString(r.day);
           return [dateStr, Number(r.completed) || 0];
         })
       );

@@ -51,11 +51,11 @@
                 <el-dropdown-item command="toggleSelect">
                   <el-icon><Select /></el-icon> {{ selectionMode ? '取消选择' : '选择' }}
                 </el-dropdown-item>
-                <el-dropdown-item command="copyBom"><el-icon><CopyDocument /></el-icon> 复制</el-dropdown-item>
-                <el-dropdown-item command="replaceBom"><el-icon><Files /></el-icon> 替换</el-dropdown-item>
-                <el-dropdown-item command="locatePart"><el-icon><Position /></el-icon> 定位</el-dropdown-item>
-                <el-dropdown-item command="exportBom"><el-icon><Download /></el-icon> 导出</el-dropdown-item>
-                <el-dropdown-item command="importBom"><el-icon><Upload /></el-icon> 导入</el-dropdown-item>
+                <el-dropdown-item v-if="canCreate" command="copyBom"><el-icon><CopyDocument /></el-icon> 复制</el-dropdown-item>
+                <el-dropdown-item v-if="canUpdate" command="replaceBom"><el-icon><Files /></el-icon> 替换</el-dropdown-item>
+                <el-dropdown-item v-if="canLocateBom" command="locatePart"><el-icon><Position /></el-icon> 定位</el-dropdown-item>
+                <el-dropdown-item v-if="canExport" command="exportBom"><el-icon><Download /></el-icon> 导出</el-dropdown-item>
+                <el-dropdown-item v-if="canImport" command="importBom"><el-icon><Upload /></el-icon> 导入</el-dropdown-item>
                 <el-dropdown-item command="compareBom"><el-icon><Switch /></el-icon> 版本对比</el-dropdown-item>
               </el-dropdown-menu>
             </template>
@@ -88,7 +88,7 @@
         @delete="handleDelete"
         @approve="handleApprove"
         @unapprove="handleUnapprove"
-        @size-change="fetchData"
+        @size-change="handleSizeChange"
         @current-change="fetchData"
         @selection-change="handleSelectionChange"
       />
@@ -144,7 +144,7 @@
             filterable
             remote
             reserve-keyword
-            :remote-method="loadCopySourceBomOptions"
+            :remote-method="debouncedLoadCopySourceBomOptions"
             :loading="loadingBomsForCopy"
             no-data-text="没有找到匹配的BOM"
             loading-text="搜索中..."
@@ -166,7 +166,7 @@
             filterable
             remote
             reserve-keyword
-            :remote-method="searchProductsForCopy"
+            :remote-method="debouncedSearchProductsForCopy"
             :loading="loadingProductsForCopy"
             no-data-text="没有找到匹配的产品"
             loading-text="搜索中..."
@@ -203,6 +203,7 @@ import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import { formatLocalDate } from '@/utils/format';
 import { ref, reactive, onMounted, computed, watch, onDeactivated, onBeforeUnmount } from 'vue';
+import { createDebouncedRemoteSearch } from '@/utils/debouncedSearch';
 import { useRoute } from 'vue-router';
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index';
@@ -212,6 +213,8 @@ import { materialApi, bomApi } from '@/api';
 import { parsePaginatedData, parseListData, parseDataObject, parseResponseData } from '@/utils/responseParser';
 import { normalizeBomOption, searchBomOptions } from '@/utils/optionLoaders';
 import { useListDetailNavigation } from '@/composables/useListDetailNavigation';
+import { usePageRequestScope } from '@/composables/usePageRequestScope';
+import { canMaintainMaterialPrices } from '@/utils/priceVisibility';
 // 引入新组件
 import BomTable from './components/BomTable.vue';
 import BomStatCards from './components/BomStatCards.vue';
@@ -226,7 +229,11 @@ const canCreate = computed(() => authStore.hasPermission('basedata:boms:create')
 const canUpdate = computed(() => authStore.hasPermission('basedata:boms:update'));
 const canDelete = computed(() => authStore.hasPermission('basedata:boms:delete'));
 const canApprove = computed(() => authStore.hasPermission('basedata:boms:approve'));
-const canExport = computed(() => authStore.hasPermission('basedata:boms:export'));
+const canExport = computed(() =>
+  authStore.hasPermission('basedata:boms:export') &&
+  canMaintainMaterialPrices((code) => authStore.hasPermission(code))
+);
+const canImport = computed(() => authStore.hasPermission('basedata:boms:import'));
 const canLocateBom = computed(() => authStore.hasPermission('basedata:boms:view'));
 
 
@@ -292,8 +299,16 @@ const stats = reactive({
   totalCost: 0
 });
 
+const bomListRequests = usePageRequestScope({
+  onLeave: () => { loading.value = false; },
+  onResume: () => applyRouteParams({ forceRefresh: true })
+});
+let editDetailRequestId = 0;
+
 // 数据获取
 const fetchData = async () => {
+  const isCurrent = bomListRequests.start('list');
+  if (!isCurrent()) return;
   loading.value = true;
   try {
     const params = {
@@ -302,6 +317,7 @@ const fetchData = async () => {
       ...searchForm
     };
     const res = await bomApi.getBoms(params);
+    if (!isCurrent()) return;
     const { list, total: t } = parsePaginatedData(res);
     tableData.value = list;
     total.value = t;
@@ -309,10 +325,11 @@ const fetchData = async () => {
     // 更新统计
     fetchStats();
   } catch (error) {
+    if (!isCurrent()) return;
     console.error('获取BOM列表失败:', error);
     ElMessage.error('获取BOM列表失败');
   } finally {
-    loading.value = false;
+    if (isCurrent()) loading.value = false;
   }
 };
 
@@ -338,6 +355,11 @@ const handleSearch = () => {
   fetchData();
 };
 
+const handleSizeChange = () => {
+  currentPage.value = 1;
+  fetchData();
+};
+
 const resetSearch = () => {
   searchForm.keyword = '';
   searchForm.version = '';
@@ -346,40 +368,59 @@ const resetSearch = () => {
 };
 
 const handleAdd = () => {
+  editDetailRequestId += 1;
   dialogTitle.value = '新增BOM';
   currentEditBom.value = null;
   dialogVisible.value = true;
 };
 
 const handleEdit = async (row) => {
+  const requestId = ++editDetailRequestId;
   viewDialogVisible.value = false;
   dialogTitle.value = '编辑BOM';
   // 需要获取详情，包括明细
   try {
     const detail = await bomApi.getBom(row.id);
+    if (requestId !== editDetailRequestId) return;
     currentEditBom.value = parseDataObject(detail);
     dialogVisible.value = true;
   } catch {
-    ElMessage.error('获取详情失败');
+    if (requestId === editDetailRequestId) ElMessage.error('获取详情失败');
   }
 };
 
-// 升版操作：先审核当前BOM，再打开编辑（后端自动触发版本升级+历史保留）
+// 升版操作：先确认并审核当前BOM，再打开编辑（后端自动触发版本升级+历史保留）
 const handleUpgrade = async (row) => {
+  if (!canUpdate.value || !canApprove.value || detailActionLoading.value) return;
   viewDialogVisible.value = false;
+  try {
+    await ElMessageBox.confirm(
+      '升版会先审核并归档当前草稿版本，然后创建新版本草稿。确认继续吗？',
+      'BOM升版确认',
+      { confirmButtonText: '确认升版', cancelButtonText: '取消', type: 'warning' }
+    );
+  } catch {
+    return;
+  }
+  const requestId = ++editDetailRequestId;
+  detailActionLoading.value = true;
   try {
     // 先审核当前草稿
     await bomApi.approveBom(row.id);
     ElMessage.success('已审核当前版本，正在进入升版编辑...');
+    await fetchData();
 
-    // 审核后再调用编辑（后端检测到已审核状态，会自动走升版分支）
+    // 审核后再获取详情打开升版编辑（后端检测到已审核状态，会自动走升版分支）
     const detail = await bomApi.getBom(row.id);
+    if (requestId !== editDetailRequestId) return;
     const bomData = parseDataObject(detail);
     dialogTitle.value = 'BOM升版';
     currentEditBom.value = bomData;
     dialogVisible.value = true;
   } catch (error) {
     ElMessage.error(getApiErrorMessage(error, '升版操作失败'));
+  } finally {
+    detailActionLoading.value = false;
   }
 };
 
@@ -443,18 +484,41 @@ const bomViewNavigation = computed(() => ({
   next: handleViewNext
 }));
 
-const applyRouteParams = async () => {
+let lastRouteKeyword = '';
+let lastRouteVersion = '';
+
+const applyRouteParams = async ({ forceRefresh = false } = {}) => {
   const keyword = String(route.query.keyword || route.query.code || route.query.search || route.query.productCode || '').trim();
+  const version = String(route.query.version || '').trim();
   const bomId = route.query.bomId || route.query.id;
   const action = route.query.action;
-  let shouldFetch = false;
+  let shouldFetch = forceRefresh;
 
-  if (keyword && searchForm.keyword !== keyword) {
-    searchForm.keyword = keyword;
+  if (keyword) {
+    if (searchForm.keyword !== keyword) {
+      searchForm.keyword = keyword;
+      currentPage.value = 1;
+      shouldFetch = true;
+    }
+    lastRouteKeyword = keyword;
+  } else if (lastRouteKeyword && searchForm.keyword === lastRouteKeyword) {
+    searchForm.keyword = '';
+    currentPage.value = 1;
+    lastRouteKeyword = '';
     shouldFetch = true;
   }
-  if (route.query.version && searchForm.version !== String(route.query.version).trim()) {
-    searchForm.version = String(route.query.version).trim();
+
+  if (version) {
+    if (searchForm.version !== version) {
+      searchForm.version = version;
+      currentPage.value = 1;
+      shouldFetch = true;
+    }
+    lastRouteVersion = version;
+  } else if (lastRouteVersion && searchForm.version === lastRouteVersion) {
+    searchForm.version = '';
+    currentPage.value = 1;
+    lastRouteVersion = '';
     shouldFetch = true;
   }
 
@@ -716,6 +780,9 @@ const loadCopySourceBomOptions = async (query = '') => {
   }
 };
 
+const debouncedSearchProductsForCopy = createDebouncedRemoteSearch(searchProductsForCopy);
+const debouncedLoadCopySourceBomOptions = createDebouncedRemoteSearch(loadCopySourceBomOptions);
+
 // 复制BOM - 打开选择弹窗
 const handleCopyBom = async () => {
   if (tableData.value.length === 0) {
@@ -768,9 +835,13 @@ const executeCopyBom = async () => {
     };
 
     const details = Array.isArray(bomData.details) ? bomData.details.map(d => ({
+      id: d.id,
       material_id: d.materialId,
       quantity: d.quantity,
+      base_quantity: d.baseQuantity,
       unit_id: d.unitId,
+      is_critical: d.isCritical,
+      position: d.position,
       remark: d.remark,
       level: d.level || 1,
       parent_id: d.parentId || 0

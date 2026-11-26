@@ -61,19 +61,19 @@
         </el-form-item>
       </template>
       <template #actions>
-        <el-dropdown @command="handleBatchCommand" v-permission="'inventory:transfer:update'">
+        <el-dropdown @command="handleBatchCommand" v-permission="['inventory:transfer:export', 'inventory:transfer:view', 'inventory:transfer:delete']">
           <el-button type="primary">
             批量操作<el-icon class="el-icon--right"><ArrowDown /></el-icon>
           </el-button>
           <template #dropdown>
             <el-dropdown-menu>
-              <el-dropdown-item command="export">
+              <el-dropdown-item v-if="authStore.hasPermission('inventory:transfer:export')" command="export">
                 <el-icon><Download /></el-icon> 导出调拨单
               </el-dropdown-item>
-              <el-dropdown-item command="print">
+              <el-dropdown-item v-if="authStore.hasPermission('inventory:transfer:view')" command="print">
                 <el-icon><Printer /></el-icon> 批量打印
               </el-dropdown-item>
-              <el-dropdown-item command="delete" divided>
+              <el-dropdown-item v-if="authStore.hasPermission('inventory:transfer:delete')" command="delete" divided>
                 <el-icon><Delete /></el-icon> 批量删除
               </el-dropdown-item>
             </el-dropdown-menu>
@@ -178,37 +178,40 @@
                 <template #dropdown>
                   <el-dropdown-menu>
                     <el-dropdown-item
-                      v-if="scope.row.status === 'draft'"
+                      v-if="authStore.hasPermission('inventory:transfer:update') && scope.row.status === 'draft'"
                       @click="updateStatus(scope.row.id, 'pending')"
                     >
                       <el-icon><Check /></el-icon>提交调拨单
                     </el-dropdown-item>
                     <el-dropdown-item
-                      v-if="['pending', 'approved'].includes(scope.row.status)"
+                      v-if="authStore.hasPermission('inventory:transfer:update') && ['pending', 'approved'].includes(scope.row.status)"
                       @click="updateStatus(scope.row.id, 'completed')"
                     >
                       <el-icon><Finished /></el-icon>完成调拨
                     </el-dropdown-item>
                     <el-dropdown-item
-                      v-if="['draft', 'pending', 'approved'].includes(scope.row.status)"
+                      v-if="authStore.hasPermission('inventory:transfer:update') && ['draft', 'pending', 'approved'].includes(scope.row.status)"
                       @click="updateStatus(scope.row.id, 'cancelled')"
                     >
                       <el-icon><Close /></el-icon>取消调拨
                     </el-dropdown-item>
                     <el-dropdown-item
-                      v-if="scope.row.status === 'draft'"
+                      v-if="authStore.hasPermission('inventory:transfer:delete') && scope.row.status === 'draft'"
                       @click="deleteTransfer(scope.row.id)"
                       divided
                     >
                       <el-icon><Delete /></el-icon>删除调拨单
                     </el-dropdown-item>
                     <el-dropdown-item
-                      v-if="scope.row.status === 'draft'"
+                      v-if="authStore.hasPermission('inventory:transfer:create') && scope.row.status === 'draft'"
                       @click="duplicateTransfer(scope.row.id)"
                     >
                       <el-icon><CopyDocument /></el-icon>复制调拨单
                     </el-dropdown-item>
-                    <el-dropdown-item @click="printTransfer(scope.row.id)">
+                    <el-dropdown-item
+                      v-if="authStore.hasPermission('inventory:transfer:view')"
+                      @click="printTransfer(scope.row.id)"
+                    >
                       <el-icon><Printer /></el-icon>打印调拨单
                     </el-dropdown-item>
                   </el-dropdown-menu>
@@ -536,7 +539,7 @@ import {
   Download,
   Edit,
 } from '@element-plus/icons-vue';
-import { inventoryApi } from '@/api';
+import { inventoryApi, baseDataApi } from '@/api';
 import { getCurrentDate } from '@/utils/helpers/dateUtils';
 import { formatDate } from '@/utils/helpers/formatters';
 import { getTransferStatusText, getTransferStatusColor } from '@/constants/systemConstants';
@@ -761,8 +764,33 @@ const transferViewNavigation = computed(() => ({
   next: handleViewNext,
 }));
 
+const mergeMaterialOptionsFromItems = (items = []) => {
+  const existingIds = new Set(materialOptions.value.map((m) => String(m.id)));
+  const extra = [];
+  for (const item of items || []) {
+    const id = item?.materialId;
+    if (!id || existingIds.has(String(id))) continue;
+    existingIds.add(String(id));
+    extra.push({
+      id,
+      code: item.materialCode || '',
+      name: item.materialName || `物料#${id}`,
+      specs: item.specification || item.specs || '',
+      unitId: item.unitId ?? item.unit_id ?? '',
+      unitName: item.unitName || '',
+    });
+  }
+  if (extra.length > 0) {
+    materialOptions.value = [...extra, ...materialOptions.value];
+  }
+};
+
 // 编辑调拨单
 const editTransfer = async (id) => {
+  if (!authStore.hasPermission('inventory:transfer:update')) {
+    ElMessage.warning('您没有编辑调拨单的权限');
+    return;
+  }
   const session = transferEditor.begin();
   if (!session) return;
   dialogType.value = 'edit';
@@ -779,6 +807,7 @@ const editTransfer = async (id) => {
     // 重置表单
     resetTransferForm();
 
+    mergeMaterialOptionsFromItems(transferData?.items);
     fillTransferForm(transferData);
     await handleFromLocationChange();
   } catch (error) {
@@ -806,6 +835,10 @@ const batchActions = [
 ];
 // 更新调拨单状态
 const updateStatus = async (id, status) => {
+  if (!authStore.hasPermission('inventory:transfer:update')) {
+    ElMessage.warning('您没有更新调拨单状态的权限');
+    return;
+  }
   if (transferActionBusy.value) return;
   transferActionBusy.value = true;
   try {
@@ -862,6 +895,10 @@ const handleTransferApprovalChanged = async () => {
 
 // 删除调拨单
 const deleteTransfer = async (id) => {
+  if (!authStore.hasPermission('inventory:transfer:delete')) {
+    ElMessage.warning('您没有删除调拨单的权限');
+    return;
+  }
   if (transferActionBusy.value) return;
   transferActionBusy.value = true;
   try {
@@ -1166,7 +1203,7 @@ const searchProducts = async (query) => {
   if (!isCurrent()) return;
   loadingMaterials.value = true;
   try {
-    const results = await searchMaterials(query);
+    const results = await searchMaterials(baseDataApi, query);
     if (isCurrent()) {
       materialOptions.value = results.map(mapMaterialData);
     }
@@ -1215,8 +1252,17 @@ const loadTransferStats = async () => {
   if (!isCurrent()) return;
   statisticsError.value = '';
   try {
-    // 调用专门的统计API，基于全部数据计算统计信息
-    const response = await inventoryApi.getTransferStatistics();
+    const params = {
+      materialName: searchForm.materialName,
+      transferNo: searchForm.transfer_no,
+      status: searchForm.status,
+    };
+    if (searchForm.date_range && searchForm.date_range.length === 2) {
+      params.startDate = searchForm.date_range[0];
+      params.endDate = searchForm.date_range[1];
+    }
+    // 调用专门的统计API，基于全部筛选数据计算统计信息
+    const response = await inventoryApi.getTransferStatistics(params);
     if (!isCurrent()) return;
     if (response.data) {
       transferStats.value = {
@@ -1274,6 +1320,10 @@ const loadTransferList = async () => {
 
 // 复制调拨单
 const duplicateTransfer = async (id) => {
+  if (!authStore.hasPermission('inventory:transfer:create')) {
+    ElMessage.warning('您没有创建调拨单的权限');
+    return;
+  }
   const session = transferEditor.begin();
   if (!session) return;
   dialogType.value = 'create';
@@ -1290,6 +1340,7 @@ const duplicateTransfer = async (id) => {
     // 重置表单
     resetTransferForm();
 
+    mergeMaterialOptionsFromItems(transferData?.items);
     fillTransferForm(transferData, { duplicate: true });
     await handleFromLocationChange();
     if (!session.isCurrent()) return;
@@ -1380,14 +1431,26 @@ const handleBatchCommand = async (command) => {
   }
 
   if (command === 'export') {
+    if (!authStore.hasPermission('inventory:transfer:export')) {
+      ElMessage.warning('您没有导出调拨单的权限');
+      return;
+    }
     // 导出选中的调拨单
-    exportSelectedTransfers();
+    await exportSelectedTransfers();
   } else if (command === 'print') {
+    if (!authStore.hasPermission('inventory:transfer:view')) {
+      ElMessage.warning('您没有查看/打印调拨单的权限');
+      return;
+    }
     // 批量打印选中的调拨单
-    batchPrintTransfers();
+    await batchPrintTransfers();
   } else if (command === 'delete') {
+    if (!authStore.hasPermission('inventory:transfer:delete')) {
+      ElMessage.warning('您没有删除调拨单的权限');
+      return;
+    }
     // 批量删除选中的调拨单
-    batchDeleteTransfers();
+    await batchDeleteTransfers();
   }
 };
 

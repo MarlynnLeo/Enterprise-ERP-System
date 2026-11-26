@@ -300,7 +300,7 @@ import { getApiErrorMessage } from '@/utils/errorHandler'
 import { useRoute } from 'vue-router';
 import { handleTableRowView } from '@/utils/tableRowView'
 import { formatDate } from '@/utils/helpers/dateUtils'
-import { ref, reactive, computed, watch, onMounted, onDeactivated, onBeforeUnmount } from 'vue';
+import { ref, reactive, computed, watch, onMounted, onActivated, onDeactivated, onBeforeUnmount } from 'vue';
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { Plus } from '@element-plus/icons-vue'
 import { purchaseApi, createIdempotencyKey } from '@/api/purchase';
@@ -462,6 +462,7 @@ const resetSearch = () => {
 
 // 分页处理
 const handleSizeChange = (val) => {
+  pagination.page = 1;
   pagination.pageSize = val;
   fetchReceiptList();
 };
@@ -658,6 +659,7 @@ const updateReceiptStatus = async (row, status) => {
 };
 
 // 页面加载时获取数据
+let outsourcedReceiptsActivatedOnce = false;
 onMounted(() => {
   fetchReceiptList();
   if (route.query.processingId) {
@@ -665,6 +667,13 @@ onMounted(() => {
     receiptDialogMode.value = 'create';
     receiptDialogVisible.value = true;
   }
+});
+onActivated(() => {
+  if (!outsourcedReceiptsActivatedOnce) {
+    outsourcedReceiptsActivatedOnce = true;
+    return;
+  }
+  fetchReceiptList();
 });
 
 useInventoryPostingSourceLink({

@@ -198,4 +198,15 @@ describe('FinanceQueryCard advanced filter expansion rendering', () => {
     await toggleButton.trigger('click')
     expect(wrapper.find('.finance-query-card__advanced-wrap').exists()).toBe(false)
   })
+
+  test('sizes button-group filter items to content so quick-date buttons stay on one row', () => {
+    const source = fs.readFileSync(
+      resolve(process.cwd(), 'src/components/common/FinanceQueryCard.vue'),
+      'utf8'
+    )
+    const style = source.match(/<style[^>]*>([\s\S]*?)<\/style>/)?.[1] || ''
+    expect(style).toMatch(/:has\(\.el-button-group\)[\s\S]*?--finance-query-control-width:\s*auto/)
+    expect(style).toMatch(/:has\(\.el-button-group\)[\s\S]*?flex:\s*0 0 auto/)
+    expect(style).toMatch(/\.finance-query-card__advanced\s+:deep\(\.el-form-item__content \.el-button-group\)\s*\{[^}]*display:\s*inline-flex[^}]*flex-wrap:\s*nowrap/s)
+  })
 })

@@ -161,7 +161,7 @@
               size="small"
               type="primary"
               @click="handleCompleteTask(scope.row)"
-              v-permission="'production:process:update'"
+              v-permission="'production:tasks:update'"
             >
               完工
             </el-button>
@@ -190,7 +190,7 @@
               size="small"
               type="warning"
               @click="handleReturnMaterial(scope.row)"
-              v-permission="'production:process:update'"
+              v-permission="['production:process:update', 'inventory:inbound:create', 'production:exchange:create', 'production:supplement:create']"
             >
               退料
             </el-button>
@@ -447,12 +447,13 @@
           </el-col>
         </el-row>
 
-        <el-row :gutter="20" v-if="!formData.actualStartTime">
+        <el-row :gutter="20" v-if="showActualStartTimeInput">
           <el-col :span="24">
             <el-form-item label="实际开始时间" prop="actualStartTime">
               <el-date-picker
                 v-model="formData.actualStartTime"
                 type="datetime"
+                value-format="YYYY-MM-DD HH:mm:ss"
                 placeholder="选择实际开始时间"
                 class="w-full"
               />
@@ -466,6 +467,7 @@
               <el-date-picker
                 v-model="formData.actualEndTime"
                 type="datetime"
+                value-format="YYYY-MM-DD HH:mm:ss"
                 placeholder="选择实际结束时间"
                 class="w-full"
               />
@@ -599,7 +601,7 @@
             remote
             reserve-keyword
             placeholder="搜索物料（如不在BOM中）"
-            :remote-method="searchMaterials"
+            :remote-method="debouncedSearchMaterials"
             :loading="materialLoading"
             class="w-full"
             @change="handleMaterialChange"
@@ -699,7 +701,7 @@
             remote
             reserve-keyword
             placeholder="选择原物料"
-            :remote-method="searchMaterials"
+            :remote-method="debouncedSearchMaterials"
             :loading="materialLoading"
             class="w-full"
             @change="handleExchangeFromMaterialChange"
@@ -719,7 +721,7 @@
             remote
             reserve-keyword
             placeholder="选择替换物料"
-            :remote-method="searchMaterials"
+            :remote-method="debouncedSearchMaterials"
             :loading="materialLoading"
             class="w-full"
             @change="handleExchangeToMaterialChange"
@@ -853,7 +855,8 @@ import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { handleTableRowView } from '@/utils/tableRowView'
 import { processSnapshotInstructions } from '@/utils/productProcessRoute'
-import { defineAsyncComponent, ref, onMounted, onBeforeUnmount, onDeactivated, watch, computed } from 'vue'
+import { defineAsyncComponent, ref, reactive, onMounted, onActivated, onBeforeUnmount, onDeactivated, watch, computed } from 'vue'
+import { createDebouncedRemoteSearch } from '@/utils/debouncedSearch'
 import { useDialogLoadSession } from '@/composables/useDialogLoadSession'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus/es/components/message/index'
@@ -1156,18 +1159,25 @@ const searchMaterials = async (query) => {
     // 解析返回结构，兼容 paginated response
     const items = parseListData(res, { enableLog: false })
 
-    materialOptions.value = items.map(item => ({
-      id: item.id,
-      label: `${item.code} - ${item.name} (${item.specs || '-'})`,
-      unitId: item.unitId,
-      unitName: item.unitName
-    }))
+    materialOptions.value = items.map(item => {
+      const normalized = {
+        id: item.id,
+        code: item.code || item.materialCode || '',
+        name: item.name || item.materialName || '',
+        label: `${item.code} - ${item.name} (${item.specs || '-'})`,
+        unitId: item.unitId,
+        unitName: item.unitName
+      }
+      if (normalized.id != null) materialDisplayMap.set(Number(normalized.id), normalized)
+      return normalized
+    })
   } catch (error) {
     if (isCurrent()) console.error('搜索物料失败', error)
   } finally {
     if (request === materialSearchRequest) materialLoading.value = false
   }
 }
+const debouncedSearchMaterials = createDebouncedRemoteSearch(searchMaterials)
 
 // 选择物料后自动填充单位
 const handleMaterialChange = (val) => {
@@ -1329,69 +1339,37 @@ const handleApplyExchange = async (row) => {
   } finally { session.finish() }
 }
 
+const materialDisplayMap = reactive(new Map())
+
 const handleExchangeFromMaterialChange = (materialId) => {
-  const selected = materialOptions.value.find((item) => item.id === materialId)
+  const selected = materialOptions.value.find((item) => item.id === materialId) || materialDisplayMap.get(Number(materialId))
   applyExchangeForm.value.fromUnitId = selected?.unitId || null
+  if (selected) materialDisplayMap.set(Number(materialId), selected)
 }
 
 const handleExchangeToMaterialChange = (materialId) => {
-  const selected = materialOptions.value.find((item) => item.id === materialId)
+  const selected = materialOptions.value.find((item) => item.id === materialId) || materialDisplayMap.get(Number(materialId))
   applyExchangeForm.value.toUnitId = selected?.unitId || null
-}
-
-const materialDisplayName = (materialId) => {
-  const material = materialOptions.value.find((item) => Number(item.id) === Number(materialId))
-  return material?.code || material?.materialCode || material?.name || material?.materialName || '未命名物料'
+  if (selected) materialDisplayMap.set(Number(materialId), selected)
 }
 
 const submitApplyExchange = async () => {
   if (applyExchangeLoading.value || submittingExchange.value || !applyExchangeVisible.value) return
   if (!applyExchangeFormRef.value) return
   await applyExchangeFormRef.value.validate(async (valid) => {
-    if (!valid) return
+    if (!valid || submittingExchange.value) return
     try {
       submittingExchange.value = true
-      const currentUser = authStore.user?.realName || authStore.user?.name || authStore.realName || ''
-      if (!currentUser) {
-        ElMessage.error('无法识别当前登录用户，请重新登录后再操作')
-        return
-      }
-      await inventoryApi.createOutbound({
-        outbound_date: dayjs().format('YYYY-MM-DD'),
-        status: 'draft',
-        outbound_type: 'exchange',
-        production_task_id: applyExchangeForm.value.taskId,
-        force_excess: true,
-        issue_reason: applyExchangeForm.value.reason,
-        remark: `【换料申请】退下 ${materialDisplayName(applyExchangeForm.value.fromMaterialId)}，换上 ${materialDisplayName(applyExchangeForm.value.toMaterialId)}。${applyExchangeForm.value.remark || applyExchangeForm.value.reason}`,
-        items: [
-          {
-            materialId: applyExchangeForm.value.toMaterialId,
-            quantity: applyExchangeForm.value.quantity,
-            unitId: applyExchangeForm.value.toUnitId,
-            remark: applyExchangeForm.value.remark
-          }
-        ]
-      })
-      await inventoryApi.createInbound({
-        inbound_date: dayjs().format('YYYY-MM-DD'),
-        location_id: applyExchangeForm.value.returnLocationId,
-        status: 'draft',
-        operator: currentUser,
-        inbound_type: 'production_return',
-        reference_type: 'production_task',
-        reference_id: applyExchangeForm.value.taskId,
-        reference_no: applyExchangeForm.value.taskCode,
-        remark: `【换料退回】原物料退回，等待仓库确认。${applyExchangeForm.value.remark || ''}`,
-        items: [
-          {
-            material_id: applyExchangeForm.value.fromMaterialId,
-            quantity: applyExchangeForm.value.quantity,
-            unit_id: applyExchangeForm.value.fromUnitId,
-            location_id: applyExchangeForm.value.returnLocationId,
-            remark: `换料退回 - ${applyExchangeForm.value.reason || ''}`
-          }
-        ]
+      await productionApi.createMaterialRequest(applyExchangeForm.value.taskId, {
+        requestType: 'exchange',
+        toMaterialId: applyExchangeForm.value.toMaterialId,
+        toUnitId: applyExchangeForm.value.toUnitId || undefined,
+        fromMaterialId: applyExchangeForm.value.fromMaterialId,
+        fromUnitId: applyExchangeForm.value.fromUnitId || undefined,
+        returnLocationId: applyExchangeForm.value.returnLocationId,
+        quantity: applyExchangeForm.value.quantity,
+        reason: applyExchangeForm.value.reason,
+        remark: applyExchangeForm.value.remark || ''
       })
       ElMessage.success('换料申请已提交：新料出库草稿和原物料退回草稿已生成，请联系仓库确认。')
       applyExchangeVisible.value = false
@@ -1405,7 +1383,9 @@ const submitApplyExchange = async () => {
 }
 
 // 获取生产任务列表
+let taskListRequestSeq = 0
 const fetchTaskList = async () => {
+  const reqSeq = ++taskListRequestSeq
   try {
     loading.value = true
 
@@ -1427,6 +1407,7 @@ const fetchTaskList = async () => {
     }
 
     const response = await productionApi.getProductionTasks(params)
+    if (reqSeq !== taskListRequestSeq) return
 
     // 使用统一解析器处理数据
     const tasks = parseListData(response, { enableLog: false })
@@ -1450,10 +1431,11 @@ const fetchTaskList = async () => {
       cancelled: 0
     }
   } catch (error) {
+    if (reqSeq !== taskListRequestSeq) return
     console.error('获取生产任务列表失败:', error)
     ElMessage.error('获取生产任务列表失败')
   } finally {
-    loading.value = false
+    if (reqSeq === taskListRequestSeq) loading.value = false
   }
 }
 
@@ -1584,6 +1566,7 @@ const handleRefresh = () => {
 }
 
 const handleSizeChange = (val) => {
+  currentPage.value = 1
   pageSize.value = val
   fetchTaskList()
 }
@@ -1593,15 +1576,19 @@ const handleCurrentChange = (val) => {
   fetchTaskList()
 }
 
+const showActualStartTimeInput = ref(false)
+const modalSubmitting = ref(false)
+
 const showUpdateModal = (record, task) => {
+  showActualStartTimeInput.value = !record.actualStartTime
   formData.value = {
     id: record.id,
     processName: record.processName,
     status: record.status,
     progress: record.progress,
     taskStatus: task?.status || '',
-    actualStartTime: record.actualStartTime ? dayjs(record.actualStartTime).toDate() : null,
-    actualEndTime: record.actualEndTime ? dayjs(record.actualEndTime).toDate() : null,
+    actualStartTime: record.actualStartTime ? dayjs(record.actualStartTime).format('YYYY-MM-DD HH:mm:ss') : null,
+    actualEndTime: record.actualEndTime ? dayjs(record.actualEndTime).format('YYYY-MM-DD HH:mm:ss') : null,
     remarks: ''
   }
   modalVisible.value = true
@@ -1838,6 +1825,8 @@ const canStartProcess = (task) => processStartableTaskStatuses.has(task?.status)
 const canCompleteProcess = (task) => task?.status === 'in_progress'
 
 const handleModalOk = async () => {
+  if (modalSubmitting.value) return
+  modalSubmitting.value = true
   try {
     await formRef.value.validate()
 
@@ -1883,6 +1872,8 @@ const handleModalOk = async () => {
   } catch (error) {
     console.error('更新进度失败:', error)
     await handleProcessUpdateError(error, '更新进度失败')
+  } finally {
+    modalSubmitting.value = false
   }
 }
 
@@ -2124,12 +2115,18 @@ const submitReturnMaterial = async () => {
 }
 
 // 生命周期钩子
+let mountedReady = false
 onMounted(() => {
+  mountedReady = true
   // 加载数据
   fetchTaskList()
 
   // 获取负责人列表
   fetchManagers()
+})
+onActivated(() => {
+  if (!mountedReady) return
+  fetchTaskList()
 })
 
 </script>

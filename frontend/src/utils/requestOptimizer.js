@@ -79,10 +79,47 @@ const stableSerialize = (value) => {
   return JSON.stringify(['object', Object.keys(value).sort().map(key => [key, stableSerialize(value[key])])])
 }
 
-const cloneData = (value) => {
+const MAX_FAST_CLONE_DEPTH = 32
+
+const clonePlainValue = (value, depth = 0) => {
   if (!value || typeof value !== 'object') return value
+  if (depth >= MAX_FAST_CLONE_DEPTH) return undefined
   if (typeof Blob !== 'undefined' && value instanceof Blob) return value
   if (value instanceof ArrayBuffer) return value.slice(0)
+  if (value instanceof Date) return new Date(value.getTime())
+  if (value instanceof RegExp) return new RegExp(value.source, value.flags)
+
+  if (Array.isArray(value)) {
+    const length = value.length
+    const cloned = new Array(length)
+    for (let i = 0; i < length; i += 1) {
+      const next = clonePlainValue(value[i], depth + 1)
+      if (next === undefined && value[i] !== undefined) return undefined
+      cloned[i] = next
+    }
+    return cloned
+  }
+
+  const proto = Object.getPrototypeOf(value)
+  if (proto !== Object.prototype && proto !== null) {
+    return undefined
+  }
+
+  const cloned = proto === null ? Object.create(null) : {}
+  const keys = Object.keys(value)
+  for (let i = 0; i < keys.length; i += 1) {
+    const key = keys[i]
+    const next = clonePlainValue(value[key], depth + 1)
+    if (next === undefined && value[key] !== undefined) return undefined
+    cloned[key] = next
+  }
+  return cloned
+}
+
+const cloneData = (value) => {
+  if (!value || typeof value !== 'object') return value
+  const fastCloned = clonePlainValue(value)
+  if (fastCloned !== undefined) return fastCloned
 
   try {
     if (typeof window !== 'undefined' && typeof window.structuredClone === 'function') {
@@ -98,6 +135,8 @@ const cloneData = (value) => {
     return value
   }
 }
+
+const isReadonlyCacheConfig = (config) => Boolean(config?.readonlyCache ?? config?.metadata?.readonlyCache)
 
 const cloneResponse = (response, config, meta = {}, { copyData = true } = {}) => ({
   ...response,
@@ -187,7 +226,7 @@ export const applyRequestOptimizer = (apiInstance, axios, options = {}) => {
     if (!ttl || ttl <= 0) return
     responseCache.set(key, {
       expiresAt: Date.now() + ttl,
-      response: cloneResponse(response, config, { source: 'cache-store' }),
+      response: cloneResponse(response, config, { source: 'cache-store' }, { copyData: !isReadonlyCacheConfig(config) }),
     })
     trimCache()
   }
@@ -229,14 +268,16 @@ export const applyRequestOptimizer = (apiInstance, axios, options = {}) => {
     const cachedResponse = cacheTtl > 0 ? getCacheEntry(key) : null
 
     if (cachedResponse) {
-      return setAdapter(async (adapterConfig) => cloneResponse(cachedResponse, adapterConfig, { source: 'cache' }))
+      return setAdapter(async (adapterConfig) =>
+        cloneResponse(cachedResponse, adapterConfig, { source: 'cache' }, { copyData: !isReadonlyCacheConfig(adapterConfig) })
+      )
     }
 
     return setAdapter(async (adapterConfig) => {
       const running = inflightRequests.get(key)
       if (running) {
         const response = await running
-        return cloneResponse(response, adapterConfig, { source: 'dedupe' })
+        return cloneResponse(response, adapterConfig, { source: 'dedupe' }, { copyData: !isReadonlyCacheConfig(adapterConfig) })
       }
 
       const requestGeneration = cacheGeneration

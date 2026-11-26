@@ -12,6 +12,7 @@ const { getAuthenticatedUserId } = require('../../../utils/authContext');
 const ScopeGuard = require('../../../authorization/ScopeGuard');
 const { isValidDateOnly } = require('../../../utils/dateOnly');
 const { currentDateString } = require('../../../models/finance/helpers');
+const financeCache = require('../../../utils/finance/financeCache');
 const {
   SETTLEMENT_ELIGIBLE_STATUSES,
   parseSettlementLine,
@@ -167,6 +168,10 @@ const batchReceipts = async (req, res) => {
             errors,
           }
         );
+      }
+
+      if (results.length > 0) {
+        await financeCache.invalidateAging('ar');
       }
 
       return ResponseHandler.success(

@@ -183,11 +183,11 @@
             <el-input-number
               v-model="timeoutSeconds"
               :min="10"
-              :max="300"
+              :max="180"
               :step="5"
               style="width: 220px"
             />
-            <span class="timeout-unit">秒（默认 60 秒）</span>
+            <span class="timeout-unit">秒（默认 60 秒，最大 180 秒）</span>
           </el-form-item>
 
           <div class="form-footer-actions">
@@ -309,7 +309,11 @@ const form = reactive({ ...defaults });
 let requestRevision = 0;
 const timeoutSeconds = computed({
   get: () => form.timeoutMs / 1000,
-  set: value => { form.timeoutMs = Number(value) * 1000; },
+  set: value => {
+    const secs = Number(value);
+    if (!Number.isFinite(secs)) return;
+    form.timeoutMs = Math.min(180000, Math.max(10000, Math.round(secs * 1000)));
+  },
 });
 const rules = {
   baseUrl: [{ required: true, whitespace: true, message: '请输入 API 基础地址', trigger: 'blur' }],
@@ -402,14 +406,19 @@ const handleResetDefault = () => {
   if (busy.value || !canWrite.value) return;
   Object.assign(form, { temperature: 0.3, topP: 0.95, maxTokens: 8192, timeoutMs: 60000 });
 };
-watch(() => [auth.user?.id, auth.permissionsLoaded, auth.permissions], () => {
-  requestRevision++;
-  Object.assign(form, defaults);
-  maskedApiKey.value = '';
-  testResult.value = null;
-  loading.value = saving.value = testing.value = fetchingModels.value = false;
-  fetchConfig();
-}, { immediate: true, deep: true, flush: 'sync' });
+watch(
+  [() => auth.user?.id, () => auth.permissionsLoaded, () => auth.hasPermission('system:settings:read')],
+  ([userId, loaded, canRead], prev = []) => {
+    if (prev.length && userId === prev[0] && loaded === prev[1] && canRead === prev[2]) return;
+    requestRevision++;
+    Object.assign(form, defaults);
+    maskedApiKey.value = '';
+    testResult.value = null;
+    loading.value = saving.value = testing.value = fetchingModels.value = false;
+    fetchConfig();
+  },
+  { immediate: true, flush: 'sync' }
+);
 </script>
 
 <style scoped>

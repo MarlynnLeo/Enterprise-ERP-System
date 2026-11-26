@@ -73,7 +73,7 @@
         <div class="stat-label">库存准确率</div>
       </el-card>
       <el-card class="stat-card" shadow="hover">
-        <div class="stat-value">{{ statisticsError ? '—' : formatReportedMetric(checkStats.profitLossAmount) }}</div>
+        <div class="stat-value">{{ statisticsError ? '—' : formatReportedMetric(checkStats.profitLossAmount, formatCurrency) }}</div>
         <div class="stat-label">盘盈盘亏金额</div>
       </el-card>
     </div>
@@ -112,7 +112,7 @@
         <el-table-column label="盘点结果" min-width="100">
           <template #default="scope">
             <span v-if="scope.row.status === 'completed'">
-              {{ scope.row.profitLoss > 0 ? '盘盈' : (scope.row.profitLoss < 0 ? '盘亏' : '无差异') }}
+              {{ scope.row.profitLoss > 0 ? '盘盈' : (scope.row.profitLoss < 0 ? '盘亏' : (scope.row.hasDiscrepancy ? '有盈亏差异' : '无差异')) }}
             </span>
             <span v-else>-</span>
           </template>
@@ -370,12 +370,12 @@
           <el-descriptions-item label="备注" :span="3">{{ checkDetail.remarks || '无' }}</el-descriptions-item>
           <template v-if="checkDetail.status === 'completed'">
             <el-descriptions-item label="盘点结果">
-              <el-tag :type="checkDetail.profit_loss > 0 ? 'success' : (checkDetail.profit_loss < 0 ? 'danger' : 'info')">
-                {{ checkDetail.profit_loss > 0 ? '盘盈' : (checkDetail.profit_loss < 0 ? '盘亏' : '无差异') }}
+              <el-tag :type="checkDetail.profitLoss > 0 ? 'success' : (checkDetail.profitLoss < 0 ? 'danger' : 'info')">
+                {{ checkDetail.profitLoss > 0 ? '盘盈' : (checkDetail.profitLoss < 0 ? '盘亏' : (checkDetail.hasDiscrepancy ? '有盈亏差异' : '无差异')) }}
               </el-tag>
             </el-descriptions-item>
-            <el-descriptions-item label="盈亏金额">{{ checkDetail.profit_loss || '0' }}</el-descriptions-item>
-            <el-descriptions-item label="完成时间">{{ checkDetail.complete_time || '-' }}</el-descriptions-item>
+            <el-descriptions-item label="盈亏金额">{{ formatCurrency(checkDetail.profitLossAmount ?? 0) }}</el-descriptions-item>
+            <el-descriptions-item label="完成时间">{{ formatDateTime(checkDetail.completedAt || checkDetail.updatedAt) || '-' }}</el-descriptions-item>
           </template>
         </el-descriptions>
 
@@ -423,8 +423,8 @@
       <div>
         <p>确认要根据盘点结果调整库存吗？</p>
         <p>盘点单号：{{ adjustingCheck.checkNo }}</p>
-        <p>盘点结果：<span :class="{ 'profit-text': adjustingCheck.profit_loss > 0, 'loss-text': adjustingCheck.profit_loss < 0 }">{{ adjustingCheck.profit_loss > 0 ? '盘盈' : '盘亏' }}</span></p>
-        <p>调整数量：{{ adjustingCheck.item_count || 0 }} 种物料</p>
+        <p>盘点结果：<span :class="{ 'profit-text': adjustingCheck.profitLoss > 0, 'loss-text': adjustingCheck.profitLoss < 0 }">{{ adjustingCheck.profitLoss > 0 ? '盘盈' : (adjustingCheck.profitLoss < 0 ? '盘亏' : (adjustingCheck.hasDiscrepancy ? '有盈亏差异' : '无差异')) }}</span></p>
+        <p>调整数量：{{ adjustingCheck.itemCount ?? (adjustingCheck.items?.length || 0) }} 种物料</p>
       </div>
       <template #footer>
         <div class="dialog-footer">
@@ -447,9 +447,10 @@ import { ElMessage } from 'element-plus/es/components/message/index'
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index';
 import { Plus, ArrowDown, Delete, RefreshRight, Edit } from '@element-plus/icons-vue';
-import { inventoryApi } from '@/api';
+import { inventoryApi, baseDataApi } from '@/api';
 import { SEARCH_CONFIG, searchMaterials, mapMaterialData } from '@/utils/searchConfig';
-import { getCurrentDate } from '@/utils/helpers/dateUtils';
+import { getCurrentDate, formatDateTime } from '@/utils/helpers/dateUtils';
+import { formatCurrency } from '@/utils/format';
 import { useAuthStore } from '@/stores/auth';
 import {
   INVENTORY_CHECK_STATUS_OPTIONS,
@@ -811,6 +812,7 @@ const resetSearch = async () => {
 // 处理分页大小变化
 const handleSizeChange = async (size) => {
   pagination.pageSize = Number(size);
+  pagination.currentPage = 1;
   await loadCheckList();
 };
 // 处理页码变化
@@ -1089,7 +1091,7 @@ const confirmAdjustInventory = async () => {
     await loadCheckStats();
   } catch (error) {
     console.error('调整库存失败:', error);
-    ElMessage.error('调整库存失败');
+    ElMessage.error(getApiErrorMessage(error, '调整库存失败'));
   } finally {
     adjusting.value = false;
   }
@@ -1109,7 +1111,7 @@ const searchProducts = async (query) => {
   if (!isCurrent()) return;
   loadingMaterials.value = true;
   try {
-    const results = await searchMaterials(query);
+    const results = await searchMaterials(baseDataApi, query);
     if (isCurrent()) {
       materialOptions.value = results.map(mapMaterialData);
     }

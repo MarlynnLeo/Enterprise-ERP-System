@@ -45,13 +45,13 @@
         </el-form-item>
       </template>
       <template #actions>
-          <el-dropdown @command="handleMoreCommand" v-if="canExport || canImport" class="ml-sm">
+          <el-dropdown @command="handleMoreCommand" v-if="canCreate || canExport || canImport" class="ml-sm">
             <el-button type="success" class="action-btn">
               更多操作<el-icon class="el-icon--right"><ArrowDown /></el-icon>
             </el-button>
             <template #dropdown>
               <el-dropdown-menu>
-                <el-dropdown-item command="copy" :icon="DocumentCopy">复制物料</el-dropdown-item>
+                <el-dropdown-item v-if="canCreate" command="copy" :icon="DocumentCopy">复制物料</el-dropdown-item>
                 <el-dropdown-item command="export" :icon="Download" v-if="canExport">导出物料</el-dropdown-item>
                 <el-dropdown-item command="import" :icon="Upload" v-if="canImport">导入物料</el-dropdown-item>
               </el-dropdown-menu>
@@ -84,7 +84,7 @@
         @enable="handleEnable"
         @disable="handleDisable"
         @update:currentPage="fetchData"
-        @update:pageSize="fetchData"
+        @update:pageSize="handleSizeChange"
       />
     </el-card>
 
@@ -180,7 +180,7 @@ import { bomApi } from '@/api/bom';
 import { baseDataApi } from '@/api/baseData';
 import { commonApi } from '@/api/common';
 import { parsePaginatedData, parseListData, parseDataObject } from '@/utils/responseParser';
-import { loadLocationOptions, loadUserListOptions } from '@/utils/optionLoaders';
+import { fetchAllOptionPages, loadLocationOptions, loadUserListOptions } from '@/utils/optionLoaders';
 import { canViewMaterialPrices, canMaintainMaterialPrices } from '@/utils/priceVisibility';
 import { MATERIAL_TYPE_OPTIONS } from '@/utils/materialTypes';
 import { useListDetailNavigation } from '@/composables/useListDetailNavigation';
@@ -201,7 +201,10 @@ const canCreate = computed(() => authStore.hasPermission('basedata:materials:cre
 const canUpdate = computed(() => authStore.hasPermission('basedata:materials:update'));
 const canDelete = computed(() => authStore.hasPermission('basedata:materials:delete'));
 const canImport = computed(() => authStore.hasPermission('basedata:materials:import'));
-const canExport = computed(() => authStore.hasPermission('basedata:materials:export'));
+const canExport = computed(() =>
+  authStore.hasPermission('basedata:materials:export') &&
+  canMaintainMaterialPrices((code) => authStore.hasPermission(code))
+);
 const canLocateBom = computed(() => authStore.hasPermission('basedata:boms:view'));
 const canExportBom = computed(() => authStore.hasPermission('basedata:boms:export'));
 const canViewPrice = computed(() => canViewMaterialPrices((code) => authStore.hasPermission(code)));
@@ -294,16 +297,34 @@ const buildProductCategoryTree = (flatData, parentId = 0) => {
   return tree;
 };
 
-// 基础选项数据缓存（分类/单位/来源等变更频率极低，缓存5分钟避免重复请求）
+// 基础选项数据缓存（分类/单位/来源等变更频率极低，缓存5分钟并在变更/切账号时失效）
 const OPTIONS_CACHE_KEY = '__material_options_cache_v3__';
 const OPTIONS_CACHE_TTL = 5 * 60 * 1000; // 5分钟
+const MATERIAL_OPTIONS_MUTATION_RE = /\/(?:base-data\/(?:materials|units|locations|product-categories)|system\/users|enums)(?:$|[/?#])/i;
+const currentOptionsOwner = () => (typeof window === 'undefined' ? '' : String(window.__erpUserId ?? ''));
+const invalidateOptionsCache = () => {
+  if (typeof window !== 'undefined') {
+    delete window[OPTIONS_CACHE_KEY];
+  }
+};
+const handleOptionsApiMutated = (event) => {
+  const url = String(event?.detail?.url || '');
+  if (!url || MATERIAL_OPTIONS_MUTATION_RE.test(url)) {
+    invalidateOptionsCache();
+  }
+};
 
 // 加载基础数据（带内存缓存）
 const loadOptions = async () => {
+  const owner = currentOptionsOwner();
   try {
     // 检查缓存是否有效
     const cached = window[OPTIONS_CACHE_KEY];
-    if (cached && Date.now() - cached.timestamp < OPTIONS_CACHE_TTL) {
+    if (
+      cached &&
+      cached.owner === owner &&
+      Date.now() - cached.timestamp < OPTIONS_CACHE_TTL
+    ) {
       inspectionMethodOptions.value = cached.inspections;
       materialSourceOptions.value = cached.sources;
       unitOptions.value = cached.units;
@@ -315,22 +336,22 @@ const loadOptions = async () => {
     }
 
     const [sources, units, locs, pCatOptions, groups, users, inspections] = await Promise.all([
-      baseDataApi.getMaterialSources(),
-      baseDataApi.getUnits(),
-      loadLocationOptions(),
+      fetchAllOptionPages(baseDataApi.getMaterialSources, { status: 1 }),
+      fetchAllOptionPages(baseDataApi.getUnits, { status: 1 }),
+      loadLocationOptions({ status: 1 }),
       baseDataApi.getProductCategoryOptions(),
       commonApi.getEnums('production_group'),
       loadUserListOptions({
         status: 1,
         roleCodes: 'inventory_manager,inventory_operator,finished_goods_operator,component_warehouse_operator'
       }),
-      baseDataApi.getInspectionMethods()
+      fetchAllOptionPages(baseDataApi.getInspectionMethods, { status: 1 })
     ]);
 
-    inspectionMethodOptions.value = parseListData(inspections, { enableLog: false });
-    materialSourceOptions.value = parseListData(sources, { enableLog: false });
-    unitOptions.value = parseListData(units, { enableLog: false });
-    locationOptions.value = parseListData(locs, { enableLog: false });
+    inspectionMethodOptions.value = Array.isArray(inspections) ? inspections : parseListData(inspections, { enableLog: false });
+    materialSourceOptions.value = Array.isArray(sources) ? sources : parseListData(sources, { enableLog: false });
+    unitOptions.value = Array.isArray(units) ? units : parseListData(units, { enableLog: false });
+    locationOptions.value = Array.isArray(locs) ? locs : parseListData(locs, { enableLog: false });
 
     const pCatList = parseListData(pCatOptions, { enableLog: false });
     productCategoryOptions.value = buildProductCategoryTree(pCatList);
@@ -344,7 +365,9 @@ const loadOptions = async () => {
       realName: u.realName || u.nickname || u.username
     }));
 
+    if (owner !== currentOptionsOwner()) return;
     window[OPTIONS_CACHE_KEY] = {
+      owner,
       timestamp: Date.now(),
       inspections: inspectionMethodOptions.value,
       sources: materialSourceOptions.value,
@@ -362,7 +385,13 @@ const loadOptions = async () => {
 };
 
 let listRequestRevision = 0;
-onBeforeUnmount(() => { listRequestRevision++; });
+onBeforeUnmount(() => {
+  listRequestRevision++;
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('erp:api-mutated', handleOptionsApiMutated);
+    window.removeEventListener('erp:session-changed', invalidateOptionsCache);
+  }
+});
 const fetchData = async () => {
   const revision = ++listRequestRevision;
   loading.value = true;
@@ -400,6 +429,12 @@ const fetchData = async () => {
 };
 
 onMounted(() => {
+  if (typeof window !== 'undefined') {
+    window.addEventListener('erp:api-mutated', handleOptionsApiMutated);
+    window.addEventListener('erp:session-changed', invalidateOptionsCache);
+  }
+  const initialKeyword = routeKeyword(route.query.keyword);
+  if (initialKeyword) searchForm.keyword = initialKeyword;
   loadOptions();
   fetchData();
 });
@@ -414,6 +449,11 @@ watch(() => [route.path, route.query.keyword], ([path, value]) => {
   currentPage.value = 1;
   fetchData();
 });
+
+const handleSizeChange = () => {
+  currentPage.value = 1;
+  fetchData();
+};
 
 const handleSearch = () => {
   currentPage.value = 1;
@@ -433,16 +473,19 @@ const handleAdd = () => {
   dialogVisible.value = true;
 };
 
+let editDetailRequest = 0;
 const handleEdit = async (row) => {
+  const token = ++editDetailRequest;
   viewDialogVisible.value = false;
   dialogTitle.value = '编辑物料';
   // 获取详情
   try {
      const detail = await materialApi.getMaterial(row.id);
+     if (token !== editDetailRequest) return;
      currentEditMaterial.value = parseDataObject(detail);
      dialogVisible.value = true;
   } catch {
-    ElMessage.error('获取详情失败');
+    if (token === editDetailRequest) ElMessage.error('获取详情失败');
   }
 };
 

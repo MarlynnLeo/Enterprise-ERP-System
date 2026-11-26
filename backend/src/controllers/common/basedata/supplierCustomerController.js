@@ -72,7 +72,8 @@ const supplierCustomerController = {
   async exportSuppliers(req, res) {
     try {
       const ImportExportService = require('../../../services/importExportService');
-      const workbook = await ImportExportService.exportSuppliers(req.query);
+      const filters = { ...(req.query || {}), ...(req.body && typeof req.body === 'object' ? req.body : {}) };
+      const workbook = await ImportExportService.exportSuppliers(filters);
 
       res.setHeader(
         'Content-Type',
@@ -101,7 +102,8 @@ const supplierCustomerController = {
   async exportCustomers(req, res) {
     try {
       const ImportExportService = require('../../../services/importExportService');
-      const workbook = await ImportExportService.exportCustomers(req.query);
+      const filters = { ...(req.query || {}), ...(req.body && typeof req.body === 'object' ? req.body : {}) };
+      const workbook = await ImportExportService.exportCustomers(filters);
 
       res.setHeader(
         'Content-Type',

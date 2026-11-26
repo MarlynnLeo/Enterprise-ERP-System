@@ -128,14 +128,14 @@ exports.getSalesStatistics = async (req, res) => {
       ]
     );
 
-    // 4. 获取应收账款统计（汇总有效发票 paid_amount 与未结清 balance_amount，排除已取消发票）
+    // 4. 获取应收账款统计（汇总有效发票 paid_amount 与未结清 balance_amount，排除草稿及已取消发票）
     const [receivableStats] = await connection.query(
       `
       SELECT
         COALESCE(SUM(paid_amount), 0) as collected_amount,
-        COALESCE(SUM(CASE WHEN status != 'paid' THEN balance_amount ELSE 0 END), 0) as pending_amount
+        COALESCE(SUM(CASE WHEN status != '已付款' THEN balance_amount ELSE 0 END), 0) as pending_amount
       FROM ar_invoices
-      WHERE (status IS NULL OR status != 'cancelled')${arDateRange.sql}
+      WHERE status NOT IN ('已取消', '草稿')${arDateRange.sql}
     `,
       arDateRange.params
     );
@@ -168,13 +168,13 @@ exports.getSalesStatistics = async (req, res) => {
       LEFT JOIN materials m ON soi.material_id = m.id
       INNER JOIN sales_orders so ON soi.order_id = so.id
       ${orderScope.join}
-      WHERE so.deleted_at IS NULL AND (so.status IS NULL OR so.status != 'cancelled') ${orderScope.where}
+      WHERE so.deleted_at IS NULL AND (so.status IS NULL OR so.status != 'cancelled') ${orderScope.where}${orderDateRange.sql}
       GROUP BY soi.material_id, m.name, soi.product_code
       HAVING sales > 0
       ORDER BY sales DESC
       LIMIT 5
     `,
-      orderScope.params
+      [...orderScope.params, ...orderDateRange.params]
     );
 
     // 格式化返回数据

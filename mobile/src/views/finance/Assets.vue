@@ -23,10 +23,13 @@
   import { financeApi } from '@/api'
   import { formatFinanceMoney } from '@/utils/financeCurrency'
 
+  defineOptions({ name: 'FinanceAssets' })
+
   const router = useRouter()
 
   const pageConfig = computed(() => ({
     title: '固定资产',
+    showDataYear: false,
     searchPlaceholder: '搜索资产名称或编号',
     filterTabs: [
       { label: '全部', value: 'all' },

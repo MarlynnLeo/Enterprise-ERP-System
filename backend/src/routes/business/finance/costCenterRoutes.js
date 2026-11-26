@@ -23,7 +23,13 @@ router.use(requirePriceMutationPermission('update'));
 
 const VALID_COST_CENTER_TYPES = new Set(['production', 'service', 'administration']);
 
-function validateCostCenterPayload(data, options = {}) {
+function validateCostCenterPayload(rawData = {}, options = {}) {
+  const data = {
+    ...rawData,
+    parent_id: rawData.parent_id ?? rawData.parentId,
+    department_id: rawData.department_id ?? rawData.departmentId,
+    is_active: rawData.is_active ?? rawData.isActive,
+  };
   const { requireCode = false, requireName = false } = options;
   const code = typeof data.code === 'string' ? data.code.trim() : data.code;
   const name = typeof data.name === 'string' ? data.name.trim() : data.name;
@@ -169,17 +175,28 @@ router.post('/', requirePermission('finance:cost:create'), async (req, res) => {
       return ResponseHandler.error(res, validationMessage, 'VALIDATION_ERROR', 400);
     }
 
-    const { code, name, type, parent_id, department_id, manager, description, is_active } =
-      req.body;
+    const {
+      code,
+      name,
+      type,
+      parent_id,
+      parentId,
+      department_id,
+      departmentId,
+      manager,
+      description,
+      is_active,
+      isActive,
+    } = req.body;
     const data = await CostCenterService.create({
       code: code.trim(),
       name: name.trim(),
       type,
-      parent_id,
-      department_id,
+      parent_id: parent_id ?? parentId,
+      department_id: department_id ?? departmentId,
       manager,
       description,
-      is_active,
+      is_active: is_active ?? isActive,
     });
     ResponseHandler.success(res, data, '创建成功', 201);
   } catch (error) {
@@ -202,7 +219,19 @@ router.put('/:id', requirePermission('finance:cost:update'), async (req, res) =>
       return ResponseHandler.error(res, validationMessage, 'VALIDATION_ERROR', 400);
     }
 
-    const result = await CostCenterService.update(req.params.id, req.body);
+    const normalizedBody = {
+      ...req.body,
+      ...(req.body?.parentId !== undefined && req.body?.parent_id === undefined
+        ? { parent_id: req.body.parentId }
+        : {}),
+      ...(req.body?.departmentId !== undefined && req.body?.department_id === undefined
+        ? { department_id: req.body.departmentId }
+        : {}),
+      ...(req.body?.isActive !== undefined && req.body?.is_active === undefined
+        ? { is_active: req.body.isActive }
+        : {}),
+    };
+    const result = await CostCenterService.update(req.params.id, normalizedBody);
     ResponseHandler.success(res, result);
   } catch (error) {
     logger.error('[API] 更新成本中心失败:', error);

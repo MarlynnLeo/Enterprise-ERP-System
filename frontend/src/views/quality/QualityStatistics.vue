@@ -26,31 +26,31 @@
     <!-- 综合概览 - 使用统一的 stat-card 风格 -->
     <div class="statistics-row">
       <el-card class="stat-card" shadow="hover">
-        <div class="stat-value text-primary">{{ overview.total_ncp || 0 }}</div>
+        <div class="stat-value text-primary">{{ overview.totalNcp || 0 }}</div>
         <div class="stat-label">不合格品总数</div>
       </el-card>
       <el-card class="stat-card" shadow="hover">
-        <div class="stat-value text-warning">{{ overview.pending_count || 0 }}</div>
+        <div class="stat-value text-warning">{{ overview.pendingCount || 0 }}</div>
         <div class="stat-label">待处理</div>
       </el-card>
       <el-card class="stat-card" shadow="hover">
-        <div class="stat-value text-danger">{{ overview.return_count || 0 }}</div>
+        <div class="stat-value text-danger">{{ overview.returnCount || 0 }}</div>
         <div class="stat-label">退货</div>
       </el-card>
       <el-card class="stat-card" shadow="hover">
-        <div class="stat-value text-muted">{{ overview.replacement_count || 0 }}</div>
+        <div class="stat-value text-muted">{{ overview.replacementCount || 0 }}</div>
         <div class="stat-label">换货</div>
       </el-card>
       <el-card class="stat-card" shadow="hover">
-        <div class="stat-value text-warning">{{ overview.rework_count || 0 }}</div>
+        <div class="stat-value text-warning">{{ overview.reworkCount || 0 }}</div>
         <div class="stat-label">返工</div>
       </el-card>
       <el-card class="stat-card" shadow="hover">
-        <div class="stat-value text-danger">{{ overview.scrap_count || 0 }}</div>
+        <div class="stat-value text-danger">{{ overview.scrapCount || 0 }}</div>
         <div class="stat-label">报废</div>
       </el-card>
       <el-card class="stat-card" shadow="hover">
-        <div class="stat-value text-success">{{ overview.use_as_is_count || 0 }}</div>
+        <div class="stat-value text-success">{{ overview.useAsIsCount || 0 }}</div>
         <div class="stat-label">让步接收</div>
       </el-card>
     </div>
@@ -76,7 +76,7 @@
                   <div class="cost-info">
                     <div class="cost-label">返工成本</div>
                     <div class="cost-value">{{ formatCost(costData.reworkCost) }}</div>
-                    <div class="cost-count">{{ costData.rework_count || 0 }} 次返工</div>
+                    <div class="cost-count">{{ costData.reworkCount || 0 }} 次返工</div>
                   </div>
                 </div>
               </el-col>
@@ -88,7 +88,7 @@
                   <div class="cost-info">
                     <div class="cost-label">报废成本</div>
                     <div class="cost-value">{{ formatCost(costData.scrapCost) }}</div>
-                    <div class="cost-count">{{ costData.scrap_count || 0 }} 次报废</div>
+                    <div class="cost-count">{{ costData.scrapCount || 0 }} 次报废</div>
                   </div>
                 </div>
               </el-col>
@@ -96,7 +96,7 @@
             <el-divider />
             <div class="total-cost">
               <span>总质量成本</span>
-              <span class="total-value">{{ formatCost(costData.total_cost) }}</span>
+              <span class="total-value">{{ formatCost(costData.totalCost) }}</span>
             </div>
           </div>
         </el-card>

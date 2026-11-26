@@ -23,22 +23,26 @@
   --color-success-light: rgba(74, 222, 128, 0.14);
   --color-success-dark: #16A34A;
   --color-success-gradient-end: #16A34A;
+  --color-on-success: #000000;
 
   --color-warning: #FBBF24;
   --color-warning-light: rgba(251, 191, 36, 0.14);
   --color-warning-dark: #D97706;
   --color-warning-gradient-end: #D97706;
+  --color-on-warning: #000000;
 
   --color-danger: #F87171;
   --color-danger-light: rgba(248, 113, 113, 0.14);
   --color-danger-dark: #DC2626;
   --color-danger-hover: #FCA5A5;
   --color-danger-gradient-end: #DC2626;
+  --color-on-danger: #000000;
 
   --color-info: #94A3B8;
   --color-info-light: rgba(148, 163, 184, 0.14);
   --color-info-dark: #64748B;
   --color-info-gradient-end: #64748B;
+  --color-on-info: #000000;
 
   --ds-indigo: var(--color-primary);
   --ds-cyan: var(--color-primary);
@@ -163,11 +167,20 @@
   --el-component-size: max(32px, calc(var(--font-size-base) + 18px));
   --el-component-size-large: max(36px, calc(var(--font-size-base) + 22px));
   --el-component-size-small: max(28px, calc(var(--font-size-base) + 12px));
-  --stat-card-radius: var(--radius-md);
+  --stat-card-radius: var(--radius-lg);
   --stat-card-icon-size: 0px;
   --el-disabled-bg-color: var(--color-bg-light);
   --el-disabled-text-color: var(--color-text-disabled);
   --el-disabled-border-color: var(--color-border-light);
+  --el-dialog-padding-primary: 16px;
+  --shell-menu-icon-opacity: 0.85;
+  --shell-menu-icon-opacity-hover: 1;
+  --shell-control-hover-shadow: none;
+  --shell-shadow: none;
+  --shell-shadow-hover: none;
+  --theme-status-radius: var(--radius-sm);
+  --theme-status-padding: 0 8px;
+  --theme-status-font-weight: 500;
 
   --theme-dialog-radius: var(--radius-lg);
   --theme-dialog-header-bg: transparent;
@@ -218,31 +231,6 @@
   background: var(--color-bg-base) !important;
   border: 1px solid var(--color-border-base) !important;
   border-radius: var(--radius-md) !important;
-}
-
-:root[data-theme="dark"] .el-button {
-  --el-button-size: var(--el-component-size);
-  font-size: var(--font-size-sm);
-  font-weight: 500;
-}
-
-:root[data-theme="dark"] .el-button:not(.is-link) {
-  height: var(--el-button-size);
-  padding: 0 14px;
-}
-
-:root[data-theme="dark"] .el-button--small {
-  --el-button-size: var(--el-component-size-small);
-  font-size: var(--font-size-xs);
-}
-
-:root[data-theme="dark"] .el-button--small:not(.is-link) {
-  padding: 0 10px;
-}
-
-:root[data-theme="dark"] .el-button--large {
-  --el-button-size: var(--el-component-size-large);
-  font-size: var(--font-size-base);
 }
 
 /* 深色模式遮罩与骨架屏 */

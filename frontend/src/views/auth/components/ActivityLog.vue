@@ -23,23 +23,23 @@
       <el-date-picker
         v-model="dateRange"
         type="daterange"
+        value-format="YYYY-MM-DD"
         range-separator="至"
         start-placeholder="开始日期"
         end-placeholder="结束日期"
-
         @change="handleFilterChange"
       />
     </div>
 
     <EmptyState
-      v-if="filteredActivities.length === 0"
+      v-if="displayActivities.length === 0"
       description="暂无真实业务操作记录"
       :image-size="96"
     />
     <el-timeline v-else class="activity-timeline">
       <el-timeline-item
-        v-for="(activity, index) in filteredActivities"
-        :key="index"
+        v-for="activity in displayActivities"
+        :key="activity.id || `${activity.timestamp}-${activity.content}`"
         :timestamp="activity.timestamp"
         :color="getActivityColor(activity.category)"
         placement="top"
@@ -58,8 +58,8 @@
       </el-timeline-item>
     </el-timeline>
 
-    <div class="load-more" v-if="hasMore && filteredActivities.length > 0">
-      <el-button type="primary" text @click="loadMore">
+    <div class="load-more" v-if="props.hasMore && displayActivities.length > 0">
+      <el-button type="primary" text :loading="props.loading" :disabled="props.loading" @click="loadMore">
         <el-icon><More /></el-icon> 加载更多活动
       </el-button>
     </div>
@@ -69,23 +69,36 @@
 <script setup>
 import { ref, computed } from 'vue'
 import {
-  Clock, Download, More
+  Clock, Download, More, User, Setting, Edit, CircleCheck, InfoFilled
 } from '@element-plus/icons-vue'
 
 const props = defineProps({
   activities: {
     type: Array,
     default: () => []
+  },
+  hasMore: {
+    type: Boolean,
+    default: false
+  },
+  loading: {
+    type: Boolean,
+    default: false
+  },
+  serverFiltered: {
+    type: Boolean,
+    default: false
   }
 })
 
-const emit = defineEmits(['export', 'load-more'])
+const emit = defineEmits(['export', 'load-more', 'filter-change'])
 
 const filterType = ref('all')
 const dateRange = ref([])
-const hasMore = ref(true)
 
-const filteredActivities = computed(() => {
+const displayActivities = computed(() => {
+  if (props.serverFiltered) return props.activities
+
   let result = props.activities
 
   if (filterType.value !== 'all') {
@@ -93,8 +106,8 @@ const filteredActivities = computed(() => {
   }
 
   if (dateRange.value && dateRange.value.length === 2) {
-    const start = new Date(dateRange.value[0]).getTime()
-    const end = new Date(dateRange.value[1]).getTime() + 86400000 // 包含结束当天
+    const start = new Date(`${dateRange.value[0]}T00:00:00`).getTime()
+    const end = new Date(`${dateRange.value[1]}T00:00:00`).getTime() + 86400000
     result = result.filter(a => {
       const time = new Date(a.timestamp).getTime()
       return time >= start && time < end
@@ -105,15 +118,31 @@ const filteredActivities = computed(() => {
 })
 
 const handleFilterChange = () => {
-  // 可以在这里触发后端筛选，目前是纯前端筛选
+  const [startDate, endDate] = Array.isArray(dateRange.value) && dateRange.value.length === 2
+    ? dateRange.value
+    : [undefined, undefined]
+  emit('filter-change', {
+    category: filterType.value === 'all' ? undefined : filterType.value,
+    startDate,
+    endDate
+  })
 }
 
 const loadMore = () => {
-  emit('load-more')
+  if (!props.loading && props.hasMore) {
+    emit('load-more')
+  }
 }
 
 const exportActivities = () => {
-  emit('export')
+  const [startDate, endDate] = Array.isArray(dateRange.value) && dateRange.value.length === 2
+    ? dateRange.value
+    : [undefined, undefined]
+  emit('export', {
+    category: filterType.value === 'all' ? undefined : filterType.value,
+    startDate,
+    endDate
+  })
 }
 
 const getActivityColor = (category) => {
@@ -128,12 +157,12 @@ const getActivityColor = (category) => {
 
 const getActivityIconComponent = (category) => {
   const map = {
-    login: 'User',
-    system: 'Setting',
-    profile: 'Edit',
-    task: 'CircleCheck'
+    login: User,
+    system: Setting,
+    profile: Edit,
+    task: CircleCheck
   }
-  return map[category] || 'InfoFilled'
+  return map[category] || InfoFilled
 }
 
 const getActivityCategoryName = (category) => {

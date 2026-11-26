@@ -32,13 +32,13 @@
       <div class="balance-card">
         <div class="balance-label">当前余额</div>
         <div class="balance-amount">
-          {{ formatMoney(account.balance ?? account.current_balance) }}
+          {{ formatMoney(account.balance ?? account.currentBalance) }}
         </div>
         <div class="balance-row">
           <div class="balance-item">
             <span class="balance-sub-label">期初余额</span>
             <span class="balance-sub-value"
-              >{{ formatMoney(account.initialBalance ?? account.opening_balance) }}</span
+              >{{ formatMoney(account.initialBalance ?? account.openingBalance) }}</span
             >
           </div>
           <div class="balance-item">

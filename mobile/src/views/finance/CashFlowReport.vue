@@ -48,7 +48,7 @@
           </div>
         </div>
       </template>
-      <Empty v-else :description="errorMessage || '暂无报表数据'"><Button plain type="primary" @click="loadReport">重新加载</Button></Empty>
+      <Empty v-else :description="errorMessage || '暂无报表数据'"><Button plain type="primary" @click="reloadReport">重新加载</Button></Empty>
     </div>
 
     <Popup v-model:show="showMonthPicker" position="bottom" round>
@@ -64,12 +64,15 @@
 </template>
 
 <script setup>
-  import { ref, onMounted, onBeforeUnmount } from 'vue'
+  import { ref, onMounted, onBeforeUnmount, onActivated, onDeactivated } from 'vue'
   import { NavBar, Loading, Empty, Button, Popup, DatePicker } from 'vant'
   import { financeApi } from '@/api'
   import { extractApiData } from '@/utils/apiHelper'
+  import { getMutationRevision, runFreshRead } from '@/utils/apiReadCache'
   import { getApiErrorMessage } from '@/utils/errorHandler'
   import dayjs from 'dayjs'
+
+  defineOptions({ name: 'FinanceCashFlowReport' })
 
   const now = dayjs()
   const startDate = ref(now.startOf('month').format('YYYY-MM-DD'))
@@ -127,6 +130,19 @@
         : selectedMonth.endOf('month').format('YYYY-MM-DD')
     loadReport()
   }
+
+  const reloadReport = () => runFreshRead(() => loadReport())
+
+  let deactivatedAtRevision = null
+  onDeactivated(() => {
+    deactivatedAtRevision = getMutationRevision()
+  })
+  onActivated(() => {
+    if (deactivatedAtRevision !== null && deactivatedAtRevision !== getMutationRevision()) {
+      deactivatedAtRevision = null
+      void runFreshRead(() => loadReport())
+    }
+  })
 
   onMounted(loadReport)
 </script>

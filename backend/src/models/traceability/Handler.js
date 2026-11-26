@@ -135,7 +135,10 @@ class TraceabilityHandler {
       // 生产环节是追溯的核心
       // 当生产任务完成时，通常会产生新的成品批次
 
-      const { productCode, productName, batchNumber, productionDate } = data;
+      const productCode = data.productCode || data.product_code;
+      const productName = data.productName || data.product_name;
+      const batchNumber = data.batchNumber || data.batch_number || data.batch_no;
+      const productionDate = data.productionDate || data.production_date;
 
       if (!productCode || !batchNumber) {
         return { success: false, message: '缺少产品编码或批次号' };

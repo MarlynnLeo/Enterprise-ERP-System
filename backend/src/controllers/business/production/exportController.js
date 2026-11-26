@@ -16,8 +16,25 @@ const ScopeGuard = require('../../../authorization/ScopeGuard');
  */
 exports.exportProductionData = async (req, res) => {
   try {
-    const { type = 'plans', startDate, endDate, status, departmentId, department_id } = req.query;
+    const {
+      type = 'plans',
+      startDate,
+      endDate,
+      status,
+      departmentId,
+      department_id,
+      keyword,
+    } = req.query;
     const deptId = departmentId || department_id;
+    const trimmedKeyword = String(keyword || '')
+      .trim()
+      .slice(0, 200);
+
+    if (!['plans', 'tasks'].includes(type)) {
+      const err = new Error(`不支持的导出类型: ${type}`);
+      err.statusCode = 400;
+      throw err;
+    }
 
     let query = '';
     const params = [];
@@ -68,6 +85,13 @@ exports.exportProductionData = async (req, res) => {
       if (status) {
         conditions.push('pp.status = ?');
         params.push(status);
+      }
+      if (trimmedKeyword) {
+        conditions.push(
+          '(pp.code LIKE ? OR pp.contract_code LIKE ? OR m.name LIKE ? OR m.code LIKE ? OR m.specs LIKE ?)'
+        );
+        const kw = `%${trimmedKeyword}%`;
+        params.push(kw, kw, kw, kw, kw);
       }
 
       const whereClause = `${conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : ''}${scopeClause.where || ''}`;

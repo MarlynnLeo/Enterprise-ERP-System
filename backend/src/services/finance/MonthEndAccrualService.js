@@ -12,7 +12,7 @@ const BusinessError = require('../../utils/BusinessError');
 const { accountingConfig } = require('../../config/accountingConfig');
 const { DOCUMENT_TYPES } = require('../../constants/financeConstants');
 const financeModel = require('../../models/finance');
-const { toLocalDateString } = require('../../utils/dateUtils');
+const { addDaysToDateString, toLocalDateString } = require('../../utils/dateUtils');
 const { resolveActorUserId } = require('../../utils/userUtils');
 
 const WIZARD_TRANSACTION_TYPES = Object.freeze({
@@ -89,7 +89,7 @@ class MonthEndAccrualService {
     const ph = transactionTypes.map(() => '?').join(', ');
     const [rows] = await connection.execute(
       `SELECT id, entry_number, voucher_word, voucher_number, entry_date, transaction_type,
-              document_number, total_debit, total_credit, description
+              document_number, description
          FROM gl_entries
         WHERE period_id = ?
           AND transaction_type IN (${ph})
@@ -101,20 +101,49 @@ class MonthEndAccrualService {
         ORDER BY id ASC${forUpdate ? ' FOR UPDATE' : ''}`,
       [periodId, ...transactionTypes]
     );
-    return rows.map((r) => ({
-      id: Number(r.id),
-      entryNumber: r.entry_number,
-      voucherDisplay:
-        r.voucher_word && r.voucher_number
-          ? `${r.voucher_word}-${String(r.voucher_number).padStart(4, '0')}`
-          : r.entry_number,
-      entryDate: toLocalDateString(r.entry_date),
-      transactionType: r.transaction_type,
-      documentNumber: r.document_number,
-      totalDebit: round2(r.total_debit),
-      totalCredit: round2(r.total_credit),
-      description: r.description,
-    }));
+    if (!rows.length) return [];
+
+    const entryIds = rows
+      .map((r) => Number(r.id))
+      .filter((id) => Number.isSafeInteger(id) && id > 0);
+    const totalsByEntryId = new Map();
+    if (entryIds.length > 0) {
+      const idPlaceholders = entryIds.map(() => '?').join(', ');
+      const [totalRows] = await connection.execute(
+        `SELECT entry_id,
+                COALESCE(SUM(debit_amount), 0) AS total_debit,
+                COALESCE(SUM(credit_amount), 0) AS total_credit
+           FROM gl_entry_items
+          WHERE entry_id IN (${idPlaceholders})
+          GROUP BY entry_id`,
+        entryIds
+      );
+      for (const tr of totalRows || []) {
+        totalsByEntryId.set(Number(tr.entry_id), {
+          totalDebit: round2(tr.total_debit),
+          totalCredit: round2(tr.total_credit),
+        });
+      }
+    }
+
+    return rows.map((r) => {
+      const entryId = Number(r.id);
+      const totals = totalsByEntryId.get(entryId) || { totalDebit: 0, totalCredit: 0 };
+      return {
+        id: entryId,
+        entryNumber: r.entry_number,
+        voucherDisplay:
+          r.voucher_word && r.voucher_number
+            ? `${r.voucher_word}-${String(r.voucher_number).padStart(4, '0')}`
+            : r.entry_number,
+        entryDate: toLocalDateString(r.entry_date),
+        transactionType: r.transaction_type,
+        documentNumber: r.document_number,
+        totalDebit: totals.totalDebit,
+        totalCredit: totals.totalCredit,
+        description: r.description,
+      };
+    });
   }
 
   static async getMonthEndWizardsStatus(periodId) {
@@ -342,6 +371,8 @@ class MonthEndAccrualService {
         MONETARY_CASH_PREFIXES.some((prefix) => String(a.account_code).startsWith(prefix))
     );
 
+    const nextEndDate = addDaysToDateString(endDate, 1);
+
     // 读取截至期末未结清外币应收与应付发票
     let openArRows = [];
     try {
@@ -362,7 +393,7 @@ class MonthEndAccrualService {
                         JOIN ar_receipts r ON r.id = ri.receipt_id
                        WHERE ri.invoice_id = i.id
                          AND r.receipt_date <= ?
-                         AND (COALESCE(r.status, 'normal') <> 'void' OR DATE(r.voided_at) > ?)
+                         AND (COALESCE(r.status, 'normal') <> 'void' OR r.voided_at >= ?)
                     ), 0) AS open_foreign
                FROM ar_invoices i
               WHERE i.invoice_date <= ?
@@ -374,7 +405,7 @@ class MonthEndAccrualService {
           WHERE inv.customer_id IS NOT NULL AND ABS(inv.open_foreign) > 0.005
           GROUP BY inv.customer_id, c.name, inv.currency_code
           ORDER BY inv.currency_code, inv.customer_id`,
-        [endDate, endDate, endDate]
+        [endDate, nextEndDate, endDate]
       );
       openArRows = rows;
     } catch (err) {
@@ -400,7 +431,7 @@ class MonthEndAccrualService {
                         JOIN ap_payments p ON p.id = pi.payment_id
                        WHERE pi.invoice_id = i.id
                          AND p.payment_date <= ?
-                         AND (COALESCE(p.status, 'normal') <> 'void' OR DATE(p.voided_at) > ?)
+                         AND (COALESCE(p.status, 'normal') <> 'void' OR p.voided_at >= ?)
                     ), 0) AS open_foreign
                FROM ap_invoices i
               WHERE i.invoice_date <= ?
@@ -412,7 +443,7 @@ class MonthEndAccrualService {
           WHERE inv.supplier_id IS NOT NULL AND ABS(inv.open_foreign) > 0.005
           GROUP BY inv.supplier_id, s.name, inv.currency_code
           ORDER BY inv.currency_code, inv.supplier_id`,
-        [endDate, endDate, endDate]
+        [endDate, nextEndDate, endDate]
       );
       openApRows = rows;
     } catch (err) {
@@ -537,6 +568,7 @@ class MonthEndAccrualService {
          FROM gl_entry_items ei
          JOIN gl_entries e ON e.id = ei.entry_id
         WHERE e.is_posted = 1
+          AND COALESCE(e.is_reversed, 0) = 0
           AND e.entry_date <= ?
           AND e.transaction_type = 'FX_REVALUATION_PARTY'
         GROUP BY ei.account_id, ei.customer_id, ei.supplier_id`,
@@ -1318,6 +1350,7 @@ class MonthEndAccrualService {
 
   static async computeBadDebtProvision(connection, chart, period, customRates = {}) {
     const endDate = period.endDate;
+    const nextEndDate = addDaysToDateString(endDate, 1);
     const rates = {
       current: customRates?.current !== undefined ? Math.max(0, Number(customRates.current)) : 0,
       within30Days:
@@ -1352,7 +1385,7 @@ class MonthEndAccrualService {
                   JOIN ar_receipts r ON r.id = ri.receipt_id
                  WHERE ri.invoice_id = i.id
                    AND r.receipt_date <= ?
-                   AND (COALESCE(r.status, 'normal') <> 'void' OR DATE(r.voided_at) > ?)
+                   AND (COALESCE(r.status, 'normal') <> 'void' OR r.voided_at >= ?)
               ), 0)`
                   : 'i.balance_amount'
               }
@@ -1378,7 +1411,7 @@ class MonthEndAccrualService {
         endDate,
         endDate,
         endDate,
-        endDate,
+        nextEndDate,
         endDate,
       ]);
       bucketRow = rows[0] || {};

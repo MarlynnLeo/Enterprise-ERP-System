@@ -122,7 +122,7 @@
         <el-pagination v-model:current-page="currentPage" v-model:page-size="pageSize"
           :page-sizes="[10, 20, 25, 50]" :total="total"
           layout="total, sizes, prev, pager, next, jumper"
-          @size-change="fetchData" @current-change="fetchData" />
+          @size-change="(val) => { currentPage = 1; pageSize = val; fetchData() }" @current-change="fetchData" />
       </div>
     </el-card>
 
@@ -206,6 +206,7 @@
           <el-select v-model="form.status">
             <el-option label="使用中" value="in_use" />
             <el-option label="校准中" value="calibrating" />
+            <el-option label="维修中" value="repaired" />
             <el-option label="闲置" value="idle" />
             <el-option label="已报废" value="scrapped" />
           </el-select>
@@ -335,11 +336,11 @@ const fetchData = async () => {
     tableData.value = data.list || [];
     total.value = data.total || 0;
 
-    // 计算统计
-    stats.total = data.total || tableData.value.length;
-    stats.inUse = tableData.value.filter(r => r.status === 'in_use').length;
-    stats.overdue = tableData.value.filter(r => r.daysUntilDue != null && r.daysUntilDue < 0).length;
-    stats.dueSoon = tableData.value.filter(r => r.daysUntilDue != null && r.daysUntilDue >= 0 && r.daysUntilDue <= 30).length;
+    const summary = data.statistics || {};
+    stats.total = summary.total ?? data.total ?? tableData.value.length;
+    stats.inUse = summary.inUse ?? tableData.value.filter(r => r.status === 'in_use').length;
+    stats.overdue = summary.overdue ?? tableData.value.filter(r => r.daysUntilDue != null && r.daysUntilDue < 0).length;
+    stats.dueSoon = summary.dueSoon ?? tableData.value.filter(r => r.daysUntilDue != null && r.daysUntilDue >= 0 && r.daysUntilDue <= 30).length;
   } catch {
     ElMessage.error('获取量具列表失败');
   } finally {
@@ -360,6 +361,8 @@ const handleDelete = (row) => {
         await qualityApi.deleteGauge(row.id);
         ElMessage.success('删除成功');
         fetchData();
+      } catch (error) {
+        ElMessage.error(getApiErrorMessage(error, '删除量具失败'));
       } finally {
         submitting.value = false;
       }

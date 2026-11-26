@@ -49,6 +49,7 @@
             range-separator="至"
             start-placeholder="开始日期"
             end-placeholder="结束日期"
+            value-format="YYYY-MM-DD"
             @change="handleSearch"
           />
         </el-form-item>
@@ -428,17 +429,17 @@
         </el-descriptions-item>
         <el-descriptions-item label="换货原因" :span="3">{{ currentExchange.exchangeReason || '-' }}</el-descriptions-item>
         <el-descriptions-item label="退回金额">
-          <span class="text-success font-weight-700">{{ formatCurrency(currentExchange.returnAmount ?? currentExchange.return_amount) }}</span>
+          <span class="text-success font-weight-700">{{ formatCurrency(currentExchange.returnAmount) }}</span>
         </el-descriptions-item>
         <el-descriptions-item label="换出金额">
-          <span class="text-primary font-weight-700">{{ formatCurrency(currentExchange.newAmount ?? currentExchange.new_amount) }}</span>
+          <span class="text-primary font-weight-700">{{ formatCurrency(currentExchange.newAmount) }}</span>
         </el-descriptions-item>
         <el-descriptions-item label="差价">
           <span
             class="font-weight-700"
             :class="(parseFloat(currentExchange.differenceAmount || 0)) > 0 ? 'amount-positive' : (parseFloat(currentExchange.differenceAmount || 0)) < 0 ? 'amount-negative' : 'amount-zero'"
           >
-            {{ formatSignedCurrency(currentExchange.differenceAmount ?? currentExchange.difference_amount) }}
+            {{ formatSignedCurrency(currentExchange.differenceAmount) }}
           </span>
         </el-descriptions-item>
         <el-descriptions-item label="备注" :span="3">{{ currentExchange.remark || currentExchange.remarks || '-' }}</el-descriptions-item>
@@ -658,7 +659,8 @@ import { useListDetailNavigation } from '@/composables/useListDetailNavigation'
 import { formatDate } from '@/utils/helpers/dateUtils'
 import { formatCurrency } from '@/utils/helpers/formatters'
 import 'dayjs'
-import { ref, onMounted, computed, watch, onBeforeUnmount, onDeactivated } from 'vue'
+import { ref, onMounted, onActivated, computed, watch, onBeforeUnmount, onDeactivated } from 'vue'
+import { usePageRequestScope } from '@/composables/usePageRequestScope'
 import { useAuthStore } from '@/stores/auth'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
@@ -840,10 +842,14 @@ const resetSearch = () => {
   searchQuery.value = ''
   statusFilter.value = ''
   dateRange.value = []
+  currentPage.value = 1
   fetchData()
 }
 // 获取换货单数据
+const exchangeListRequests = usePageRequestScope({ onLeave: () => { loading.value = false } })
 const fetchData = async () => {
+  const isCurrent = exchangeListRequests.start('list')
+  if (!isCurrent()) return
   const request = ++listRequestSequence
   loading.value = true
   try {
@@ -856,7 +862,7 @@ const fetchData = async () => {
       endDate: dateRange.value?.[1] || ''
     }
     const response = await salesApi.getExchanges(params)
-    if (request !== listRequestSequence) return
+    if (!isCurrent() || request !== listRequestSequence) return
     if (response?.data) {
       // 使用统一解析器
       const items = parseListData(response, { enableLog: false })
@@ -888,18 +894,26 @@ const fetchData = async () => {
       throw new Error('API响应数据格式错误')
     }
   } catch (error) {
-    if (request !== listRequestSequence) return
+    if (!isCurrent() || request !== listRequestSequence) return
     console.error('获取换货单数据失败:', error)
     ElMessage.error('获取换货单数据失败')
     // 清空数据
     exchangeRecords.value = []
     total.value = 0
   } finally {
-    if (request === listRequestSequence) loading.value = false
+    if (isCurrent() && request === listRequestSequence) loading.value = false
   }
 }
 // 在组件挂载时获取数据
+let exchangesActivatedOnce = false
 onMounted(() => {
+  fetchData()
+})
+onActivated(() => {
+  if (!exchangesActivatedOnce) {
+    exchangesActivatedOnce = true
+    return
+  }
   fetchData()
 })
 // 创建新换货单
@@ -1146,9 +1160,10 @@ const loadCompletedOrders = async () => {
       page: orderDialog.value.page,
       pageSize: orderDialog.value.pageSize,
       search: orderDialog.value.keyword || undefined,
-      status: 'completed' // 只查询已完成的出库单
+      status: 'completed', // 只查询已完成的出库单
+      allYears: true
     }
-    const response = await salesApi.getOutbounds(params)
+    const response = await salesApi.getOutbounds(params, { headers: { 'X-Data-Year': 'all' } })
     if (!session.isCurrent()) return
     const data = response.data || {}
     const items = parseListData(response, { enableLog: false })
@@ -1384,6 +1399,7 @@ const handleSubmit = async () => {
 }
 // 处理每页显示数量变化
 const handleSizeChange = (val) => {
+  currentPage.value = 1
   pageSize.value = val
   fetchData()
 }

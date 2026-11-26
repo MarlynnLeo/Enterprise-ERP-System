@@ -105,8 +105,8 @@
             <span>生效日期：<strong>{{ selectedRate.effectiveDate }}</strong></span>
             <span>
               来源：
-              <el-tag size="small" :type="selectedRate.source === 'api' ? 'success' : 'info'">
-                {{ selectedRate.source === 'api' ? '自动获取' : '手工录入' }}
+              <el-tag size="small" :type="isAutoSource(selectedRate.source) ? 'success' : 'info'">
+                {{ isAutoSource(selectedRate.source) ? '自动获取' : '手工录入' }}
               </el-tag>
             </span>
           </template>
@@ -119,6 +119,7 @@
         <el-table
           ref="rateTableRef"
           :data="tableData"
+          row-key="id"
           v-loading="loading"
           class="journal-table table-row-click w-full"
           border
@@ -140,8 +141,8 @@
           <el-table-column prop="effectiveDate" label="生效日期" width="140" />
           <el-table-column prop="source" label="来源" width="110" align="center">
             <template #default="{ row }">
-              <el-tag size="small" :type="row.source === 'api' ? 'success' : 'info'">
-                {{ row.source === 'api' ? '自动' : '手动' }}
+              <el-tag size="small" :type="isAutoSource(row.source) ? 'success' : 'info'">
+                {{ isAutoSource(row.source) ? '自动' : '手动' }}
               </el-tag>
             </template>
           </el-table-column>
@@ -209,19 +210,29 @@ let listVersion = 0
 const page = ref(1)
 const total = ref(0)
 const tableData = ref([])
+const globalStats = ref(null)
 const formVis = ref(false)
 const form = ref({})
 
 const currencies = ['USD','EUR','GBP','JPY','KRW','HKD','TWD','SGD','AUD','CAD','CHF','THB','MYR','PHP','VND','IDR','INR']
+const isAutoSource = (source) => source === 'api' || String(source || '').startsWith('public:')
 
 const exchangeStats = computed(() => {
+  if (globalStats.value) {
+    return {
+      totalCount: Number(globalStats.value.totalCount || 0),
+      currencyCount: Number(globalStats.value.currencyCount || 0),
+      apiCount: Number(globalStats.value.apiCount || 0),
+      manualCount: Number(globalStats.value.manualCount || 0)
+    }
+  }
   const rows = tableData.value || []
   const uniqueCurrencies = new Set(rows.map(r => r.fromCurrency).filter(Boolean))
   return {
     totalCount: total.value || rows.length,
     currencyCount: uniqueCurrencies.size,
-    apiCount: rows.filter(r => r.source === 'api').length,
-    manualCount: rows.filter(r => r.source !== 'api').length
+    apiCount: rows.filter(r => isAutoSource(r.source)).length,
+    manualCount: rows.filter(r => !isAutoSource(r.source)).length
   }
 })
 
@@ -251,12 +262,14 @@ const fetchList = async () => {
     const d = res.data || res
     tableData.value = d.list || []
     total.value = d.total || 0
+    globalStats.value = d.stats || null
     if (selectedRate.value) {
       selectedRate.value = tableData.value.find(r => r.id === selectedRate.value.id) || null
     }
   } catch (error) {
     if (version !== listVersion) return
     tableData.value = []
+    globalStats.value = null
     selectedRate.value = null
     total.value = 0
     ElMessage.error(getApiErrorMessage(error, '加载失败'))

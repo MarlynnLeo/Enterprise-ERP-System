@@ -1,12 +1,14 @@
 import { financeApi } from '@/api/finance'
 
+const MAX_BUDGET_OPTION_PAGES = 50
+
 /** Load every budget option using the server's real pagination contract. */
 export const loadBudgetOptions = async (params = {}, { isCurrent = () => true, onPage = () => {} } = {}) => {
   const { page: _page, pageSize: _pageSize, limit: _limit, ...filters } = params
   const rows = new Map()
   let page = 1
   let pageSize = 100
-  while (isCurrent()) {
+  while (isCurrent() && page <= MAX_BUDGET_OPTION_PAGES) {
     const response = await financeApi.budgets.getList({ ...filters, page, pageSize })
     if (!isCurrent()) return null
     const result = response.data

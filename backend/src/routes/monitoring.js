@@ -18,6 +18,7 @@ const {
 } = require('../middleware/performanceMonitor');
 const { logger } = require('../utils/logger');
 const { ResponseHandler } = require('../utils/responseHandler');
+const { currentDateString } = require('../utils/dateUtils');
 
 const LOG_DIR = path.resolve(__dirname, '../../logs');
 const LOG_LEVELS = ['error', 'warn', 'info', 'debug'];
@@ -31,7 +32,7 @@ function clampLogLimit(value) {
 
 function normalizeLogDate(value) {
   if (!value) {
-    return new Date().toISOString().slice(0, 10);
+    return currentDateString();
   }
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
     return null;

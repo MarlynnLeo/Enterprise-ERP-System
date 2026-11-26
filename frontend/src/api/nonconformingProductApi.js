@@ -3,8 +3,8 @@ import { api } from '@/services/axiosInstance'
 /**
  * Get NCP list
  */
-export function getList(params) {
-  return api.get('/quality/nonconforming-products', { params })
+export function getList(params, config = {}) {
+  return api.get('/quality/nonconforming-products', { ...config, params })
 }
 
 /**

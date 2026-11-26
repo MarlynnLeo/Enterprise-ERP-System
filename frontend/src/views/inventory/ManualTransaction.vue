@@ -126,17 +126,25 @@
             {{ row.operatorName || row.operator || '未知' }}
           </template>
         </el-table-column>
-        <el-table-column label="审核状态" width="100">
+        <el-table-column label="审核状态" width="120">
           <template #default="{ row }">
-            <el-tag :type="getApprovalStatusTag(row.approvalStatus)">
-              {{ getApprovalStatusText(row.approvalStatus) }}
+            <el-tag :type="getManualRowStatusMeta(row).type">
+              {{ getManualRowStatusMeta(row).text }}
             </el-tag>
           </template>
         </el-table-column>
         <el-table-column prop="remark" label="备注" min-width="120" show-overflow-tooltip />
         <template #actions="{ row }">
             <div class="table-actions">
-
+              <el-button
+                v-if="canEditManualRow(row)"
+                size="small"
+                type="primary"
+                v-permission="'inventory:manual:update'"
+                @click="handleEdit(row)"
+              >
+                <el-icon><Edit /></el-icon> 编辑
+              </el-button>
               <el-button
                 v-if="row.approvalStatus === 'pending'"
                 size="small"
@@ -147,7 +155,17 @@
                 <el-icon><Check /></el-icon> 审核
               </el-button>
               <el-button
-                v-if="row.approvalStatus === 'pending' && canDelete"
+                v-if="canResubmitManualRow(row)"
+                size="small"
+                type="warning"
+                v-permission="'inventory:manual:approve'"
+                :loading="resubmittingTransactionNo === row.transactionNo"
+                @click="handleResubmitFinance(row)"
+              >
+                <el-icon><RefreshRight /></el-icon> 重提财审
+              </el-button>
+              <el-button
+                v-if="canDeleteManualRow(row) && canDelete"
                 size="small"
                 type="danger"
                 v-permission="'inventory:manual:delete'"
@@ -468,6 +486,15 @@
       </div>
 
       <template #footer>
+        <el-button
+          v-if="canResubmitManualRow(currentRecord)"
+          type="warning"
+          v-permission="'inventory:manual:approve'"
+          :loading="resubmittingTransactionNo === currentRecord.transactionNo"
+          @click="handleResubmitFinance(currentRecord)"
+        >
+          重提财审
+        </el-button>
         <el-button @click="viewDialogVisible = false">关闭</el-button>
       </template>
     </AppDialog>
@@ -519,7 +546,7 @@
                 remote
                 reserve-keyword
                 placeholder="请输入物料编码或名称"
-                :remote-method="searchReturnMaterials"
+                :remote-method="debouncedSearchReturnMaterials"
                 :loading="returnMaterialLoading"
                 class="w-full"
                 @change="handleReturnMaterialChange"
@@ -588,7 +615,7 @@
                 remote
                 reserve-keyword
                 placeholder="请输入物料编码或名称"
-                :remote-method="searchIssueMaterials"
+                :remote-method="debouncedSearchIssueMaterials"
                 :loading="issueMaterialLoading"
                 class="w-full"
                 @change="handleIssueMaterialChange"
@@ -695,10 +722,11 @@ import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import { handleTableRowView } from '@/utils/tableRowView'
 import { formatLocalDate } from '@/utils/format';
-import { ref, reactive, onMounted, onBeforeUnmount, onDeactivated, nextTick, computed, watch } from 'vue'
+import { ref, reactive, onMounted, onActivated, onBeforeUnmount, onDeactivated, nextTick, computed, watch } from 'vue'
+import { createDebouncedRemoteSearch } from '@/utils/debouncedSearch'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
-import { Plus, Refresh, Check, Delete } from '@element-plus/icons-vue'
+import { Plus, Refresh, Check, Delete, Edit, RefreshRight } from '@element-plus/icons-vue'
 import { inventoryApi, baseDataApi, systemApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
 import {
@@ -787,12 +815,13 @@ const approvalForm = reactive({
 // 表单数据
 const form = reactive({
   transactionNo: '',
-  transactionType: 'in',
+  transactionType: '',
   transactionDate: '',
   operator: '',
   remark: '',
   items: [] // 明细列表
 })
+const resubmittingTransactionNo = ref('')
 
 // 当前查看的记录
 const currentRecord = reactive({
@@ -909,6 +938,31 @@ const getApprovalStatusText = (status) => {
 const getApprovalStatusTag = (status) => {
   return getApprovalStatusColor(status) || 'warning'
 }
+
+const getManualRowStatusMeta = (row) => {
+  if (row?.approvalStatus === 'approved' && row?.financeStatus) {
+    const map = {
+      pending: { text: '已审·待财审', type: 'warning' },
+      approved: { text: '已审·已过账', type: 'success' },
+      rejected: { text: '财审驳回', type: 'danger' },
+      reversed: { text: '财审反审', type: 'info' }
+    }
+    if (map[row.financeStatus]) return map[row.financeStatus]
+  }
+  return {
+    text: getApprovalStatusText(row?.approvalStatus),
+    type: getApprovalStatusTag(row?.approvalStatus)
+  }
+}
+
+const isFinanceRejectedRow = (row) =>
+  row?.approvalStatus === 'approved' && row?.financeStatus === 'rejected'
+const canEditManualRow = (row) =>
+  Boolean(row?.transactionNo) && (row?.approvalStatus === 'pending' || isFinanceRejectedRow(row))
+const canDeleteManualRow = (row) =>
+  Boolean(row?.transactionNo) && (row?.approvalStatus === 'pending' || isFinanceRejectedRow(row))
+const canResubmitManualRow = (row) =>
+  Boolean(row?.id && row?.transactionNo) && isFinanceRejectedRow(row)
 
 // 加载仓库列表
 const loadLocations = async () => {
@@ -1089,8 +1143,10 @@ const handleRemoveItem = (index) => {
   form.items.splice(index, 1)
 }
 
+let listRequestSeq = 0
 // 加载列表数据
 const loadTableData = async () => {
+  const requestSeq = ++listRequestSeq
   loading.value = true
   try {
     const params = {
@@ -1116,10 +1172,11 @@ const loadTableData = async () => {
       params.endDate = searchForm.dateRange[1]
     }
     if (searchForm.approvalStatus) {
-      params.approval_status = searchForm.approvalStatus
+      params.approvalStatus = searchForm.approvalStatus
     }
 
     const res = await inventoryApi.getManualTransactions(params)
+    if (requestSeq !== listRequestSeq) return
 
     // axios拦截器已自动解包ResponseHandler格式
     const responseData = res.data
@@ -1131,10 +1188,13 @@ const loadTableData = async () => {
       Object.assign(stats, responseData.stats)
     }
   } catch (error) {
+    if (requestSeq !== listRequestSeq) return
     console.error('加载数据失败:', error)
     ElMessage.error('加载数据失败')
   } finally {
-    loading.value = false
+    if (requestSeq === listRequestSeq) {
+      loading.value = false
+    }
   }
 }
 
@@ -1160,6 +1220,7 @@ const resetSearch = () => {
 // 分页变化
 const handleSizeChange = (val) => {
   pagination.pageSize = val
+  pagination.currentPage = 1
   loadTableData()
 }
 
@@ -1174,7 +1235,7 @@ const handleCreate = () => {
   dialogType.value = 'create'
   Object.assign(form, {
     transactionNo: '',
-    transactionType: 'in',
+    transactionType: inboundTypes.value[0]?.code || '',
     transactionDate: formatLocalDate(new Date()),
     operator: authStore.realName || authStore.user?.username || '',
     remark: '',
@@ -1193,6 +1254,52 @@ const handleCreate = () => {
       firstMaterialSelect.focus()
     }
   })
+}
+
+const handleEdit = async (row) => {
+  if (!row?.transactionNo || submitting.value || !authStore.hasPermission('inventory:manual:update')) return
+  if (!canEditManualRow(row)) {
+    ElMessage.warning('仅待审核或财务驳回且未入账的单据允许编辑')
+    return
+  }
+  try {
+    const res = await inventoryApi.getManualTransaction(row.transactionNo)
+    const detail = res.data || {}
+    dialogType.value = 'edit'
+    Object.assign(form, {
+      transactionNo: detail.transactionNo || row.transactionNo,
+      transactionType: detail.businessTypeCode || detail.transactionType || '',
+      transactionDate: formatLocalDate(detail.transactionDate || new Date()),
+      operator: detail.operatorName || detail.operator || row.operatorName || '',
+      remark: detail.remark || '',
+      items: (detail.items || []).map(item => ({
+        materialId: item.materialId,
+        materialCode: item.materialCode || '',
+        materialName: item.materialName || '',
+        specification: item.specification || '',
+        unitName: item.unitName || '',
+        locationId: item.locationId || null,
+        stockQuantity: 0,
+        quantity: Number(item.quantity) || '',
+        unitCost: item.unitCost !== null && item.unitCost !== undefined ? Number(item.unitCost) : null
+      }))
+    })
+    if (!form.items.length) handleAddMaterialRow()
+    dialogVisible.value = true
+    await Promise.all(
+      form.items.map(async (item) => {
+        if (!item.materialId || !item.locationId) return
+        try {
+          const stockRes = await inventoryApi.getMaterialStock(item.materialId, item.locationId)
+          item.stockQuantity = Number(stockRes.data?.stockQuantity ?? stockRes.data?.quantity ?? 0)
+        } catch {
+          item.stockQuantity = 0
+        }
+      })
+    )
+  } catch (error) {
+    ElMessage.error(getApiErrorMessage(error, '加载编辑数据失败'))
+  }
 }
 
 // 查看
@@ -1257,7 +1364,11 @@ const manualTransactionViewNavigation = computed(() => ({
 const batchActions = [
   { key: 'delete', label: '删除', type: 'danger', permission: 'inventory:manual:delete',
     getKey: row => row.transactionNo, getLabel: row => row.transactionNo,
-    canRun: row => row.approvalStatus === 'pending', execute: row => inventoryApi.deleteManualTransaction(row.transactionNo) },
+    canRun: row => canDeleteManualRow(row), execute: row => inventoryApi.deleteManualTransaction(row.transactionNo) },
+  { key: 'resubmit', label: '重提财审', type: 'warning', permission: 'inventory:manual:approve',
+    getKey: row => row.transactionNo, getLabel: row => row.transactionNo,
+    canRun: row => canResubmitManualRow(row),
+    execute: row => inventoryApi.approveManualTransaction(row.id, { action: 'approve', remark: '财务驳回后重提审核' }) },
   ...['approve', 'reject'].map(action => ({ key: action, label: action === 'approve' ? '审核通过' : '驳回',
     type: action === 'approve' ? 'success' : 'warning', permission: 'inventory:manual:approve',
     getKey: row => row.transactionNo, getLabel: row => row.transactionNo, canRun: row => row.approvalStatus === 'pending',
@@ -1267,22 +1378,26 @@ const batchActions = [
 // 删除
 const handleDelete = async (row) => {
   if (!row?.transactionNo || deletingTransaction.value || !canDelete.value) return
-  if (row.approvalStatus === 'rejected') {
-    ElMessage.warning('已驳回的单据无需删除')
+  if (!canDeleteManualRow(row)) {
+    ElMessage.warning('仅待审核或财务驳回且未入账的单据允许删除')
     return
   }
   const transactionNo = row.transactionNo
-  const approved = row.approvalStatus === 'approved'
+  const financeRejected = isFinanceRejectedRow(row)
   deletingTransaction.value = true
   try {
-    await ElMessageBox.confirm(approved ? '该单据已审核通过，删除后将回滚库存。确定要删除吗？' : '确定要删除这个单据吗？', approved ? '警告' : '提示', {
-      confirmButtonText: approved ? '确定删除' : '确定',
-      cancelButtonText: '取消',
-      type: 'warning',
-      distinguishCancelAndClose: true
-    })
+    await ElMessageBox.confirm(
+      financeRejected ? '该单据财务过账已被驳回且尚未正式入账，确定要删除吗？' : '确定要删除这个单据吗？',
+      financeRejected ? '警告' : '提示',
+      {
+        confirmButtonText: financeRejected ? '确定删除' : '确定',
+        cancelButtonText: '取消',
+        type: 'warning',
+        distinguishCancelAndClose: true
+      }
+    )
     await inventoryApi.deleteManualTransaction(transactionNo)
-    ElMessage.success(approved ? '删除成功，库存已回滚' : '删除成功')
+    ElMessage.success('删除成功')
     if (viewDialogVisible.value && currentRecord.transactionNo === transactionNo) viewDialogVisible.value = false
     await loadTableData()
   } catch (error) {
@@ -1291,6 +1406,27 @@ const handleDelete = async (row) => {
     ElMessage.error(getApiErrorMessage(error, '删除失败'))
   } finally {
     deletingTransaction.value = false
+  }
+}
+
+const handleResubmitFinance = async (row) => {
+  if (!canResubmitManualRow(row) || resubmittingTransactionNo.value || approvalSubmitting.value) return
+  if (!authStore.hasPermission('inventory:manual:approve')) {
+    ElMessage.warning('您没有审核手工出入库单的权限')
+    return
+  }
+  resubmittingTransactionNo.value = row.transactionNo
+  try {
+    await inventoryApi.approveManualTransaction(row.id, {
+      action: 'approve',
+      remark: '财务驳回后重提审核'
+    })
+    ElMessage.success('已重新提交财务过账审核，财务审核通过后正式入账')
+    await handleManualApprovalChanged()
+  } catch (error) {
+    ElMessage.error(getApiErrorMessage(error, '重提财审失败'))
+  } finally {
+    resubmittingTransactionNo.value = ''
   }
 }
 
@@ -1325,7 +1461,7 @@ const handleApproveConfirm = async () => {
       action: 'approve',
       remark: approvalForm.remark
     })
-    ElMessage.success('审核通过，库存已更新')
+    ElMessage.success('业务审批通过，已提交财务过账审核，财务审核通过后正式入账')
     approvalDialogVisible.value = false
     await handleManualApprovalChanged()
   } catch (error) {
@@ -1339,6 +1475,10 @@ const handleApproveConfirm = async () => {
 // 审核驳回
 const handleReject = async () => {
   if (approvalSubmitting.value) return
+  if (!String(approvalForm.remark || '').trim()) {
+    ElMessage.warning('请填写驳回原因')
+    return
+  }
   try {
     approvalSubmitting.value = true
     await inventoryApi.approveManualTransaction(approvalForm.id, {
@@ -1451,6 +1591,9 @@ const searchIssueMaterials = async (query) => {
   }
 }
 
+const debouncedSearchReturnMaterials = createDebouncedRemoteSearch(searchReturnMaterials)
+const debouncedSearchIssueMaterials = createDebouncedRemoteSearch(searchIssueMaterials)
+
 // 提取物料列表已统一使用 parseListData 解析器
 
 // 自动填充仓库信息
@@ -1548,7 +1691,8 @@ const handleExchangeSubmit = async () => {
 
 // 提交表单
 const handleSubmit = async () => {
-  if (!formRef.value || submitting.value || !dialogVisible.value || !authStore.hasPermission('inventory:manual:create')) return
+  const requiredPerm = dialogType.value === 'create' ? 'inventory:manual:create' : 'inventory:manual:update'
+  if (!formRef.value || submitting.value || !dialogVisible.value || !authStore.hasPermission(requiredPerm)) return
   submitting.value = true
   try {
     let valid
@@ -1575,23 +1719,28 @@ const handleSubmit = async () => {
     // 确认期间的表单数据和选择保持不变，网络请求使用同一份快照。
     const data = {
       transactionType: form.transactionType, transactionDate: form.transactionDate, remark: form.remark || '',
-      items: form.items.map(item => ({ material_id: item.materialId, location_id: item.locationId,
-        quantity: Number(item.quantity), unit_cost: isInboundForm.value ? Number(item.unitCost) : null }))
+      items: form.items.map(item => ({ materialId: item.materialId, locationId: item.locationId,
+        quantity: Number(item.quantity), unitCost: isInboundForm.value ? Number(item.unitCost) : null }))
     }
     if (!isInboundForm.value) {
       const messages = form.items.flatMap((item, index) => Number(item.quantity) > Number(item.stockQuantity)
         ? [`第${index + 1}行【${item.materialName}】：需要${item.quantity}，库存${item.stockQuantity}`] : [])
       if (messages.length) {
         try {
-          await ElMessageBox.confirm(`以下物料库存不足：\n${messages.join('\n')}\n\n是否继续创建？（需审核通过后才会出库）`, '库存不足提示', {
-            confirmButtonText: '继续创建', cancelButtonText: '取消', type: 'warning', dangerouslyUseHTMLString: false
+          await ElMessageBox.confirm(`以下物料库存不足：\n${messages.join('\n')}\n\n是否继续保存？（需审核通过后才会出库）`, '库存不足提示', {
+            confirmButtonText: '继续保存', cancelButtonText: '取消', type: 'warning', dangerouslyUseHTMLString: false
           })
         } catch { return }
       }
     }
     if (!dialogVisible.value) return
-    await inventoryApi.createManualTransaction(data)
-    ElMessage.success('创建成功，等待审核')
+    if (dialogType.value === 'edit' && form.transactionNo) {
+      await inventoryApi.updateManualTransaction(form.transactionNo, data)
+      ElMessage.success('更新成功')
+    } else {
+      await inventoryApi.createManualTransaction(data)
+      ElMessage.success('创建成功，等待审核')
+    }
     dialogVisible.value = false
     loadTableData()
   } catch (error) {
@@ -1602,10 +1751,22 @@ const handleSubmit = async () => {
 }
 
 // 初始化
-onMounted(() => {
+let activatedOnce = false
+const refreshPageData = () => {
   loadBusinessTypes()
   loadLocations()
   loadTableData()
+}
+onMounted(() => {
+  activatedOnce = true
+  refreshPageData()
+})
+onActivated(() => {
+  if (!activatedOnce) {
+    activatedOnce = true
+    return
+  }
+  refreshPageData()
 })
 </script>
 

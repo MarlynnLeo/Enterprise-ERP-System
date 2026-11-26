@@ -104,18 +104,18 @@
       </div>
     </el-card>
     <!-- 新建首检单弹窗 -->
-    <CreateDialog v-model:visible="showCreateDialog" @success="handleCreateSuccess" />
+    <CreateDialog v-if="createDialogEverOpened" v-model:visible="showCreateDialog" @success="handleCreateSuccess" />
 
     <!-- 检验弹窗 -->
-    <InspectDialog v-model:visible="showInspectDialog" :inspection="currentInspection" @success="handleInspectSuccess" />
+    <InspectDialog v-if="inspectDialogEverOpened" v-model:visible="showInspectDialog" :inspection="currentInspection" @success="handleInspectSuccess" />
 
     <!-- 查看详情弹窗 -->
-    <ViewDialog v-model:visible="showViewDialog" :inspection="currentViewInspection"
+    <ViewDialog v-if="viewDialogEverOpened" v-model:visible="showViewDialog" :inspection="currentViewInspection"
       :detail-source="firstArticleTableRef" :detail-record="currentViewRecord"
       :detail-loading="firstArticleDetailBusy" :loading="viewLoading" @closed="clearClosedView" />
 
     <!-- 首检规则配置弹窗 -->
-    <RulesDialog v-model:visible="showRulesDialog" />
+    <RulesDialog v-if="rulesDialogEverOpened" v-model:visible="showRulesDialog" />
   </div>
 </template>
 <script setup>
@@ -166,6 +166,14 @@ const showCreateDialog = ref(false)
 const showInspectDialog = ref(false)
 const showViewDialog = ref(false)
 const showRulesDialog = ref(false)
+const createDialogEverOpened = ref(false)
+const inspectDialogEverOpened = ref(false)
+const viewDialogEverOpened = ref(false)
+const rulesDialogEverOpened = ref(false)
+watch(showCreateDialog, (visible) => { if (visible) createDialogEverOpened.value = true }, { immediate: true })
+watch(showInspectDialog, (visible) => { if (visible) inspectDialogEverOpened.value = true }, { immediate: true })
+watch(showViewDialog, (visible) => { if (visible) viewDialogEverOpened.value = true }, { immediate: true })
+watch(showRulesDialog, (visible) => { if (visible) rulesDialogEverOpened.value = true }, { immediate: true })
 const currentInspection = ref(null)
 const currentViewInspection = ref(null)
 const currentViewRecord = ref(null)
@@ -205,7 +213,15 @@ const leaveInspectionPage = () => {
 }
 onBeforeUnmount(leaveInspectionPage)
 onDeactivated(leaveInspectionPage)
-onActivated(() => { pageActive = true })
+let firstArticleActivatedOnce = false
+onActivated(() => {
+  pageActive = true
+  if (!firstArticleActivatedOnce) {
+    firstArticleActivatedOnce = true
+    return
+  }
+  void Promise.all([fetchList(), fetchStats()])
+})
 // 获取首检列表
 const fetchList = async () => {
   loading.value = true
@@ -252,7 +268,7 @@ const handleReset = () => {
   handleSearch()
 }
 // 分页
-const handleSizeChange = (val) => { pageSize.value = val; fetchList() }
+const handleSizeChange = (val) => { currentPage.value = 1; pageSize.value = val; fetchList() }
 const handleCurrentChange = (val) => { currentPage.value = val; fetchList() }
 // 查看
 const loadInspection = async (row) => {
@@ -378,8 +394,8 @@ const handlePrint = async (row) => {
     const items = data.items || data.inspectionItems || [];
     const html = await printService.generateByDefaultTemplate('quality', 'first_article_inspection', {
       ...printData,
-      document_no: printData.inspectionNo,
-      date: printData.inspection_date !== '-' ? printData.inspection_date : printData.plannedDate,
+      document_no: printData.inspection_no,
+      date: printData.inspection_date !== '-' ? printData.inspection_date : printData.planned_date,
       items: items.map((item, index) => ({
         index: index + 1,
         item_code: item.itemCode || item.code || '',

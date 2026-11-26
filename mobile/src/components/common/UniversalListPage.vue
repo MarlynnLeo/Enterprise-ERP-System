@@ -187,7 +187,7 @@
 </template>
 
 <script setup>
-  import { ref, computed, watch, onMounted, getCurrentInstance } from 'vue'
+  import { ref, computed, watch, onMounted, onActivated, onDeactivated, getCurrentInstance } from 'vue'
   import { useRouter } from 'vue-router'
   import { NavBar, Search, PullRefresh, List, Empty, Button, BackTop } from 'vant'
   import SvgIcon from '@/components/icons/index.vue'
@@ -196,6 +196,7 @@
   import dayjs from 'dayjs'
   import { useDebouncedRef } from '@/composables/useDebounce'
   import { usePagination } from '@/composables/usePagination'
+  import { getMutationRevision, runFreshRead } from '@/utils/apiReadCache'
   import { getAiBusinessHandoff, getAiBusinessFilterParams, watchAiBusinessHandoff } from '@/utils/aiBusinessHandoff'
 
   const props = defineProps({
@@ -490,8 +491,12 @@
   const calculateStatistics = (data, responseData = {}) => {
     const stats = {}
     if (!props.config.stats) return stats
+    const serverStats = responseData?.statistics
     props.config.stats.forEach((stat) => {
-      if (stat.field === 'total' || stat.field === 'totalMaterials') {
+      const serverKey = stat.serverField || stat.field
+      if (serverStats && serverStats[serverKey] !== undefined && serverStats[serverKey] !== null) {
+        stats[stat.field] = Number(serverStats[serverKey]) || 0
+      } else if (stat.field === 'total' || stat.field === 'totalMaterials') {
         stats[stat.field] = totalCount.value > 0 ? totalCount.value : (responseData.total || data.length)
       } else if (stat.field === 'lowStock') {
         stats.lowStock = data.filter((i) => {
@@ -548,7 +553,7 @@
   }
 
   const onLoad = () => loadData()
-  const onRefresh = () => loadData(true)
+  const onRefresh = () => runFreshRead(() => loadData(true))
   watchAiBusinessHandoff(router, next => {
     handoff = next
     handoffFilters = getAiBusinessFilterParams(next)
@@ -557,6 +562,16 @@
     activeTag.value = next.status || 'all'
     queryPageSize.value = next.pageSize
     void refreshPage({ ...queryParams(), keyword: searchValue.value || undefined, search: searchValue.value || undefined }, next.page)
+  })
+  let deactivatedAtRevision = null
+  onDeactivated(() => {
+    deactivatedAtRevision = getMutationRevision()
+  })
+  onActivated(() => {
+    if (deactivatedAtRevision !== null && deactivatedAtRevision !== getMutationRevision()) {
+      deactivatedAtRevision = null
+      void runFreshRead(() => loadData(true))
+    }
   })
   onMounted(onLoad)
 </script>
@@ -590,15 +605,15 @@
     color: var(--text-primary);
   }
 
-  // ========== 统计概览 ==========
+  // ========== 统计概览 — 经典紧凑横排摘要条 ==========
   .stats-banner {
     display: flex;
     align-items: center;
     justify-content: space-around;
     background: var(--bg-secondary);
     border-radius: var(--radius-md);
-    min-height: 74px;
-    padding: 12px 8px;
+    min-height: 58px;
+    padding: 10px 8px;
     margin: 8px 0 12px;
     border: 1px solid var(--surface-border, var(--border-subtle));
     box-shadow: none;
@@ -610,8 +625,11 @@
     gap: 2px;
   }
   .stat-num {
-    font-size: 1.25rem;
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 1.125rem;
     font-weight: 600;
+    line-height: 1.3;
     color: var(--text-primary);
     &.bg-blue {
       color: var(--ds-blue-text);

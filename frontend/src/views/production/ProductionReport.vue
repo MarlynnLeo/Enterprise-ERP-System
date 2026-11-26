@@ -617,10 +617,23 @@ const rules = {
 // 获取任务列表
 const fetchTaskList = async () => {
   try {
-    // 报工只允许选择已发料或生产中的任务，避免绕过发料/开工流转
-    const response = await productionApi.getProductionTasks({ status: 'in_progress' })
-    // 使用统一解析器
-    taskList.value = parseListData(response, { enableLog: false })
+    // 报工只允许选择生产中的任务；分页拉取避免超过默认10条被截断
+    const allTasks = []
+    let current = 1
+    let totalCount = Infinity
+    while (allTasks.length < totalCount && current <= 20) {
+      const response = await productionApi.getProductionTasks(
+        { status: 'in_progress', page: current, pageSize: 100 },
+        { headers: { 'X-Data-Year': 'all' } }
+      )
+      const list = parseListData(response, { enableLog: false })
+      const meta = parseResponseData(response, {})
+      totalCount = Number(meta?.total) || list.length
+      allTasks.push(...list)
+      if (list.length < 100) break
+      current += 1
+    }
+    taskList.value = allTasks
   } catch (error) {
     console.error('获取生产任务列表失败:', error)
     ElMessage.error('获取生产任务列表失败')
@@ -713,7 +726,7 @@ const fetchDetailData = async () => {
       productName: item.productName,
       processName: item.processName || '-',
       reportDate: dayjs(item.reportTime).format('YYYY-MM-DD'),
-      plannedQuantity: item.reportQuantity || 0,
+      plannedQuantity: item.plannedQuantity || item.reportQuantity || 0,
       completedQuantity: item.completedQuantity || 0,
       qualifiedQuantity: item.qualifiedQuantity || 0,
       unqualifiedQuantity: item.unqualifiedQuantity || item.defectiveQuantity || 0,
@@ -791,7 +804,9 @@ const handleExport = async () => {
     const params = {
       startDate,
       endDate,
-      taskId: searchForm.value.taskId
+      taskId: searchForm.value.taskId || undefined,
+      operator: searchForm.value.operator || undefined,
+      keyword: searchForm.value.keyword || undefined
     }
 
     const response = await productionApi.exportProductionReports(params)

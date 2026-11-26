@@ -90,7 +90,11 @@
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="createTime" label="创建时间" width="180"></el-table-column>
+        <el-table-column prop="createdAt" label="创建时间" width="180">
+          <template #default="scope">
+            {{ scope.row.createdAt || scope.row.createTime ? formatDateTime(scope.row.createdAt || scope.row.createTime) : '-' }}
+          </template>
+        </el-table-column>
         <template #actions="scope">
             <div class="table-actions">
               <el-button
@@ -328,6 +332,7 @@
 
 <script setup>
 import { handleTableRowView } from '@/utils/tableRowView'
+import { formatDateTime } from '@/utils/helpers/dateUtils'
 import { ref, reactive, onMounted, onBeforeUnmount, onDeactivated, computed, watch } from 'vue';
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index';

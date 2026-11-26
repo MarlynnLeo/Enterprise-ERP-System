@@ -1424,12 +1424,16 @@ async function submitManualEntry() {
   const current = () => !disposed && props.modelValue && session === dialogSequence
   try {
     if (!(await formRef.value.validate().catch(() => false))) return
-    if (!current()) return
     const error = manualEntryError(entryForm, flatAccounts.value)
     if (error) {
       ElMessage.warning(error)
       return
     }
+    if (manualAuxFormRef.value && !(await manualAuxFormRef.value.validate().catch(() => false))) {
+      ElMessage.warning('请完善当前分录的辅助核算信息')
+      return
+    }
+    if (!current()) return
     const response = await financeApi.createEntry(manualEntryPayload(entryForm))
     if (disposed) return
     ElMessage.success('凭证录入成功')

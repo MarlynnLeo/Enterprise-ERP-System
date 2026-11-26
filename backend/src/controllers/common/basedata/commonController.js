@@ -106,7 +106,7 @@ const commonController = {
           size: req.file.size,
         },
       });
-      ResponseHandler.success(res, { fileUrl, filename: req.file.filename }, '上传成功');
+      ResponseHandler.success(res, { url: fileUrl, fileUrl, filename: req.file.filename }, '上传成功');
     } catch (error) {
       if (fileUrl) FileAccessService.removeLocalFile(fileUrl);
       logger.error('文件上传失败:', error);

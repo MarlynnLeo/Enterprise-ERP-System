@@ -88,10 +88,10 @@
 
 <script setup>
 import { formatLocalDate } from '@/utils/format';
-import { ref, reactive, onMounted, computed, onBeforeUnmount } from 'vue'
+import { ref, reactive, onMounted, onActivated, computed, onBeforeUnmount } from 'vue'
 import { Refresh, Download } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
-import { echarts } from '@/utils/echartsCore'
+import { loadEcharts } from '@/utils/lazyCharts'
 import { financeApi } from '@/api/finance'
 import { parseDataObject } from '@/utils/responseParser'
 import { alphaColor, getCssTokenValue } from '@/utils/designTokens'
@@ -134,6 +134,7 @@ let statusChart = null
 let categoryChart = null
 let trendChart = null
 let forecastChart = null
+let disposed = false
 
 const formatMoney = (val) => {
   if (val === null || val === undefined || val === '') return '-'
@@ -146,36 +147,41 @@ const loadData = async () => {
   if (loading.value) return
   dataLoaded.value = false
   loading.value = true
+  // 概览、看板统计、折旧预测与 ECharts 懒加载全部并行执行
+  const echartsTask = loadEcharts()
+  const forecastTask = loadForecast()
   try {
-    // 1. 获取汇总概览 (复用原有的统计接口)
-    const statsRes = await financeApi.getAssetStats()
+    const [statsRes, dashRes, echarts] = await Promise.all([
+      financeApi.getAssetStats(),
+      financeApi.getAssetDashboardStats(),
+      echartsTask,
+    ])
+    if (disposed) return
+
     const statsData = parseDataObject(statsRes, { enableLog: false })
     summary.totalAssets = statsData.total || 0
     summary.totalValue = statsData.totalValue || 0
     summary.netValue = statsData.netValue || 0
     summary.inUseCount = statsData.inUseCount || 0
 
-    // 2. 获取看板图表数据
-    const dashRes = await financeApi.getAssetDashboardStats()
     const dashData = parseDataObject(dashRes, { enableLog: false })
     reportSnapshot.statusStats = dashData.statusStats || []
     reportSnapshot.categoryStats = dashData.categoryStats || []
     reportSnapshot.trendStats = dashData.trendStats || []
 
-    renderStatusChart(dashData.statusStats)
-    renderCategoryChart(dashData.categoryStats)
-    renderTrendChart(dashData.trendStats)
+    renderStatusChart(dashData.statusStats, echarts)
+    renderCategoryChart(dashData.categoryStats, echarts)
+    renderTrendChart(dashData.trendStats, echarts)
     dataLoaded.value = true
-
   } catch (err) {
-    ElMessage.error('加载看板数据失败')
-    console.error(err)
+    if (!disposed) {
+      ElMessage.error('加载看板数据失败')
+      console.error(err)
+    }
   } finally {
     loading.value = false
   }
-
-  // 单独加载预测数据以免阻塞主面板
-  loadForecast()
+  await forecastTask
 }
 
 const loadForecast = async () => {
@@ -183,14 +189,17 @@ const loadForecast = async () => {
   forecastLoading.value = true
   forecastLoaded.value = false
   try {
-    const res = await financeApi.getAssetDepreciationForecast({ months: forecastMonths.value })
-    if (requestId !== forecastRequestId) return
+    const [res, echarts] = await Promise.all([
+      financeApi.getAssetDepreciationForecast({ months: forecastMonths.value }),
+      loadEcharts(),
+    ])
+    if (disposed || requestId !== forecastRequestId) return
     const forecastData = parseDataObject(res, { enableLog: false })
     reportSnapshot.forecast = Array.isArray(forecastData) ? forecastData : []
-    renderForecastChart(forecastData)
+    renderForecastChart(forecastData, echarts)
     forecastLoaded.value = true
   } catch {
-    if (requestId !== forecastRequestId) return
+    if (disposed || requestId !== forecastRequestId) return
     ElMessage.error('加载预测数据失败')
   } finally {
     if (requestId === forecastRequestId) forecastLoading.value = false
@@ -198,8 +207,8 @@ const loadForecast = async () => {
 }
 
 // 渲染状态饼图
-const renderStatusChart = (data = []) => {
-  if (!statusChartRef.value) return
+const renderStatusChart = (data = [], echarts) => {
+  if (!statusChartRef.value || !echarts) return
   if (!statusChart) statusChart = echarts.init(statusChartRef.value)
 
   const chartData = data.map(item => ({
@@ -237,8 +246,8 @@ const renderStatusChart = (data = []) => {
 }
 
 // 渲染类别饼图
-const renderCategoryChart = (data = []) => {
-  if (!categoryChartRef.value) return
+const renderCategoryChart = (data = [], echarts) => {
+  if (!categoryChartRef.value || !echarts) return
   if (!categoryChart) categoryChart = echarts.init(categoryChartRef.value)
 
   const chartData = data.map(item => ({
@@ -266,8 +275,8 @@ const renderCategoryChart = (data = []) => {
 }
 
 // 渲染趋势图
-const renderTrendChart = (data = []) => {
-  if (!trendChartRef.value) return
+const renderTrendChart = (data = [], echarts) => {
+  if (!trendChartRef.value || !echarts) return
   if (!trendChart) trendChart = echarts.init(trendChartRef.value)
 
   const months = data.map(item => item.month)
@@ -316,8 +325,8 @@ const renderTrendChart = (data = []) => {
 }
 
 // 渲染折旧预测图
-const renderForecastChart = (data = []) => {
-  if (!forecastChartRef.value) return
+const renderForecastChart = (data = [], echarts) => {
+  if (!forecastChartRef.value || !echarts) return
   if (!forecastChart) forecastChart = echarts.init(forecastChartRef.value)
 
   const months = data.map(item => item.month)
@@ -394,12 +403,21 @@ const handleResize = () => {
   forecastChart?.resize()
 }
 
+let activatedOnce = false
 onMounted(() => {
   loadData()
   window.addEventListener('resize', handleResize)
+  activatedOnce = true
+})
+
+onActivated(() => {
+  if (activatedOnce) {
+    loadData()
+  }
 })
 
 onBeforeUnmount(() => {
+  disposed = true
   window.removeEventListener('resize', handleResize)
   statusChart?.dispose()
   categoryChart?.dispose()

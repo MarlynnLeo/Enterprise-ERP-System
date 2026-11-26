@@ -13,6 +13,21 @@
  * @param {number} decimals - 小数位数
  * @returns {{ text: string, unit: string }} 格式化后的文本和单位
  */
+const numberFormatterCache = new Map();
+
+const formatLocaleNumber = (val, decimals = 2) => {
+  const safeDecimals = Number.isInteger(decimals) && decimals >= 0 ? decimals : 2;
+  let formatter = numberFormatterCache.get(safeDecimals);
+  if (!formatter) {
+    formatter = new Intl.NumberFormat('zh-CN', {
+      minimumFractionDigits: safeDecimals,
+      maximumFractionDigits: safeDecimals,
+    });
+    numberFormatterCache.set(safeDecimals, formatter);
+  }
+  return formatter.format(val);
+};
+
 const abbreviateNumber = (val, decimals = 2) => {
   const abs = Math.abs(val);
   const sign = val < 0 ? '-' : '';
@@ -33,10 +48,7 @@ const abbreviateNumber = (val, decimals = 2) => {
   }
   // 小数值保持千分位
   return {
-    text: val.toLocaleString('zh-CN', {
-      minimumFractionDigits: decimals,
-      maximumFractionDigits: decimals,
-    }),
+    text: formatLocaleNumber(val, decimals),
     unit: '',
   };
 };
@@ -173,10 +185,7 @@ export const formatAmount = (amount, decimals = 2) => {
   const num = parseFloat(amount);
   if (isNaN(num)) return '-';
 
-  return num.toLocaleString('zh-CN', {
-    minimumFractionDigits: decimals,
-    maximumFractionDigits: decimals,
-  });
+  return formatLocaleNumber(num, decimals);
 };
 
 export const formatNumberRaw = (num, decimals = 2) => {
@@ -185,8 +194,5 @@ export const formatNumberRaw = (num, decimals = 2) => {
   const val = parseFloat(num);
   if (isNaN(val)) return '0';
 
-  return val.toLocaleString('zh-CN', {
-    minimumFractionDigits: decimals,
-    maximumFractionDigits: decimals,
-  });
+  return formatLocaleNumber(val, decimals);
 };

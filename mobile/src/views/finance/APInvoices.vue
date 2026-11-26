@@ -24,6 +24,8 @@
   import { financeApi } from '@/api'
   import { financeCurrency, formatFinanceMoney } from '@/utils/financeCurrency'
 
+  defineOptions({ name: 'FinanceAPInvoices' })
+
   const router = useRouter()
   const route = useRoute()
 

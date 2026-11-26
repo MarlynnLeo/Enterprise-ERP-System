@@ -15,7 +15,7 @@
             type="success"
             :icon="SetUp"
             :disabled="selectedTasks.length === 0"
-            v-permission="'production:tasks:create'"
+            v-permission="'production:tasks:update'"
             @click="openBatchScheduleDialog"
           >
             一键排程 ({{ selectedTasks.length }})
@@ -174,7 +174,7 @@
               <!-- 查看按钮 -->
 
               <!-- 编辑按钮 - 只在发料前显示 -->
-              <el-button v-permission="'production:tasks:create'"
+              <el-button v-permission="'production:tasks:update'"
                 v-if="scope.row.status === 'pending' || scope.row.status === 'allocated' || scope.row.status === 'preparing'"
                 size="small"
                 type="primary"
@@ -308,7 +308,7 @@
                 remote
                 reserve-keyword
                 default-first-option
-                :remote-method="searchPlans"
+                :remote-method="debouncedSearchPlans"
                 :loading="planSearchLoading"
                 @focus="handlePlanSelectFocus"
               >
@@ -335,11 +335,21 @@
             </el-form-item>
           </el-col>
           <el-col :span="12">
-            <el-form-item label="生产数量">
-              <el-input v-model="formData.quantity" disabled>
-                <template #append v-if="isQuantityValid(formData.quantity)">件</template>
-                <template #append v-else>-</template>
-              </el-input>
+            <el-form-item label="生产数量" prop="quantity">
+              <el-input-number
+                v-model="formData.quantity"
+                :min="0.0001"
+                :max="maxTaskQuantity > 0 ? maxTaskQuantity : undefined"
+                :precision="4"
+                :controls="false"
+                :disabled="!formData.productId && !formData.planId"
+                class="w-full"
+                placeholder="请输入生产数量"
+                @change="onScheduleParamsChange"
+              />
+              <span v-if="selectedPlanRecord" class="meta-md">
+                计划总量 {{ selectedPlanRecord.quantity }}，当前可下推上限 {{ maxTaskQuantity ?? selectedPlanRecord.remainingQuantity }}
+              </span>
             </el-form-item>
           </el-col>
         </el-row>
@@ -453,7 +463,7 @@
       <template #footer>
         <span class="dialog-footer">
           <el-button @click="handleModalCancel">取消</el-button>
-          <el-button type="primary" v-permission="taskSubmitPermission" :disabled="formPreparing || planPreparing" @click="handleModalOk">确认</el-button>
+          <el-button type="primary" v-permission="taskSubmitPermission" :loading="taskSubmitting" :disabled="formPreparing || planPreparing || taskSubmitting" @click="handleModalOk">确认</el-button>
         </span>
       </template>
         </AppDialog>
@@ -678,7 +688,7 @@
             remote
             reserve-keyword
             placeholder="选择原物料"
-            :remote-method="searchShopMaterials"
+            :remote-method="debouncedSearchShopMaterials"
             :loading="shopMaterialLoading"
             class="w-full"
             @change="(id) => onShopMaterialChange('from', id)"
@@ -693,7 +703,7 @@
             remote
             reserve-keyword
             placeholder="选择物料"
-            :remote-method="searchShopMaterials"
+            :remote-method="debouncedSearchShopMaterials"
             :loading="shopMaterialLoading"
             class="w-full"
             @change="(id) => onShopMaterialChange('to', id)"
@@ -736,6 +746,7 @@ import { useProductProcessSelection } from '@/composables/useProductProcessSelec
 import { useDialogLoadSession } from '@/composables/useDialogLoadSession'
 import { routeOptionLabel } from '@/utils/productProcessRoute'
 import { ref, computed, onMounted, onBeforeUnmount, onActivated, onDeactivated, watch } from 'vue'
+import { createDebouncedRemoteSearch } from '@/utils/debouncedSearch'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { baseDataApi, financeApi, inventoryApi, productionApi } from '@/api'
@@ -787,8 +798,11 @@ const planSearchLoading = ref(false)  // 搜索加载状态
 const modalVisible = ref(false)
 const { loading: formPreparing, begin: beginFormPreparation } = useDialogLoadSession(modalVisible)
 const planPreparing = ref(false)
+const taskSubmitting = ref(false)
 let activeFormSession = null
 let preparedPlanId
+let originalPlanId
+let originalTaskQuantity = 0
 let taskPageActive = true
 let formPlanRequest = 0
 let planSearchRequest = 0
@@ -858,6 +872,7 @@ const searchShopMaterials = async (keyword) => {
     shopMaterialLoading.value = false
   }
 }
+const debouncedSearchShopMaterials = createDebouncedRemoteSearch(searchShopMaterials)
 
 const onShopMaterialChange = (target, materialId) => {
   const selected = shopMaterialOptions.value.find((item) => item.id === materialId)
@@ -900,58 +915,31 @@ const openShopRequest = async (row, type) => {
 }
 
 const submitShopRequest = async () => {
-  if (!shopRequestFormRef.value) return
+  if (!shopRequestFormRef.value || shopRequestSaving.value) return
   await shopRequestFormRef.value.validate(async (valid) => {
-    if (!valid) return
+    if (!valid || shopRequestSaving.value) return
     if (shopRequestType.value === 'exchange' && !shopRequestForm.value.fromMaterialId) {
       ElMessage.warning('请选择退下物料')
       return
     }
     shopRequestSaving.value = true
     try {
-      const currentUser = authStore.user?.realName || authStore.user?.name || authStore.realName || ''
-      await inventoryApi.createOutbound({
-        outboundDate: dayjs().format('YYYY-MM-DD'),
-        status: 'draft',
-        outboundType: shopRequestType.value === 'exchange' ? 'exchange' : 'supplement',
-        productionTaskId: shopRequestForm.value.taskId,
-        forceExcess: true,
-        issueReason: shopRequestForm.value.reason,
-        remark: shopRequestType.value === 'exchange'
-          ? `【换料申请】${shopRequestForm.value.remark || shopRequestForm.value.reason}`
-          : `【补料申请】${shopRequestForm.value.remark || shopRequestForm.value.reason}`,
-        items: [
-          {
-            materialId: shopRequestForm.value.toMaterialId,
-            quantity: shopRequestForm.value.quantity,
-            unitId: shopRequestForm.value.toUnitId,
-            remark: shopRequestForm.value.remark
-          }
-        ]
-      })
-      if (shopRequestType.value === 'exchange') {
-        await inventoryApi.createInbound({
-          inboundDate: dayjs().format('YYYY-MM-DD'),
-          locationId: shopRequestForm.value.returnLocationId,
-          status: 'draft',
-          operator: currentUser,
-          inboundType: 'production_return',
-          referenceType: 'production_task',
-          referenceId: shopRequestForm.value.taskId,
-          referenceNo: shopRequestForm.value.taskCode,
-          remark: `【换料退回】${shopRequestForm.value.remark || shopRequestForm.value.reason}`,
-          items: [
-            {
-              materialId: shopRequestForm.value.fromMaterialId,
-              quantity: shopRequestForm.value.quantity,
-              unitId: shopRequestForm.value.fromUnitId,
-              locationId: shopRequestForm.value.returnLocationId,
-              remark: shopRequestForm.value.reason
-            }
-          ]
-        })
+      const requestType = shopRequestType.value === 'exchange' ? 'exchange' : 'supplement'
+      const payload = {
+        requestType,
+        toMaterialId: shopRequestForm.value.toMaterialId,
+        toUnitId: shopRequestForm.value.toUnitId || undefined,
+        quantity: shopRequestForm.value.quantity,
+        reason: shopRequestForm.value.reason,
+        remark: shopRequestForm.value.remark || ''
       }
-      ElMessage.success(shopRequestType.value === 'exchange'
+      if (requestType === 'exchange') {
+        payload.fromMaterialId = shopRequestForm.value.fromMaterialId
+        payload.fromUnitId = shopRequestForm.value.fromUnitId || undefined
+        payload.returnLocationId = shopRequestForm.value.returnLocationId
+      }
+      await productionApi.createMaterialRequest(shopRequestForm.value.taskId, payload)
+      ElMessage.success(requestType === 'exchange'
         ? '换料申请已提交，等待仓库确认出库和新料/退回入库'
         : '补料申请已提交，等待仓库确认出库')
       shopRequestVisible.value = false
@@ -993,7 +981,10 @@ const invalidateTaskForm = () => {
 watch(modalVisible, open => { if (!open) invalidateTaskForm() }, { flush: 'sync' })
 onBeforeUnmount(() => { taskPageActive = false; invalidateTaskForm() })
 onDeactivated(() => { taskPageActive = false; invalidateTaskForm(); modalVisible.value = false })
-onActivated(() => { taskPageActive = true })
+onActivated(() => {
+  taskPageActive = true
+  void fetchTaskList()
+})
 
 // ===== 批量排程相关状态 =====
 const selectedTasks = ref([])
@@ -1034,8 +1025,41 @@ const taskSubmitPermission = computed(() =>
   formData.value.id ? 'production:tasks:update' : 'production:tasks:create'
 )
 
+const selectedPlanRecord = computed(() => {
+  if (!formData.value.planId) return null
+  return [...planList.value, ...filteredPlanList.value].find(
+    plan => plan && String(plan.id) === String(formData.value.planId)
+  ) || null
+})
+
+const maxTaskQuantity = computed(() => {
+  const plan = selectedPlanRecord.value
+  if (!plan) return undefined
+  const remaining = Math.max(0, Number(plan.remainingQuantity) || 0)
+  const editCredit = formData.value.id && String(formData.value.planId) === String(originalPlanId)
+    ? (Number(originalTaskQuantity) || 0)
+    : 0
+  return Number((remaining + editCredit).toFixed(4))
+})
+
 const rules = {
   planId: [{ required: false, message: '请选择生产计划', trigger: 'change' }],
+  quantity: [{
+    required: true,
+    validator: (_rule, value, callback) => {
+      const num = Number(value)
+      if (!Number.isFinite(num) || num <= 0) {
+        callback(new Error('请输入大于 0 的生产数量'))
+        return
+      }
+      if (maxTaskQuantity.value !== undefined && num > maxTaskQuantity.value + 0.00001) {
+        callback(new Error(`生产数量不能超过当前计划可下推上限(${maxTaskQuantity.value})`))
+        return
+      }
+      callback()
+    },
+    trigger: ['blur', 'change']
+  }],
   startDate: [{ required: true, message: '请选择开始日期', trigger: 'change' }],
   expectedEndDate: [{ required: true, message: '请选择预计结束日期', trigger: 'change' }],
   manager: [{ required: true, message: '请选择生产组', trigger: 'change' }]
@@ -1176,7 +1200,7 @@ const fetchPlanList = async (isCurrent = () => taskPageActive) => {
     const response = await productionApi.getProductionPlans({
       page: 1,
       pageSize: 50
-    })
+    }, { headers: { 'X-Data-Year': 'all' } })
 
     // 使用统一解析器
     if (!isCurrent() || request !== planListRequest) return
@@ -1198,12 +1222,16 @@ const fetchPlanList = async (isCurrent = () => taskPageActive) => {
 // 格式化计划数据
 const formatPlanItem = (plan) => {
   const quantity = parseQuantity(plan.quantity);
+  const pushedQuantity = parseQuantity(plan.pushedQuantity) || 0;
+  const remainingQuantity = Math.max(0, Number(((Number(quantity) || 0) - (Number(pushedQuantity) || 0)).toFixed(4)));
   return {
     id: plan.id,
     code: plan.code,
     productId: plan.productId,
     productName: plan.productName || '未知产品',
     quantity: quantity,
+    pushedQuantity,
+    remainingQuantity,
     startDate: plan.startDate,
     endDate: plan.endDate,
     status: plan.status
@@ -1230,7 +1258,7 @@ const searchPlans = async (query) => {
       page: 1,
       pageSize: 50,
       keyword: query.trim()
-    })
+    }, { headers: { 'X-Data-Year': 'all' } })
     if (!isCurrent()) return
 
     const planItems = parseListData(response, { enableLog: false })
@@ -1252,6 +1280,7 @@ const searchPlans = async (query) => {
     if (isCurrent()) planSearchLoading.value = false
   }
 }
+const debouncedSearchPlans = createDebouncedRemoteSearch(searchPlans)
 
 // 计划下拉框获得焦点时加载初始数据
 const handlePlanSelectFocus = async () => {
@@ -1267,7 +1296,7 @@ const handlePlanSelectFocus = async () => {
       const response = await productionApi.getProductionPlans({
         page: 1,
         pageSize: 50
-      })
+      }, { headers: { 'X-Data-Year': 'all' } })
       if (!isCurrent()) return
       const planItems = parseListData(response, { enableLog: false })
       filteredPlanList.value = planItems
@@ -1307,6 +1336,7 @@ const getStatusClass = (status) => {
 
 // 分页处理
 const handleSizeChange = (val) => {
+  currentPage.value = 1
   pageSize.value = val
   fetchTaskList()
 }
@@ -1349,6 +1379,8 @@ const showCreateModal = async () => {
     ])
     if (!session.isCurrent()) return
     if (!taskCode) { modalVisible.value = false; return }
+    originalPlanId = undefined
+    originalTaskQuantity = 0
     commitTaskForm({
       code: taskCode, planId: undefined, productId: '', productName: '', quantity: '',
       processTemplateId: undefined, startDate: null, expectedEndDate: null, manager: '', remarks: '',
@@ -1370,6 +1402,8 @@ const handleEdit = async (record) => {
       if (!session.isCurrent()) return
     }
     const relatedPlan = planList.value.find(plan => String(plan.id) === String(record.planId))
+    originalPlanId = record.planId ? Number(record.planId) : undefined
+    originalTaskQuantity = parseQuantity(record.quantity) || 0
     const draft = {
       ...record, code: record.code || record.taskCode || '',
       planId: record.planId ? Number(record.planId) : undefined,
@@ -1402,12 +1436,13 @@ const handleEdit = async (record) => {
 }
 
 const handleModalOk = async () => {
-  if (!formRef.value || !modalVisible.value || formPreparing.value || planPreparing.value) return
+  if (!formRef.value || !modalVisible.value || formPreparing.value || planPreparing.value || taskSubmitting.value) return
   if (!authStore.hasPermission(taskSubmitPermission.value)) {
     ElMessage.error('无权提交生产任务')
     return
   }
 
+  taskSubmitting.value = true
   try {
     await formRef.value.validate()
 
@@ -1441,6 +1476,8 @@ const handleModalOk = async () => {
   } catch (error) {
     console.error('提交表单失败:', error)
     ElMessage.error(getApiErrorMessage(error, '提交表单失败'))
+  } finally {
+    taskSubmitting.value = false
   }
 }
 
@@ -1713,7 +1750,7 @@ const handlePlanChange = async (planId) => {
     planPreparing.value = false
     return
   }
-  const selectedPlan = planList.value.find(plan => String(plan.id) === String(planId))
+  const selectedPlan = [...planList.value, ...filteredPlanList.value].find(plan => String(plan.id) === String(planId))
   if (!selectedPlan) { form.planId = preparedPlanId; planPreparing.value = false; return }
   planPreparing.value = true
   try {
@@ -1722,8 +1759,11 @@ const handlePlanChange = async (planId) => {
       fetchProductionGroupByProduct(selectedPlan.productId, '', { commit: false, isCurrent }),
     ])
     if (!isCurrent()) return
+    const defaultQuantity = Number(selectedPlan.remainingQuantity) > 0
+      ? selectedPlan.remainingQuantity
+      : (selectedPlan.remainingQuantity === 0 ? 0 : selectedPlan.quantity)
     const draft = { ...form, productId: selectedPlan.productId, productName: selectedPlan.productName,
-      quantity: selectedPlan.quantity, manager: groupData.manager, processTemplateId: selection?.templateId }
+      quantity: defaultQuantity, manager: groupData.manager, processTemplateId: selection?.templateId }
     const schedule = await doScheduleCalculation({ form: draft, isCurrent, commit: false })
     if (!isCurrent()) return
     commitTaskForm(draft, modalTitle.value, selection, groupData.groups, originalTaskProcess.value, schedule || emptyTaskSchedule())
@@ -1764,7 +1804,7 @@ const updateTaskStats = (statistics) => {
       total: Number(statistics.total) || 0,
       pending: Number(statistics.pending) || 0,
       preparing: Number(statistics.preparing) || 0,
-      material_issued: Number(statistics.material_issued) || 0,
+      material_issued: Number(statistics.materialIssued ?? statistics.material_issued) || 0,
       in_progress: Number(statistics.in_progress) || Number(statistics.inProgress) || 0,
       completed: Number(statistics.completed) || 0,
       cancelled: Number(statistics.cancelled) || 0

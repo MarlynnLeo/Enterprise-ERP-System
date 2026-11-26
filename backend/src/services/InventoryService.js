@@ -10,6 +10,7 @@ const db = require('../config/db');
 const cacheService = require('./cache/CacheManager'); // ✅ 新增：缓存服务
 const Precision = require('../utils/precision');
 const { INTERNAL_POSTING_TOKEN } = require('./inventoryPostingContext');
+const { toLocalDateString } = require('../utils/dateUtils');
 
 /**
  * 统一的库存管理服务 - 单表架构版本
@@ -385,11 +386,11 @@ class InventoryService {
   }
 
   static normalizeTransactionDate(value) {
-    const date = value ? new Date(value) : new Date();
-    if (Number.isNaN(date.getTime())) {
+    try {
+      return toLocalDateString(value);
+    } catch {
       throw new Error(`无效的库存交易日期: ${value}`);
     }
-    return date.toISOString().slice(0, 10);
   }
 
   static async resolveTransactionDate({ transactionDate, referenceType, referenceNo }, connection) {

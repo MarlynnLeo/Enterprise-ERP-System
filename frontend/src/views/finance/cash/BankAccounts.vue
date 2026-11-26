@@ -405,10 +405,11 @@
       <div class="pagination-container">
         <el-pagination :page-sizes="PAGE_SIZE_OPTIONS"
           background
-          layout="total, prev, pager, next"
+          layout="total, sizes, prev, pager, next"
           :total="transactionsTotal"
           :current-page="transactionsCurrentPage"
           :page-size="transactionsPageSize"
+          @size-change="handleTransactionsSizeChange"
           @current-change="handleTransactionsPageChange"
         >
         </el-pagination>
@@ -428,7 +429,7 @@ import { parsePaginatedData, parseDataObject } from '@/utils/responseParser'
 import { getCommonStatusText, getCommonStatusColor } from '@/constants/systemConstants'
 import { formatCurrency, formatLocalDate, maskBankAccount } from '@/utils/format'
 
-import { ref, reactive, computed, onMounted, watch } from 'vue';
+import { ref, reactive, computed, onMounted, onActivated, watch } from 'vue';
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index';
 import { Plus, Edit, List, Lock, Unlock, Refresh } from '@element-plus/icons-vue';
@@ -597,7 +598,9 @@ const handleRowDblClick = (row) => {
 };
 
 // 加载账户列表
+let accountsRequestSeq = 0;
 const loadAccounts = async () => {
+  const requestSeq = ++accountsRequestSeq;
   loading.value = true;
   try {
     const params = {
@@ -609,6 +612,7 @@ const loadAccounts = async () => {
     };
 
     const response = await financeApi.getBankAccounts(params);
+    if (requestSeq !== accountsRequestSeq) return;
     // 使用统一的响应解析工具
     const { list, total: totalCount } = parsePaginatedData(response, { enableLog: false });
     accountList.value = list.map(account => ({
@@ -636,12 +640,15 @@ const loadAccounts = async () => {
     // 加载账户统计
     loadAccountsStats();
   } catch (error) {
+    if (requestSeq !== accountsRequestSeq) return;
     console.error('加载银行账户列表失败:', error);
     ElMessage.error('加载银行账户列表失败');
     accountList.value = [];
     total.value = 0;
   } finally {
-    loading.value = false;
+    if (requestSeq === accountsRequestSeq) {
+      loading.value = false;
+    }
   }
 };
 
@@ -884,12 +891,19 @@ const resetAccountForm = () => {
 // 分页相关方法
 const handleSizeChange = (size) => {
   pageSize.value = size;
+  currentPage.value = 1;
   loadAccounts();
 };
 
 const handleCurrentChange = (page) => {
   currentPage.value = page;
   loadAccounts();
+};
+
+const handleTransactionsSizeChange = (size) => {
+  transactionsPageSize.value = size;
+  transactionsCurrentPage.value = 1;
+  loadTransactions();
 };
 
 const handleTransactionsPageChange = (page) => {
@@ -917,8 +931,16 @@ const goToTransactions = () => {
 };
 
 // 页面加载时执行
+let activatedOnce = false;
 onMounted(() => {
   loadAccounts();
+  activatedOnce = true;
+});
+
+onActivated(() => {
+  if (activatedOnce) {
+    loadAccounts();
+  }
 });
 
 const { checkedRows, batchBusy, onBatchSelectionChange, onBatchBusyChange, handleBatchComplete } = useFinanceBatchSelection(accountList, accountTableRef)

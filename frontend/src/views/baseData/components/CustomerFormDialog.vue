@@ -59,7 +59,7 @@
       <el-form-item label="电子邮箱" prop="email">
         <el-input v-model="form.email" placeholder="请输入电子邮箱"></el-input>
       </el-form-item>
-      <el-form-item label="信用额度" prop="creditLimit">
+      <el-form-item v-if="canMaintainCredit" label="信用额度" prop="creditLimit">
         <el-input-number v-model="form.creditLimit" :min="0" :precision="2" :step="100" placeholder="请输入信用额度"></el-input-number>
       </el-form-item>
       <el-form-item label="收款账期(天)" prop="paymentTermDays">
@@ -103,6 +103,8 @@ import { parsePaginatedData } from '@/utils/responseParser'
 import { normalizeCustomerStatus } from '@/utils/customerStatus'
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import { useDialogFormSession } from '@/composables/useDialogFormSession'
+import { useAuthStore } from '@/stores/auth'
+import { canMaintainMaterialPrices } from '@/utils/priceVisibility'
 
 const props = defineProps({
   modelValue: Boolean,
@@ -125,6 +127,11 @@ const props = defineProps({
 
 const emit = defineEmits(['update:modelValue', 'success'])
 
+const authStore = useAuthStore()
+const canMaintainCredit = computed(() =>
+  canMaintainMaterialPrices((code) => authStore.hasPermission(code))
+)
+const creditLimitMasked = ref(false)
 const formRef = ref(null)
 const { submitting, beginSubmission, captureSession, invalidate } = useDialogFormSession(props)
 let codeRequest = 0
@@ -160,6 +167,7 @@ const rules = {
 // 监听editData变化以初始化表单
 const fillForm = (newVal) => {
   isEdit.value = true
+  creditLimitMasked.value = newVal.creditLimit === '***'
   Object.assign(form, {
     id: newVal.id || '',
     code: newVal.code || '',
@@ -169,7 +177,7 @@ const fillForm = (newVal) => {
     contactPhone: newVal.contactPhone || '',
     email: newVal.email || '',
     address: newVal.address || '',
-    creditLimit: parseFloat(newVal.creditLimit) || 0,
+    creditLimit: creditLimitMasked.value ? '***' : (parseFloat(newVal.creditLimit) || 0),
     paymentTermDays:
       newVal.paymentTermDays != null && newVal.paymentTermDays !== ''
         ? Number(newVal.paymentTermDays)
@@ -191,6 +199,7 @@ const handleVisibilityChange = (visible) => {
 
 const resetForm = () => {
   if (formRef.value) formRef.value.resetFields()
+  creditLimitMasked.value = false
   form.id = ''
   form.code = ''
   form.name = ''
@@ -227,11 +236,18 @@ const generateCode = async () => {
     const month = (now.getMonth() + 1).toString().padStart(2, '0')
     const prefix = `KH${year}${month}`
 
-    const response = await baseDataApi.getCustomers({ page: 1, pageSize: 1, code: prefix })
+    const response = await baseDataApi.getCustomers({ page: 1, pageSize: 100, code: prefix })
     if (!canApply()) return
-    const { total: matchCount } = parsePaginatedData(response, { enableLog: false })
-
-    const newCode = `${prefix}${String(matchCount + 1).padStart(4, '0')}`
+    const { list, total: matchCount } = parsePaginatedData(response, { enableLog: false })
+    const escapedPrefix = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const suffixPattern = new RegExp(`^${escapedPrefix}(\\d+)$`)
+    const maxSuffix = (list || []).reduce((max, item) => {
+      const m = String(item?.code || '').match(suffixPattern)
+      const num = m ? Number(m[1]) : 0
+      return Number.isFinite(num) && num > max ? num : max
+    }, 0)
+    const nextSeq = Math.max(maxSuffix, Number(matchCount) || 0) + 1
+    const newCode = `${prefix}${String(nextSeq).padStart(4, '0')}`
     form.code = newCode
     ElMessage.success(`已生成编码: ${newCode}`)
   } catch (error) {
@@ -259,13 +275,15 @@ const submitForm = async () => {
       email: form.email ? form.email.trim() : '',
       address: form.address ? form.address.trim() : '',
       customerType: form.customerType || 'direct',
-      creditLimit: parseFloat(form.creditLimit) || 0,
       paymentTermDays:
         form.paymentTermDays != null && form.paymentTermDays !== ''
           ? Number(form.paymentTermDays)
           : 30,
       status: normalizeCustomerStatus(form.status),
       remark: form.remark ? form.remark.trim() : ''
+    }
+    if (canMaintainCredit.value && !creditLimitMasked.value && form.creditLimit !== '***') {
+      formData.creditLimit = parseFloat(form.creditLimit) || 0
     }
 
     if (editing) await baseDataApi.updateCustomer(customerId, formData)

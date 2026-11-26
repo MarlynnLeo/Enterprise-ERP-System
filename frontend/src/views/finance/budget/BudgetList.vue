@@ -293,7 +293,7 @@
           :total="pagination.total"
           :page-sizes="PAGE_SIZE_OPTIONS"
           layout="total, sizes, prev, pager, next, jumper"
-          @size-change="fetchData"
+          @size-change="handleSizeChange"
           @current-change="fetchData"
         />
       </div>
@@ -401,6 +401,11 @@ const handleRowDblClick = (row) => {
   if (row) {
     handleView(row);
   }
+};
+
+const handleSizeChange = () => {
+  pagination.page = 1;
+  fetchData();
 };
 
 // 获取数据

@@ -293,7 +293,8 @@
   </div>
 </template>
 <script setup>
-import { ref, onMounted, onUnmounted, watch, nextTick } from 'vue'
+import { ref, onMounted, onUnmounted, onActivated, onDeactivated, watch, nextTick, defineAsyncComponent } from 'vue'
+const AppDialog = defineAsyncComponent(() => import('@/components/ui/AppDialog.vue'))
 import { useVisibilityInterval } from '@/composables/useVisibilityInterval'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import {
@@ -591,6 +592,14 @@ onMounted(() => {
   if (autoScroll.value) {
     nextTick(() => startAutoScroll())
   }
+})
+onActivated(() => {
+  if (autoScroll.value) {
+    nextTick(() => startAutoScroll())
+  }
+})
+onDeactivated(() => {
+  stopAutoScroll()
 })
 onUnmounted(() => {
   disposed = true

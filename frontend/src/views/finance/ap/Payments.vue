@@ -213,7 +213,7 @@
           <el-table-column prop="paymentDate" label="付款日期" width="110" align="center"></el-table-column>
           <el-table-column prop="invoiceNumber" label="对应发票" width="180">
             <template #default="scope">
-              <el-link v-if="scope.row.invoiceNumber" type="primary" :underline="false" @click.stop="jumpToInvoice(scope.row)">
+              <el-link v-if="scope.row.invoiceNumber" type="primary" underline="never" @click.stop="jumpToInvoice(scope.row)">
                 {{ scope.row.invoiceNumber }}
               </el-link>
               <span v-else class="text-gray-300">-</span>
@@ -248,7 +248,7 @@
 
       <div class="journal-totals">
         <span>本页合计（CNY）</span>
-        <span>付款金额 <strong>{{ formatCurrency(pageTotals.amount) }}</strong></span>
+        <span>付款原币 <strong>{{ pageTotals.currencySummary }}</strong></span>
         <span>本位币合计 <strong>{{ formatCurrency(pageTotals.baseAmount) }}</strong></span>
       </div>
 
@@ -456,7 +456,7 @@
           <el-link
             v-if="detailData.invoiceNumber"
             type="primary"
-            :underline="false"
+            underline="never"
             @click="jumpToInvoiceFromDetail"
             title="查看对应应付发票"
           >
@@ -616,14 +616,14 @@ import PaymentApprovalField from '../components/PaymentApprovalField.vue';
 import PaymentApprovalCenter from '../components/PaymentApprovalCenter.vue';
 import { useSettlementRequest } from '../components/useSettlementRequest';
 import SettlementRecoveryDialog from '../components/SettlementRecoveryDialog.vue';
-import { formatSettlementAmount, matchingSettlementBanks, settlementCurrency, settlementCurrencyFields, settlementValidationError } from '../components/settlementCurrency';
+import { formatSettlementAmount, matchingSettlementBanks, settlementCurrency, settlementCurrencyFields, settlementValidationError, toBaseCnyAmount } from '../components/settlementCurrency';
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination';
 import { getThemeDefaultPageSize } from '@/utils/themePageSize';
 import { getApiErrorMessage } from '@/utils/errorHandler';
 import { getCommonStatusText, getCommonStatusColor } from '@/constants/systemConstants';
 import { formatCurrency, formatLocalDate } from '@/utils/format';
 import PrintDialog from '@/components/common/PrintDialog.vue';
-import { ref, reactive, computed, onMounted, nextTick, watch } from 'vue';
+import { ref, reactive, computed, onMounted, onActivated, nextTick, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus/es/components/message/index';
 import { InfoFilled, Plus, View, Refresh, Printer, } from '@element-plus/icons-vue';
@@ -687,7 +687,7 @@ const paymentStats = computed(() => {
   const normal = list.filter((p) => p.status === 'normal').length;
   const voided = list.filter((p) => p.status === 'void').length;
   const totalAmount = list.reduce(
-    (sum, p) => sum + (Number(p.baseAmount ?? (settlementCurrency(p) === 'CNY' ? p.totalAmount ?? p.amount : 0)) || 0),
+    (sum, p) => sum + toBaseCnyAmount(p.totalAmount ?? p.amount, p, p.baseAmount),
     0
   );
   return {
@@ -700,18 +700,22 @@ const paymentStats = computed(() => {
 
 const pageTotals = computed(() => {
   const list = paymentList.value || [];
-  return list.reduce(
-    (acc, row) => ({
-      amount: acc.amount + (Number(row.amount ?? row.totalAmount) || 0),
-      baseAmount:
-        acc.baseAmount +
-        (Number(
-          row.baseAmount ??
-            (settlementCurrency(row) === 'CNY' ? row.totalAmount ?? row.amount : 0)
-        ) || 0),
-    }),
-    { amount: 0, baseAmount: 0 }
-  );
+  const byCurrency = new Map();
+  let baseAmount = 0;
+  for (const row of list) {
+    const amt = Number(row.amount ?? row.totalAmount) || 0;
+    const currency = settlementCurrency(row);
+    byCurrency.set(currency, (byCurrency.get(currency) || 0) + amt);
+    baseAmount += toBaseCnyAmount(amt, row, row.baseAmount);
+  }
+  const currencySummary = [...byCurrency.entries()]
+    .map(([currency, amt]) => formatSettlementAmount(amt, currency))
+    .join(' + ');
+  return {
+    amount: byCurrency.size === 1 ? [...byCurrency.values()][0] : 0,
+    currencySummary: currencySummary || formatCurrency(0),
+    baseAmount,
+  };
 });
 
 // 行点击与双击
@@ -872,7 +876,10 @@ const handlePrint = (row) => {
   printDialogVisible.value = true;
 };
 
+let paymentsRequestSeq = 0;
+
 const loadPayments = async () => {
+  const requestSeq = ++paymentsRequestSeq;
   loading.value = true;
   try {
     const params = {
@@ -894,6 +901,7 @@ const loadPayments = async () => {
     }
 
     const response = await financeApi.getPayments(params);
+    if (requestSeq !== paymentsRequestSeq) return;
     const parsed = parsePaginatedData(response);
     paymentList.value = parsed.list;
     total.value = parsed.total;
@@ -909,10 +917,13 @@ const loadPayments = async () => {
       selectedPayment.value = null;
     }
   } catch (error) {
+    if (requestSeq !== paymentsRequestSeq) return;
     console.error('获取付款记录列表失败:', error);
     ElMessage.error(getApiErrorMessage(error, '获取付款记录列表失败'));
   } finally {
-    loading.value = false;
+    if (requestSeq === paymentsRequestSeq) {
+      loading.value = false;
+    }
   }
 };
 
@@ -1203,6 +1214,7 @@ const resetPaymentForm = () => {
 
 const handleSizeChange = (val) => {
   pageSize.value = val;
+  currentPage.value = 1;
   loadPayments();
 };
 
@@ -1210,6 +1222,8 @@ const handleCurrentChange = (val) => {
   currentPage.value = val;
   loadPayments();
 };
+
+let activatedOnce = false;
 
 onMounted(() => {
   try {
@@ -1221,6 +1235,13 @@ onMounted(() => {
     currentInvoiceFilter.value = String(route.query.invoiceNumber);
   }
   loadPayments();
+  activatedOnce = true;
+});
+
+onActivated(() => {
+  if (activatedOnce) {
+    loadPayments();
+  }
 });
 
 const { checkedRows, batchBusy, onBatchSelectionChange, onBatchBusyChange, handleBatchComplete } = useFinanceBatchSelection(paymentList, paymentTableRef)

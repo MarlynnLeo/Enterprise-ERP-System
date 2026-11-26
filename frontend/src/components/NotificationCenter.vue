@@ -151,7 +151,7 @@
 </template>
 
 <script setup>
-import { ref, onMounted, onUnmounted } from 'vue'
+import { ref, onMounted, onBeforeUnmount, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import {
@@ -198,7 +198,16 @@ const handleTabChange = () => {
   loadNotifications()
 }
 
+let notificationRequestSeq = 0
+let notificationDisposed = false
+
+onBeforeUnmount(() => {
+  notificationDisposed = true
+  notificationRequestSeq += 1
+})
+
 const loadNotifications = async () => {
+  const token = ++notificationRequestSeq
   try {
     loading.value = true
     const params = {
@@ -217,12 +226,15 @@ const loadNotifications = async () => {
     }
 
     const res = await notificationApi.getNotifications(params)
+    if (notificationDisposed || token !== notificationRequestSeq) return
     const responseData = parseResponseData(res)
     notifications.value = responseData.list || []
   } catch {
     // 静默失败，避免干扰用户
   } finally {
-    loading.value = false
+    if (!notificationDisposed && token === notificationRequestSeq) {
+      loading.value = false
+    }
   }
 }
 

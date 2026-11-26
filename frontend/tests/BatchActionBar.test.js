@@ -290,4 +290,23 @@ describe('batch action interaction', () => {
     expect(wrapper.text()).toContain('列表刷新失败')
     expect(button(wrapper, '重试失败项')).toBeUndefined()
   })
+
+  test('deduplicates toolbar badge counts by action.getKey when multiple detail lines share one document', async () => {
+    const wrapper = createBar({
+      rows: [
+        { id: 1, rowKey: '1:10', isPosted: false },
+        { id: 1, rowKey: '1:11', isPosted: false },
+        { id: 2, rowKey: '2:20', isPosted: true },
+        { id: 2, rowKey: '2:21', isPosted: true },
+      ],
+      actions: [{
+        key: 'delete',
+        label: '删除凭证',
+        getKey: row => String(row.id),
+        canRun: row => !row.isPosted,
+        execute: vi.fn(),
+      }],
+    })
+    expect(button(wrapper, '批量删除凭证').text().replace(/\s+/g, '')).toBe('批量删除凭证（1/2）')
+  })
 })

@@ -72,6 +72,7 @@
               format="YYYY-MM-DD"
               value-format="YYYY-MM-DD"
               class="w-full"
+              @change="() => invoiceFormRef?.validateField?.('dueDate')?.catch?.(() => {})"
             ></el-date-picker>
           </el-form-item>
         </el-col>
@@ -91,9 +92,9 @@
 
       <InvoiceCurrencyFields :form="editableForm" />
       <!-- 发票明细项 -->
-      <div class="invoice-items">
-        <h3 class="section-title-sm">发票明细</h3>
-        <div class="details-table-container">
+      <el-form-item label="发票明细" prop="items" class="invoice-items-form-item">
+        <div class="invoice-items w-full">
+          <div class="details-table-container">
           <el-table :data="editableForm.items" border size="small" class="w-full">
             <el-table-column label="商品/服务" width="140">
               <template #default="scope">
@@ -144,7 +145,8 @@
         <div class="add-item mt-10">
           <el-button v-permission="editableForm.id ? 'finance:ar:update' : 'finance:ar:create'" type="primary" size="small" @click="addInvoiceItem">添加明细项</el-button>
         </div>
-      </div>
+        </div>
+      </el-form-item>
 
       <!-- 税率和总计 -->
       <div class="invoice-total invoice-total-box">
@@ -165,15 +167,15 @@
             <div class="flex-col pt-4">
               <div class="flex-between text-md">
                 <span>小计：</span>
-                <span>{{ formatSettlementAmount(calculateSubtotal(), editableForm) }}</span>
+                <span>{{ formatSettlementAmount(subtotalAmount, editableForm) }}</span>
               </div>
               <div class="flex-between text-md">
                 <span>税额：</span>
-                <span>{{ formatSettlementAmount(calculateTax(), editableForm) }}</span>
+                <span>{{ formatSettlementAmount(taxAmount, editableForm) }}</span>
               </div>
               <div class="total-line-primary">
                 <span>总计：</span>
-                <span>{{ formatSettlementAmount(calculateTotal(), editableForm) }}</span>
+                <span>{{ formatSettlementAmount(totalAmount, editableForm) }}</span>
               </div>
             </div>
           </el-col>
@@ -258,7 +260,40 @@ const invoiceRules = {
     { required: true, message: '请选择开票日期', trigger: 'change' }
   ],
   dueDate: [
-    { required: true, message: '请选择到期日期', trigger: 'change' }
+    { required: true, message: '请选择到期日期', trigger: 'change' },
+    {
+      validator: (_rule, value, callback) => {
+        if (value && editableForm.value.invoiceDate && value < editableForm.value.invoiceDate) {
+          return callback(new Error('到期日期不能早于开票日期'))
+        }
+        callback()
+      },
+      trigger: 'change'
+    }
+  ],
+  items: [
+    {
+      validator: (_rule, value, callback) => {
+        if (!Array.isArray(value) || value.length === 0) {
+          return callback(new Error('请至少添加一个发票明细项'))
+        }
+        if (
+          value.some(
+            item =>
+              !Number.isInteger(Number(item.productId)) ||
+              Number(item.productId) <= 0 ||
+              !Number.isFinite(Number(item.quantity)) ||
+              Number(item.quantity) <= 0 ||
+              !Number.isFinite(Number(item.unitPrice)) ||
+              Number(item.unitPrice) <= 0
+          )
+        ) {
+          return callback(new Error('请确保所有明细项的产品、数量和单价都已填写完整'))
+        }
+        callback(totalAmount.value > 0 ? undefined : new Error('价税合计必须大于0'))
+      },
+      trigger: 'change'
+    }
   ]
 }
 
@@ -270,20 +305,24 @@ const calculateItemAmount = (item) => {
 }
 
 // 计算小计（整数化累加，避免多行累计误差放大）
-const calculateSubtotal = () => {
+const subtotalAmount = computed(() => {
   const totalCents = editableForm.value.items.reduce((sum, item) => sum + Math.round((item.amount || 0) * 100), 0)
   return totalCents / 100
-}
+})
 
 // 计算税额
-const calculateTax = () => {
-  return Math.round(calculateSubtotal() * editableForm.value.taxRate * 100) / 100
-}
+const taxAmount = computed(() => {
+  return Math.round(subtotalAmount.value * editableForm.value.taxRate * 100) / 100
+})
 
 // 计算总计
-const calculateTotal = () => {
-  return Math.round((calculateSubtotal() + calculateTax()) * 100) / 100
-}
+const totalAmount = computed(() => {
+  return Math.round((subtotalAmount.value + taxAmount.value) * 100) / 100
+})
+
+const calculateSubtotal = () => subtotalAmount.value
+const calculateTax = () => taxAmount.value
+const calculateTotal = () => totalAmount.value
 
 // 添加发票明细项
 const addInvoiceItem = () => {

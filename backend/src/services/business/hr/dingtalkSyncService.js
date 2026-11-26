@@ -3,6 +3,7 @@ const pool = db.pool;
 const dingtalkConfig = require('../../../config/dingtalkConfig');
 const { logger } = require('../../../utils/logger');
 const { request } = require('../../../utils/httpClient');
+const { currentDateString } = require('../../../utils/dateUtils');
 
 const DINGTALK_ROOT_DEPT_ID = dingtalkConfig.rootDeptId;
 const DINGTALK_USER_PAGE_SIZE = dingtalkConfig.defaultUserPageSize;
@@ -385,7 +386,7 @@ class DingtalkSyncService {
       }
     }
     // 只取到今天为止（不查未来日期）
-    const todayStr = new Date().toISOString().split('T')[0];
+    const todayStr = currentDateString();
     return workdays.filter((d) => d <= todayStr);
   }
 

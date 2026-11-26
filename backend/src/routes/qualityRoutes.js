@@ -434,7 +434,7 @@ router.post(
 );
 router.post(
   '/ncp/:id/concession/approve',
-  requirePermission('quality:nonconforming:update'),
+  requirePermission('quality:nonconforming:approve'),
   ncpController.approveConcession
 );
 

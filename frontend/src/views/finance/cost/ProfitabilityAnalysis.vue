@@ -150,7 +150,7 @@ import { ref, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { Refresh, Money, Goods, TrendCharts, DataAnalysis } from '@element-plus/icons-vue'
 import { financeApi } from '@/api'
-import { echarts } from '@/utils/echartsCore'
+import { loadEcharts } from '@/utils/lazyCharts'
 import { formatCurrency } from '@/utils/helpers/formatters'
 import { getCssTokenValue } from '@/utils/designTokens'
 import { parseResponseData } from '@/utils/responseParser'
@@ -171,6 +171,7 @@ const productsLoading = ref(false)
 const customersLoading = ref(false)
 const trendChartRef = ref(null)
 let trendChart = null
+let disposed = false
 
 // 获取毛利率标签类型
 const getMarginType = (margin) => {
@@ -239,71 +240,72 @@ const loadTrend = async () => {
   }
 }
 
-// 渲染趋势图表
-const renderTrendChart = () => {
-  nextTick(() => {
-    if (!trendChartRef.value) return
+// 渲染趋势图表（仅切换至趋势页签或容器可见时才懒加载 ECharts）
+const renderTrendChart = async () => {
+  await nextTick()
+  if (disposed || !trendChartRef.value) return
 
-    // 检查 DOM 元素是否有有效尺寸（避免 ECharts 报错）
-    const { clientWidth, clientHeight } = trendChartRef.value
-    if (clientWidth === 0 || clientHeight === 0) {
-      // 元素不可见，延迟再次尝试
-      return
-    }
+  // 检查 DOM 元素是否有有效尺寸（避免 ECharts 报错及首屏无意义拉库）
+  const { clientWidth, clientHeight } = trendChartRef.value
+  if (clientWidth === 0 || clientHeight === 0) {
+    return
+  }
 
-    if (!trendChart) {
-      trendChart = echarts.init(trendChartRef.value)
-    }
+  const echarts = await loadEcharts()
+  if (disposed || !trendChartRef.value || !echarts) return
 
-    const option = {
-      tooltip: {
-        trigger: 'axis',
-        axisPointer: { type: 'shadow' }
-      },
-      legend: {
-        data: ['收入', '成本', '毛利']
-      },
-      grid: {
-        left: '3%',
-        right: '4%',
-        bottom: '3%',
-        containLabel: true
-      },
-      xAxis: {
-        type: 'category',
-        data: trendData.value.map(d => d.period)
-      },
-      yAxis: {
-        type: 'value',
-        axisLabel: {
-          formatter: (val) => (val / 10000).toFixed(0) + '万'
-        }
-      },
-      series: [
-        {
-          name: '收入',
-          type: 'bar',
-          data: trendData.value.map(d => d.totalRevenue ?? d.total_revenue ?? 0),
-          itemStyle: { color: getCssTokenValue('primary') }
-        },
-        {
-          name: '成本',
-          type: 'bar',
-          data: trendData.value.map(d => d.totalCost ?? d.total_cost ?? 0),
-          itemStyle: { color: getCssTokenValue('warning') }
-        },
-        {
-          name: '毛利',
-          type: 'line',
-          data: trendData.value.map(d => d.grossProfit ?? d.gross_profit ?? 0),
-          itemStyle: { color: getCssTokenValue('success') },
-          lineStyle: { width: 3 }
-        }
-      ]
-    }
+  if (!trendChart) {
+    trendChart = echarts.init(trendChartRef.value)
+  }
 
-    trendChart.setOption(option)
-  })
+  const option = {
+    tooltip: {
+      trigger: 'axis',
+      axisPointer: { type: 'shadow' }
+    },
+    legend: {
+      data: ['收入', '成本', '毛利']
+    },
+    grid: {
+      left: '3%',
+      right: '4%',
+      bottom: '3%',
+      containLabel: true
+    },
+    xAxis: {
+      type: 'category',
+      data: trendData.value.map(d => d.period)
+    },
+    yAxis: {
+      type: 'value',
+      axisLabel: {
+        formatter: (val) => (val / 10000).toFixed(0) + '万'
+      }
+    },
+    series: [
+      {
+        name: '收入',
+        type: 'bar',
+        data: trendData.value.map(d => d.totalRevenue ?? d.total_revenue ?? 0),
+        itemStyle: { color: getCssTokenValue('primary') }
+      },
+      {
+        name: '成本',
+        type: 'bar',
+        data: trendData.value.map(d => d.totalCost ?? d.total_cost ?? 0),
+        itemStyle: { color: getCssTokenValue('warning') }
+      },
+      {
+        name: '毛利',
+        type: 'line',
+        data: trendData.value.map(d => d.grossProfit ?? d.gross_profit ?? 0),
+        itemStyle: { color: getCssTokenValue('success') },
+        lineStyle: { width: 3 }
+      }
+    ]
+  }
+
+  trendChart.setOption(option)
 }
 
 // 加载所有数据
@@ -341,6 +343,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  disposed = true
   window.removeEventListener('resize', handleResize)
   trendChart?.dispose()
   trendChart = null

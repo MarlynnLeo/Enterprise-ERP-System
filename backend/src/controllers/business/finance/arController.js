@@ -18,7 +18,12 @@ const { getAuthenticatedUserId } = require('../../../utils/authContext');
 const { safeParseId } = require('../../../utils/safeParseId');
 const BusinessError = require('../../../utils/BusinessError');
 const CodeGeneratorService = require('../../../services/business/CodeGeneratorService');
-const { currentDateString, toLocalDateString } = require('../../../utils/dateUtils');
+const {
+  addDaysToDateString,
+  currentDateString,
+  toLocalDateString,
+} = require('../../../utils/dateUtils');
+const financeCache = require('../../../utils/finance/financeCache');
 const {
   INVOICE_STATUS,
   BANK_BACKED_PAYMENT_METHODS,
@@ -188,6 +193,7 @@ const arController = {
       }
 
       const invoiceId = await arModel.createInvoice(modelData);
+      await financeCache.invalidateAging('ar');
 
       // 返回成功结果
       ResponseHandler.success(
@@ -257,6 +263,7 @@ const arController = {
         return ResponseHandler.error(res, '发票不存在或状态更新失败', 'NOT_FOUND', 404);
       }
 
+      await financeCache.invalidateAging('ar');
       // 返回成功结果
       return ResponseHandler.success(res, { id, status }, '发票状态更新成功');
     } catch (error) {
@@ -370,6 +377,7 @@ const arController = {
         });
 
         if (success) {
+          await financeCache.invalidateAging('ar');
           return ResponseHandler.success(res, { id: invoiceId }, '发票非财务信息更新成功');
         }
         return ResponseHandler.error(res, '发票更新失败', 'SERVER_ERROR', 500);
@@ -390,6 +398,7 @@ const arController = {
       const success = await arModel.updateInvoice(formattedData);
 
       if (success) {
+        await financeCache.invalidateAging('ar');
         return ResponseHandler.success(res, { id: invoiceId }, '发票更新成功');
       } else {
         return ResponseHandler.error(res, '发票更新失败', 'SERVER_ERROR', 500);
@@ -414,7 +423,10 @@ const arController = {
    */
   getReceipts: async (req, res) => {
     try {
-      const { page = 1, limit = 20 } = req.query;
+      const pagination = parsePagination(req.query.page, req.query.limit ?? req.query.pageSize, {
+        defaultPageSize: 20,
+        maxPageSize: 100,
+      });
 
       // HTTP query(camel) → 模型 filters(snake)
       const filters = fromReceiptListQuery(req.query);
@@ -423,7 +435,6 @@ const arController = {
         ownerAlias: 'ar_receipt_owner_scope',
       });
 
-      const pagination = parsePagination(page, limit, { defaultPageSize: 20, maxPageSize: 100 });
       const result = await arModel.getReceipts(filters, pagination.page, pagination.pageSize);
       const mapped = (result.receipts || []).map((r) => toReceiptApi(r));
 
@@ -631,6 +642,7 @@ const arController = {
         ? await arModel.createReceipt(modelData, receiptItems, settlementRequest.connection)
         : await arModel.createReceipt(modelData, receiptItems);
       if (settlementRequest) await settlementRequest.commit();
+      await financeCache.invalidateAging('ar');
 
       return ResponseHandler.success(
         res,
@@ -701,6 +713,7 @@ const arController = {
         voided_by: userId,
         void_reason: void_reason.trim(),
       });
+      await financeCache.invalidateAging('ar');
 
       return ResponseHandler.success(res, null, '收款记录已成功作废');
     } catch (error) {
@@ -854,24 +867,44 @@ const arController = {
   getReceivablesAging: async (req, res) => {
     try {
       const { reportDate, customerType, customerName } = req.query;
-      const asOf = toLocalDateString(reportDate || currentDateString());
-      const connection = await db.pool.getConnection();
+      const today = currentDateString();
+      const defaultAsOf =
+        !reportDate && req.dataYear?.endDate && req.dataYear.endDate < today
+          ? req.dataYear.endDate
+          : today;
+      const asOf = toLocalDateString(reportDate || defaultAsOf);
+      const nextAsOf = addDaysToDateString(asOf, 1);
+      const hasPaging =
+        req.query.page !== undefined ||
+        req.query.pageSize !== undefined ||
+        req.query.limit !== undefined;
+      const cacheKey = financeCache.buildAgingKey('ar', {
+        asOf,
+        customerType,
+        customerName,
+        dataYear: financeCache.getRequestDataYear(req),
+      });
 
-      try {
-        let whereClause = '';
-        const params = [asOf, asOf, asOf, asOf, asOf, asOf, asOf, asOf, asOf, asOf];
+      const payload = await financeCache.getOrSet(
+        cacheKey,
+        async () => {
+          const connection = await db.pool.getConnection();
 
-        if (customerType) {
-          whereClause += ' AND c.customer_type = ?';
-          params.push(customerType);
-        }
-        if (customerName) {
-          whereClause += ' AND c.name LIKE ?';
-          params.push(`%${customerName}%`);
-        }
+          try {
+            let whereClause = '';
+            const params = [asOf, asOf, asOf, asOf, asOf, asOf, nextAsOf, asOf, nextAsOf, asOf];
 
-        // 历史时点 asOf 账龄：还原截至 asOf 的未核销原币余额并按确认汇率折算本位币 CNY（对极简无收款表沙箱自动回退 balance_amount）
-        const buildAgingSql = (useSettlementHistory) => `
+            if (customerType) {
+              whereClause += ' AND c.customer_type = ?';
+              params.push(customerType);
+            }
+            if (customerName) {
+              whereClause += ' AND c.name LIKE ?';
+              params.push(`%${customerName}%`);
+            }
+
+            // 历史时点 asOf 账龄：还原截至 asOf 的未核销原币余额并按确认汇率折算本位币 CNY（对极简无收款表沙箱自动回退 balance_amount）
+            const buildAgingSql = (useSettlementHistory) => `
           SELECT
             c.id AS customerId,
             c.name AS customerName,
@@ -906,7 +939,7 @@ const arController = {
                 FROM ar_receipts r_lp
                WHERE r_lp.customer_id = c.id
                  AND r_lp.receipt_date <= ?
-                 AND (COALESCE(r_lp.status, 'normal') <> 'void' OR DATE(r_lp.voided_at) > ?)
+                 AND (COALESCE(r_lp.status, 'normal') <> 'void' OR r_lp.voided_at >= ?)
             )`
                 : 'NULL'
             } AS lastPaymentDate,
@@ -930,7 +963,7 @@ const arController = {
                       JOIN ar_receipts r ON r.id = ri.receipt_id
                      WHERE ri.invoice_id = i.id
                        AND r.receipt_date <= ?
-                       AND (COALESCE(r.status, 'normal') <> 'void' OR DATE(r.voided_at) > ?)
+                       AND (COALESCE(r.status, 'normal') <> 'void' OR r.voided_at >= ?)
                   ), 0)`
                       : 'i.balance_amount'
                   }
@@ -945,7 +978,7 @@ const arController = {
               AND i.status NOT IN ('已取消', '草稿', 'void', '作废', 'cancelled')
           ) inv ON c.id = inv.customer_id AND ABS(inv.base_balance) > 0.005
           WHERE
-            CAST(c.status AS CHAR) IN ('1','active') ${whereClause}
+            c.status IN ('1','active') ${whereClause}
           GROUP BY
             c.id, c.name, c.customer_type, c.contact_person, c.contact_phone, c.phone
           HAVING
@@ -953,46 +986,72 @@ const arController = {
           ORDER BY
             totalAmount DESC
         `;
-        let receivables;
-        try {
-          [receivables] = await connection.execute(buildAgingSql(true), params);
-        } catch (sqlErr) {
-          if (!/no such table:\s*ar_receipt/i.test(String(sqlErr?.message || ''))) throw sqlErr;
-          const fallbackParams = [asOf, asOf, asOf, asOf, asOf, asOf, ...params.slice(10)];
-          [receivables] = await connection.execute(buildAgingSql(false), fallbackParams);
-        }
+            let receivables;
+            try {
+              [receivables] = await connection.execute(buildAgingSql(true), params);
+            } catch (sqlErr) {
+              if (!/no such table:\s*ar_receipt/i.test(String(sqlErr?.message || ''))) throw sqlErr;
+              const fallbackParams = [asOf, asOf, asOf, asOf, asOf, asOf, ...params.slice(10)];
+              [receivables] = await connection.execute(buildAgingSql(false), fallbackParams);
+            }
 
-        const formattedData = receivables.map((item) => ({
-          customerId: item.customerId,
-          customerName: item.customerName,
-          customerType: item.customerType,
-          currencyCode: Number(item.currencyCount || 0) > 1 ? 'CNY' : item.singleCurrencyCode || 'CNY',
-          hasMixedCurrencies: Number(item.currencyCount || 0) > 1,
-          amountBasis: 'CNY',
-          totalAmount: parseFloat(item.totalAmount || 0),
-          currentAmount: parseFloat(item.currentAmount || 0),
-          within30Days: parseFloat(item.within30Days || 0),
-          within60Days: parseFloat(item.within60Days || 0),
-          within90Days: parseFloat(item.within90Days || 0),
-          over90Days: parseFloat(item.over90Days || 0),
-          lastPaymentDate: item.lastPaymentDate || null,
-          contactPerson: item.contactPerson,
-          contactPhone: item.contactPhone,
-        }));
+            const formattedData = receivables.map((item) => ({
+              customerId: item.customerId,
+              customerName: item.customerName,
+              customerType: item.customerType,
+              currencyCode: Number(item.currencyCount || 0) > 1 ? 'CNY' : item.singleCurrencyCode || 'CNY',
+              hasMixedCurrencies: Number(item.currencyCount || 0) > 1,
+              amountBasis: 'CNY',
+              totalAmount: parseFloat(item.totalAmount || 0),
+              currentAmount: parseFloat(item.currentAmount || 0),
+              within30Days: parseFloat(item.within30Days || 0),
+              within60Days: parseFloat(item.within60Days || 0),
+              within90Days: parseFloat(item.within90Days || 0),
+              over90Days: parseFloat(item.over90Days || 0),
+              lastPaymentDate: item.lastPaymentDate || null,
+              contactPerson: item.contactPerson,
+              contactPhone: item.contactPhone,
+            }));
 
-        return ResponseHandler.success(
-          res,
-          {
-            data: formattedData,
-            reportDate: asOf,
-            hasMixedCurrencies: formattedData.some((row) => row.hasMixedCurrencies),
-            amountBasis: 'CNY',
-          },
-          '获取应收账款账龄分析成功'
+            return {
+              data: formattedData,
+              reportDate: asOf,
+              hasMixedCurrencies: formattedData.some((row) => row.hasMixedCurrencies),
+              amountBasis: 'CNY',
+            };
+          } finally {
+            connection.release();
+          }
+        },
+        financeCache.TTL.AGING
+      );
+
+      if (hasPaging) {
+        const pagination = parsePagination(req.query.page, req.query.pageSize ?? req.query.limit, {
+          defaultPageSize: 20,
+          maxPageSize: 100,
+        });
+        const total = payload.data.length;
+        const pagedList = payload.data.slice(
+          pagination.offset,
+          pagination.offset + pagination.limit
         );
-      } finally {
-        connection.release();
+        return ResponseHandler.paginated(
+          res,
+          pagedList,
+          total,
+          pagination.page,
+          pagination.pageSize,
+          '获取应收账款账龄分析成功',
+          {
+            reportDate: payload.reportDate,
+            hasMixedCurrencies: payload.hasMixedCurrencies,
+            amountBasis: payload.amountBasis,
+          }
+        );
       }
+
+      return ResponseHandler.success(res, payload, '获取应收账款账龄分析成功');
     } catch (error) {
       logger.error('获取应收账款账龄分析失败:', error);
       return ResponseHandler.error(res, '获取应收账款账龄分析失败', 'SERVER_ERROR', 500, error);
@@ -1006,6 +1065,7 @@ const arController = {
     try {
       const customerId = req.params.id;
       const asOf = toLocalDateString(req.query?.reportDate || currentDateString());
+      const nextAsOf = addDaysToDateString(asOf, 1);
 
       // 从数据库获取指定客户的账龄分析
       const connection = await db.pool.getConnection();
@@ -1061,7 +1121,7 @@ const arController = {
                       JOIN ar_receipts r ON r.id = ri.receipt_id
                      WHERE ri.invoice_id = i.id
                        AND r.receipt_date <= ?
-                       AND (COALESCE(r.status, 'normal') <> 'void' OR DATE(r.voided_at) > ?)
+                       AND (COALESCE(r.status, 'normal') <> 'void' OR r.voided_at >= ?)
                   ), 0)`
                       : 'i.balance_amount'
                   }
@@ -1075,7 +1135,7 @@ const arController = {
             WHERE i.invoice_date <= ?
               AND i.status NOT IN ('已取消', '草稿', 'void', '作废', 'cancelled')
           ) inv ON c.id = inv.customer_id AND ABS(inv.base_balance) > 0.005
-          WHERE c.id = ? AND CAST(c.status AS CHAR) IN ('1','active')
+          WHERE c.id = ? AND c.status IN ('1','active')
           GROUP BY c.id, c.name, c.contact_person, c.contact_phone, c.customer_type
         `;
         let aging;
@@ -1087,7 +1147,7 @@ const arController = {
             asOf,
             asOf,
             asOf,
-            asOf,
+            nextAsOf,
             asOf,
             customerId,
           ]);
@@ -1137,7 +1197,7 @@ const arController = {
                   JOIN ar_receipts r ON r.id = ri.receipt_id
                  WHERE ri.invoice_id = i.id
                    AND r.receipt_date <= ?
-                   AND (COALESCE(r.status, 'normal') <> 'void' OR DATE(r.voided_at) > ?)
+                   AND (COALESCE(r.status, 'normal') <> 'void' OR r.voided_at >= ?)
               ), 0)`
                   : 'COALESCE(i.paid_amount, 0)'
               } AS paidAmount,
@@ -1149,7 +1209,7 @@ const arController = {
                   JOIN ar_receipts r ON r.id = ri.receipt_id
                  WHERE ri.invoice_id = i.id
                    AND r.receipt_date <= ?
-                   AND (COALESCE(r.status, 'normal') <> 'void' OR DATE(r.voided_at) > ?)
+                   AND (COALESCE(r.status, 'normal') <> 'void' OR r.voided_at >= ?)
               ), 0)`
                   : 'COALESCE(i.balance_amount, 0)'
               } AS balance,
@@ -1170,9 +1230,9 @@ const arController = {
         try {
           [invoices] = await connection.execute(buildInvoicesSql(true), [
             asOf,
+            nextAsOf,
             asOf,
-            asOf,
-            asOf,
+            nextAsOf,
             asOf,
             customerId,
             asOf,

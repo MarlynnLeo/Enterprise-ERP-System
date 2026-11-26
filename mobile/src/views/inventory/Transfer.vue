@@ -21,24 +21,24 @@
       <!-- 统计概览 -->
       <div class="stats-banner">
         <div class="stat-item">
-          <span class="stat-num">{{ transferList.length }}</span>
+          <span class="stat-num">{{ transferStats.total }}</span>
           <span class="stat-label">全部</span>
         </div>
         <div class="stat-divider"></div>
         <div class="stat-item">
-          <span class="stat-num draft">{{ getStatusCount('draft') }}</span>
+          <span class="stat-num draft">{{ transferStats.draft }}</span>
           <span class="stat-label">草稿</span>
         </div>
         <div class="stat-divider"></div>
         <div class="stat-item">
           <span class="stat-num accent">{{
-            getStatusCount('pending') + getStatusCount('approved')
+            transferStats.pendingCount + transferStats.approvedCount
           }}</span>
           <span class="stat-label">审批中</span>
         </div>
         <div class="stat-divider"></div>
         <div class="stat-item">
-          <span class="stat-num success">{{ getStatusCount('completed') }}</span>
+          <span class="stat-num success">{{ transferStats.completedCount }}</span>
           <span class="stat-label">已完成</span>
         </div>
       </div>
@@ -150,7 +150,7 @@
 
 <script setup>
   defineOptions({ name: 'InventoryTransfer' })
-  import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
+  import { ref, reactive, computed, onMounted, onActivated, onBeforeUnmount } from 'vue'
   import DataYearPicker from '@/components/common/DataYearPicker.vue'
   import { useRouter } from 'vue-router'
   import {
@@ -165,6 +165,8 @@
   } from 'vant'
   import SvgIcon from '@/components/icons/index.vue'
   import { inventoryApi } from '@/api'
+  import { extractApiData } from '@/utils/apiHelper'
+  import { getApiErrorMessage } from '@/utils/errorHandler'
 
   const router = useRouter()
   const searchValue = ref('')
@@ -172,11 +174,21 @@
   const loading = ref(false)
   const finished = ref(false)
   const transferList = ref([])
+  const transferStats = ref({
+    total: 0,
+    draft: 0,
+    pendingCount: 0,
+    approvedCount: 0,
+    completedCount: 0,
+    cancelledCount: 0
+  })
   const activeStatus = ref('')
   const actionLoadingId = ref(null)
   let listGeneration = 0
+  let statsRequestSeq = 0
+  let activatedOnce = false
   let listRequestRunning = false
-  onBeforeUnmount(() => { listGeneration += 1 })
+  onBeforeUnmount(() => { listGeneration += 1; statsRequestSeq += 1 })
 
   const statusTabs = [
     { label: '全部', value: '', icon: 'apps' },
@@ -189,8 +201,18 @@
 
   const pagination = reactive({ page: 1, pageSize: 20, total: 0 })
 
-  const getStatusCount = (s) => transferList.value.filter((i) => i.status === s).length
-  const getChipCount = (s) => (s ? getStatusCount(s) : transferList.value.length)
+  const getChipCount = (s) => {
+    const stats = transferStats.value
+    if (!s) return stats.total
+    const keyMap = {
+      draft: 'draft',
+      pending: 'pendingCount',
+      approved: 'approvedCount',
+      completed: 'completedCount',
+      cancelled: 'cancelledCount'
+    }
+    return stats[keyMap[s]] || 0
+  }
   const getStatusText = (s) =>
     ({
       draft: '草稿',
@@ -236,8 +258,29 @@
     activeStatus.value = v
     onSearch()
   }
+  const loadTransferStats = async () => {
+    const seq = ++statsRequestSeq
+    try {
+      const res = await inventoryApi.getTransferStatistics()
+      if (seq !== statsRequestSeq) return
+      const data = extractApiData(res, {})
+      transferStats.value = {
+        total: Number(data.total || 0),
+        draft: Number(data.draft || 0),
+        pendingCount: Number(data.pendingCount || 0),
+        approvedCount: Number(data.approvedCount || 0),
+        completedCount: Number(data.completedCount || 0),
+        cancelledCount: Number(data.cancelledCount || 0)
+      }
+    } catch (e) {
+      if (seq !== statsRequestSeq) return
+      console.error('获取调拨统计失败:', e)
+    }
+  }
+
   const onRefresh = () => {
     refreshing.value = true
+    loadTransferStats()
     onSearch()
   }
   const onLoad = () => loadList()
@@ -265,6 +308,7 @@
     } catch (e) {
       if (request !== listGeneration) return
       console.error('获取调拨单列表失败:', e)
+      showToast(getApiErrorMessage(e, '获取调拨单列表失败'))
       finished.value = true
     } finally {
       if (request === listGeneration) {
@@ -287,14 +331,26 @@
       await inventoryApi.updateTransferStatus(item.id, newStatus)
       showToast(newStatus === 'completed' ? '调拨已提交，待财务审核后更新正式库存' : '操作成功')
       item.status = newStatus
+      await loadTransferStats()
     } catch (e) {
-      if (e !== 'cancel' && e !== 'close') showToast('操作失败')
+      if (e !== 'cancel' && e !== 'close') showToast(getApiErrorMessage(e, '操作失败'))
     } finally {
       actionLoadingId.value = null
     }
   }
 
-  onMounted(() => loadList())
+  onMounted(() => {
+    loadTransferStats()
+    loadList()
+  })
+  onActivated(() => {
+    if (!activatedOnce) {
+      activatedOnce = true
+      return
+    }
+    loadTransferStats()
+    onSearch()
+  })
 </script>
 
 <style lang="scss" scoped>

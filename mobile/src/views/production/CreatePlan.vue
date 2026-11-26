@@ -170,24 +170,32 @@
         </div>
 
         <div class="picker-content">
-          <div
-            v-for="product in productList"
-            :key="product.id"
-            class="product-item"
-            :class="{ active: tempSelectedProduct?.id === product.id }"
-            @click="selectProduct(product)"
+          <VanList
+            v-model:loading="productLoading"
+            :finished="productFinished"
+            :immediate-check="false"
+            finished-text="没有更多产品"
+            @load="loadProducts(false)"
           >
-            <div class="product-info">
-              <div class="product-name">{{ product.name }}</div>
-              <div class="product-code">{{ product.code }}</div>
-              <div class="product-spec" v-if="product.specs">{{ product.specs }}</div>
+            <div
+              v-for="product in productList"
+              :key="product.id"
+              class="product-item"
+              :class="{ active: tempSelectedProduct?.id === product.id }"
+              @click="selectProduct(product)"
+            >
+              <div class="product-info">
+                <div class="product-name">{{ product.name }}</div>
+                <div class="product-code">{{ product.code }}</div>
+                <div class="product-spec" v-if="product.specs">{{ product.specs }}</div>
+              </div>
+              <div class="product-unit">{{ product.unitName || product.unit }}</div>
             </div>
-            <div class="product-unit">{{ product.unit }}</div>
-          </div>
 
-          <div v-if="productList.length === 0" class="empty-state">
-            <Empty description="暂无产品数据" />
-          </div>
+            <div v-if="productList.length === 0 && !productLoading" class="empty-state">
+              <Empty description="暂无产品数据" />
+            </div>
+          </VanList>
         </div>
       </div>
     </Popup>
@@ -204,13 +212,14 @@
     Field,
     Popup,
     Search,
+    List as VanList,
     Empty,
     showToast,
     showLoadingToast,
     closeToast
   } from 'vant'
   import { productionApi, baseDataApi } from '@/api'
-  import { extractApiData, extractApiList } from '@/utils/apiHelper'
+  import { extractApiData, extractApiList, extractApiPaginated } from '@/utils/apiHelper'
   import { getApiErrorMessage } from '@/utils/errorHandler'
   import { createIdempotencyKey } from '@/utils/idempotency'
 
@@ -238,6 +247,10 @@
   // 产品相关
   const productList = ref([])
   const productSearchValue = ref('')
+  const productLoading = ref(false)
+  const productFinished = ref(false)
+  let productPage = 1
+  let productRequestSeq = 0
   const selectedProduct = ref(null)
   const tempSelectedProduct = ref(null)
   const materialRequirements = ref([])
@@ -262,37 +275,22 @@
     }
   }
 
-  // 获取产品列表
-  const fetchProducts = async () => {
-    try {
-      const response = await baseDataApi.getMaterials({
-        page: 1,
-        pageSize: 50,
-        status: 1
-      })
-      const materials = extractApiList(response)
-
-      // 为每个产品添加单位信息
-      productList.value = materials.map((material) => ({
-        ...material,
-        unit: material.unit || '件'
-      }))
-    } catch (error) {
-      console.error('获取产品列表失败:', error)
-      showToast('获取产品列表失败')
+  // 分页加载产品列表
+  const loadProducts = async (reset = false) => {
+    if (!reset && (productLoading.value || productFinished.value)) return
+    const seq = ++productRequestSeq
+    if (reset) {
+      productPage = 1
+      productFinished.value = false
     }
-  }
-
-  // 搜索产品
-  const searchProducts = async () => {
+    productLoading.value = true
     try {
+      const pageSize = 50
       const params = {
-        page: 1,
-        pageSize: 50,
+        page: productPage,
+        pageSize,
         status: 1
       }
-
-      // 如果有搜索关键词，搜索名称、编码和规格
       if (productSearchValue.value) {
         const keyword = productSearchValue.value.trim()
         params.name = keyword
@@ -301,18 +299,37 @@
       }
 
       const response = await baseDataApi.getMaterials(params)
-      const materials = extractApiList(response)
-
-      // 为每个产品添加单位信息
-      productList.value = materials.map((material) => ({
+      if (seq !== productRequestSeq) return
+      const { list, total } = extractApiPaginated(response)
+      const mapped = list.map((material) => ({
         ...material,
-        unit: material.unit || '件'
+        unit: material.unitName || material.unit || '件'
       }))
+
+      if (reset) {
+        productList.value = mapped
+      } else {
+        const seen = new Set(productList.value.map((p) => p.id))
+        productList.value.push(...mapped.filter((p) => !seen.has(p.id)))
+      }
+      if (list.length < pageSize || (total >= 0 && productList.value.length >= total)) {
+        productFinished.value = true
+      } else {
+        productPage += 1
+      }
     } catch (error) {
-      console.error('搜索产品失败:', error)
-      showToast('搜索产品失败')
+      if (seq === productRequestSeq) {
+        console.error('获取产品列表失败:', error)
+        showToast(getApiErrorMessage(error, '获取产品列表失败'))
+        productFinished.value = true
+      }
+    } finally {
+      if (seq === productRequestSeq) productLoading.value = false
     }
   }
+
+  const fetchProducts = () => loadProducts(true)
+  const searchProducts = () => loadProducts(true)
 
   // 选择产品
   const selectProduct = (product) => {

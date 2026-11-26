@@ -221,6 +221,7 @@
           <el-date-picker
             v-model="form.plannedDate"
             type="date"
+            value-format="YYYY-MM-DD"
             placeholder="选择计划检验日期"
           />
         </el-form-item>
@@ -238,7 +239,7 @@
       <template #footer>
         <span class="dialog-footer">
           <el-button @click="createDialogVisible = false">取消</el-button>
-          <el-button v-permission="'quality:inspections:create'" type="primary" @click="submitForm">确认</el-button>
+          <el-button v-permission="'quality:inspections:create'" type="primary" :loading="createSubmitting" :disabled="createSubmitting" @click="submitForm">确认</el-button>
         </span>
       </template>
         </AppDialog>
@@ -301,7 +302,7 @@
 
 
     <!-- 过程检验规则配置弹窗 -->
-    <RulesDialog v-model:visible="showRulesDialog" />
+    <RulesDialog v-if="rulesDialogEverOpened" v-model:visible="showRulesDialog" />
 
     <AppDialog v-model="judgeDialogVisible" title="过程检验逐项判定" width="1000px">
       <el-alert title="逐项记录实测值和判定；合格、不合格数量决定本批次流转。" type="info" :closable="false" />
@@ -401,9 +402,14 @@ const pagination = reactive({
 
 // 弹窗控制
 const showRulesDialog = ref(false)
+const rulesDialogEverOpened = ref(false)
+watch(showRulesDialog, (visible) => {
+  if (visible) rulesDialogEverOpened.value = true
+}, { immediate: true })
 
 // 创建检验单相关
 const createDialogVisible = ref(false)
+const createSubmitting = ref(false)
 const viewDialogVisible = ref(false)
 
 const formRef = ref(null)
@@ -527,10 +533,11 @@ const fetchPurchaseOrders = async (query = '') => {
   try {
     // 1. 获取生产任务列表
     const tasksResponse = await productionApi.getProductionTasks({
-      pageSize: 50,
+      pageSize: 200,
+      allYears: true,
       search: String(query || '').trim() || undefined,
       status: 'in_progress' // 只获取进行中的任务
-    })
+    }, { headers: { 'X-Data-Year': 'all' } })
     if (seq !== purchaseOrderSearchSeq) return
 
     const tasksData = parseResponseData(tasksResponse, {})
@@ -551,7 +558,7 @@ const fetchPurchaseOrders = async (query = '') => {
     if (allProcesses.value.length === 0) {
       try {
         const processesResponse = await productionApi.getProductionProcesses({
-          pageSize: 50
+          pageSize: 200
         })
         if (seq !== purchaseOrderSearchSeq) return
         const processesData = parseResponseData(processesResponse, {})
@@ -699,7 +706,7 @@ const handleCreate = () => {
     if (key === 'quantity') {
       form[key] = 1
     } else if (key === 'plannedDate') {
-      form[key] = new Date()
+      form[key] = dayjs().format('YYYY-MM-DD')
     } else {
       form[key] = ''
     }
@@ -710,8 +717,9 @@ const handleCreate = () => {
 
 // 提交表单
 const submitForm = async () => {
-  if (!formRef.value) return
+  if (!formRef.value || createSubmitting.value) return
 
+  createSubmitting.value = true
   try {
     await formRef.value.validate()
 
@@ -731,7 +739,7 @@ const submitForm = async () => {
       quantity: form.quantity,
       unit: form.unit,
       unitId: selectedOrder?.unitId || null,
-      plannedDate: form.plannedDate,
+      plannedDate: form.plannedDate ? dayjs(form.plannedDate).format('YYYY-MM-DD') : dayjs().format('YYYY-MM-DD'),
       processId: selectedProcess?.id || null,
       processName: selectedProcess?.name || '',
       note: form.remark || form.note
@@ -744,7 +752,9 @@ const submitForm = async () => {
     fetchData()
   } catch (error) {
     console.error('创建检验单失败:', error)
-    ElMessage.error('创建检验单失败')
+    ElMessage.error(getApiErrorMessage(error, '创建检验单失败'))
+  } finally {
+    createSubmitting.value = false
   }
 }
 

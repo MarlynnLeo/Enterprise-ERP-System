@@ -98,7 +98,7 @@
 
 <script setup>
 defineOptions({ name: 'ProductionReportHistory' })
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, onMounted, onActivated, watch } from 'vue'
 import DataYearPicker from '@/components/common/DataYearPicker.vue'
 import { useRouter } from 'vue-router'
 import { Empty as VanEmpty, NavBar, Search, List, Popup } from 'vant'
@@ -247,7 +247,15 @@ watchAiBusinessHandoff(router, next => {
   currentReport.value = null
   void refreshPages(queryParams(), next.page)
 })
+let activatedOnce = false
 onMounted(onLoad)
+onActivated(() => {
+  if (!activatedOnce) {
+    activatedOnce = true
+    return
+  }
+  onRefresh()
+})
 </script>
 
 <style lang="scss" scoped>

@@ -19,6 +19,8 @@ const OpeningBalanceService = require('../../../services/business/OpeningBalance
 const { safeParseId } = require('../../../utils/safeParseId');
 const BusinessError = require('../../../utils/BusinessError');
 const ScopeGuard = require('../../../authorization/ScopeGuard');
+const { parsePagination } = require('../../../utils/safePagination');
+const financeCache = require('../../../utils/finance/financeCache');
 const {
   normalizeDateInput,
   normalizeOpeningAmount,
@@ -66,10 +68,16 @@ const financeController = {
       const filters = fromGlAccountListQuery(req.query);
 
       if (page || pageSizeValue) {
-        const pageNum = parseInt(page) || 1;
-        const limitNum = parseInt(pageSizeValue) || 20;
+        const pagination = parsePagination(page, pageSizeValue, {
+          defaultPageSize: 20,
+          maxPageSize: 100,
+        });
 
-        const result = await financeModel.getAccountsList(filters, pageNum, limitNum);
+        const result = await financeModel.getAccountsList(
+          filters,
+          pagination.page,
+          pagination.pageSize
+        );
         const accounts = (result.accounts || []).map((a) => toGlAccountApi(a));
 
         return ResponseHandler.paginated(
@@ -81,7 +89,14 @@ const financeController = {
           '获取会计科目成功'
         );
       } else {
-        const accounts = await financeModel.getAllAccounts();
+        const hasFilters = Object.keys(filters).length > 0;
+        const accounts = hasFilters
+          ? await financeModel.getAllAccounts(filters)
+          : await financeCache.getOrSet(
+              financeCache.KEYS.ACCOUNT_OPTIONS,
+              () => financeModel.getAllAccounts(),
+              financeCache.TTL.ACCOUNT_OPTIONS
+            );
         return ResponseHandler.success(
           res,
           { accounts: (accounts || []).map((a) => toGlAccountApi(a)) },
@@ -171,6 +186,8 @@ const financeController = {
         has_project: mapped.has_project,
       });
 
+      await financeCache.invalidateAccounts();
+
       ResponseHandler.success(
         res,
         {
@@ -250,6 +267,7 @@ const financeController = {
       });
 
       if (success) {
+        await financeCache.invalidateAccounts();
         ResponseHandler.success(res, { message: '会计科目更新成功' }, '更新成功');
       } else {
         ResponseHandler.error(res, '会计科目更新失败', 'OPERATION_ERROR', 400);
@@ -276,6 +294,7 @@ const financeController = {
       const success = await financeModel.deactivateAccount(id);
 
       if (success) {
+        await financeCache.invalidateAccounts();
         ResponseHandler.success(res, { message: '会计科目已停用' }, '停用成功');
       } else {
         ResponseHandler.error(res, '会计科目停用失败', 'OPERATION_ERROR', 400);
@@ -303,6 +322,7 @@ const financeController = {
       const success = await financeModel.updateAccountStatus(id, is_active);
 
       if (success) {
+        await financeCache.invalidateAccounts();
         const statusText = is_active ? '启用' : '禁用';
         ResponseHandler.success(res, { message: `会计科目已${statusText}` }, '状态更新成功');
       } else {
@@ -319,7 +339,11 @@ const financeController = {
    */
   getAccountOptions: async (req, res) => {
     try {
-      const accounts = await financeModel.getAllAccounts();
+      const accounts = await financeCache.getOrSet(
+        financeCache.KEYS.ACCOUNT_OPTIONS,
+        () => financeModel.getAllAccounts(),
+        financeCache.TTL.ACCOUNT_OPTIONS
+      );
       ResponseHandler.success(
         res,
         (accounts || []).map((a) => toGlAccountApi(a)),
@@ -362,6 +386,7 @@ const financeController = {
         setBy: getAuthenticatedUserId(req),
       });
 
+      await financeCache.invalidateAccounts();
       ResponseHandler.success(res, result, '期初余额设置成功');
     } catch (error) {
       logger.error('设置期初余额失败:', error);
@@ -385,6 +410,7 @@ const financeController = {
         balanceDate,
         getAuthenticatedUserId(req)
       );
+      await financeCache.invalidateAccounts();
       ResponseHandler.success(res, result, `成功设置${result.count}个科目的期初余额`);
     } catch (error) {
       logger.error('批量设置期初余额失败:', error);
@@ -569,6 +595,8 @@ const financeController = {
         { requireManualAccountCurrency: true }
       );
 
+      await financeCache.invalidateDashboard();
+
       ResponseHandler.success(
         res,
         {
@@ -589,7 +617,10 @@ const financeController = {
    */
   getEntries: async (req, res) => {
     try {
-      const { page = 1, pageSize = 20 } = req.query;
+      const pagination = parsePagination(req.query.page, req.query.pageSize ?? req.query.limit, {
+        defaultPageSize: 20,
+        maxPageSize: 100,
+      });
       // HTTP camel（兼旧 snake query）→ filters
       const filters = fromGlEntryListQuery(req.query);
 
@@ -598,7 +629,7 @@ const financeController = {
         ownerAlias: 'gl_entry_owner_scope',
       });
 
-      const result = await financeModel.getEntries(filters, parseInt(page), parseInt(pageSize));
+      const result = await financeModel.getEntries(filters, pagination.page, pagination.pageSize);
       const mapped = {
         ...result,
         entries: (result.entries || []).map((e) => toGlEntryApi(e)),
@@ -717,6 +748,7 @@ const financeController = {
       }
       const userId = getAuthenticatedUserId(req);
       const result = await financeModel.batchPostEntries(ids, userId);
+      await financeCache.invalidateDashboard();
       ResponseHandler.success(
         res,
         result,
@@ -750,6 +782,7 @@ const financeController = {
       }
       const userId = getAuthenticatedUserId(req);
       const result = await financeModel.batchApproveEntries(ids, userId);
+      await financeCache.invalidateDashboard();
       ResponseHandler.success(
         res,
         result,
@@ -779,6 +812,7 @@ const financeController = {
       const success = await financeModel.postEntry(id, getAuthenticatedUserId(req));
 
       if (success) {
+        await financeCache.invalidateDashboard();
         ResponseHandler.success(res, { message: '会计分录过账成功' }, '过账成功');
       } else {
         ResponseHandler.error(res, '会计分录过账失败', 'OPERATION_ERROR', 400);
@@ -836,6 +870,8 @@ const financeController = {
         requireManualSource: true,
       });
 
+      await financeCache.invalidateDashboard();
+
       ResponseHandler.success(
         res,
         {
@@ -872,6 +908,7 @@ const financeController = {
       const success = await financeModel.deleteEntry(id);
 
       if (success) {
+        await financeCache.invalidateDashboard();
         ResponseHandler.success(res, { message: '凭证删除成功' }, '删除成功');
       } else {
         ResponseHandler.error(res, '凭证删除失败', 'OPERATION_ERROR', 400);
@@ -898,7 +935,13 @@ const financeController = {
    */
   getAllPeriods: async (req, res) => {
     try {
-      const result = await financeModel.getAllPeriods(req.query || {});
+      const query = req.query || {};
+      const cacheKey = financeCache.buildPeriodsKey(query, financeCache.getRequestDataYear(req));
+      const result = await financeCache.getOrSet(
+        cacheKey,
+        () => financeModel.getAllPeriods(query),
+        financeCache.TTL.PERIODS
+      );
       ResponseHandler.success(res, result, '获取会计期间列表成功');
     } catch (error) {
       logger.error('获取会计期间失败:', error);
@@ -987,6 +1030,7 @@ const financeController = {
           is_adjusting,
           fiscal_year,
         });
+        await financeCache.invalidatePeriods();
         return ResponseHandler.success(
           res,
           { message: '会计期间创建成功', period_id: periodId },
@@ -1035,6 +1079,10 @@ const financeController = {
             throw err;
           }
         }
+      }
+
+      if (createdIds.length > 0) {
+        await financeCache.invalidatePeriods();
       }
 
       const msg =
@@ -1118,6 +1166,7 @@ const financeController = {
         );
       }
 
+      await financeCache.invalidatePeriods();
       return ResponseHandler.success(res, { id }, 'Accounting period updated successfully');
     } catch (error) {
       logger.error('Update accounting period failed:', error);
@@ -1158,6 +1207,7 @@ const financeController = {
         closing_date: currentDateString(),
       });
 
+      await financeCache.invalidatePeriods();
       ResponseHandler.success(res, result, '会计期间关闭成功');
     } catch (error) {
       logger.error('关闭会计期间失败:', error);
@@ -1201,6 +1251,7 @@ const financeController = {
         reopened_by: req.user?.id ?? null,
       });
 
+      await financeCache.invalidatePeriods();
       ResponseHandler.success(res, result, '会计期间重新开启成功');
     } catch (error) {
       logger.error('重新开启会计期间失败:', error);
@@ -1221,10 +1272,13 @@ const financeController = {
    */
   getTrialBalance: async (req, res) => {
     try {
-      const { period_id } = req.query;
-      const periodId = period_id ? parseInt(period_id) : null;
+      const { period_id, periodId: camelPeriodId, startDate, endDate, nonZeroOnly: rawNonZeroOnly } = req.query;
+      const rawPeriodId = period_id ?? camelPeriodId;
+      const periodId = rawPeriodId ? parseInt(rawPeriodId, 10) : null;
+      const dateRange = !periodId && startDate && endDate ? { startDate, endDate } : null;
+      const nonZeroOnly = ['1', 'true'].includes(String(rawNonZeroOnly || '').trim().toLowerCase());
 
-      const result = await financeModel.getTrialBalance(periodId);
+      const result = await financeModel.getTrialBalance(periodId, null, dateRange, { nonZeroOnly });
 
       ResponseHandler.success(res, result, '获取试算平衡表成功');
     } catch (error) {
@@ -1282,6 +1336,7 @@ const financeController = {
         manualBalances,
         setBy: getAuthenticatedUserId(req),
       });
+      await financeCache.invalidateAccounts();
       ResponseHandler.success(res, result, `成功初始化${result.count}个科目的期初余额`);
     } catch (error) {
       logger.error('初始化期初余额失败:', error);
@@ -1451,6 +1506,7 @@ const financeController = {
         closing_date: new Date(),
       });
 
+      await financeCache.invalidatePeriods();
       ResponseHandler.success(res, result, '期末结转执行成功');
     } catch (error) {
       logger.error('执行期末结转失败:', error);

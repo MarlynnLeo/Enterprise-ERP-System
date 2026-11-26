@@ -75,7 +75,56 @@ const getCheckStatistics = async (req, res) => {
       [...(scopeClause.params || []), ...dateRange.params]
     );
 
-    ResponseHandler.success(res, results[0], '获取库存盘点统计信息成功');
+    const [metricRows] = await db.pool.execute(
+      `
+      SELECT
+        COUNT(ci.id) as completedItemCount,
+        SUM(
+          CASE
+            WHEN ABS(COALESCE(ci.difference, COALESCE(ci.actual_quantity, ci.system_quantity) - ci.system_quantity, 0)) <= 0.000001
+            THEN 1
+            ELSE 0
+          END
+        ) as accurateItemCount,
+        COALESCE(
+          SUM(
+            COALESCE(ci.difference, COALESCE(ci.actual_quantity, ci.system_quantity) - ci.system_quantity, 0) *
+            COALESCE(m.cost_price, 0)
+          ),
+          0
+        ) as profitLossAmount
+      FROM inventory_checks c
+      INNER JOIN inventory_check_items ci ON ci.check_id = c.id
+      LEFT JOIN materials m ON ci.material_id = m.id
+      ${scopeClause.join || ''}
+      WHERE c.deleted_at IS NULL AND c.status = 'completed'${scopeClause.where || ''}${dateRange.sql}
+    `,
+      [...(scopeClause.params || []), ...dateRange.params]
+    );
+
+    const summaryRow = results[0] || {};
+    const metricRow = metricRows[0] || {};
+    const completedCount = Number(summaryRow.completedCount || 0);
+    const completedItemCount = Number(metricRow.completedItemCount || 0);
+    const accurateItemCount = Number(metricRow.accurateItemCount || 0);
+    const accuracyRate =
+      completedItemCount > 0
+        ? Number((accurateItemCount / completedItemCount).toFixed(4))
+        : completedCount > 0
+          ? 1
+          : null;
+    const profitLossAmount =
+      completedCount > 0 ? Number(Number(metricRow.profitLossAmount || 0).toFixed(2)) : null;
+
+    ResponseHandler.success(
+      res,
+      {
+        ...summaryRow,
+        accuracyRate,
+        profitLossAmount,
+      },
+      '获取库存盘点统计信息成功'
+    );
   } catch (error) {
     logger.error('获取库存盘点统计信息失败:', error);
     ResponseHandler.error(res, '获取库存盘点统计信息失败', 'SERVER_ERROR', 500, error);
@@ -89,8 +138,8 @@ const getCheckList = async (req, res) => {
     // 列表查询 camel → snake
     const q = inventoryCheckMap.fromListQuery(req.query || {});
     const page = req.query.page || 1;
-    const limit = req.query.limit || 20;
-    const search = q.search || '';
+    const limit = req.query.limit ?? req.query.pageSize ?? 20;
+    const search = q.search || req.query.keyword || '';
     const check_no = q.check_no || '';
     const status = q.status || '';
     const check_type = q.check_type || '';
@@ -104,7 +153,7 @@ const getCheckList = async (req, res) => {
       tableAlias: 'c',
       ownerAlias: 'inventory_check_owner_scope',
     });
-    let whereClause = 'WHERE 1=1';
+    let whereClause = 'WHERE c.deleted_at IS NULL';
     const params = [];
 
     if (search) {
@@ -177,7 +226,18 @@ const getCheckList = async (req, res) => {
         COALESCE(NULLIF(TRIM(u.real_name), ''), u.username) as creator_name,
         u.real_name as creator_real_name,
         COALESCE(c.check_type, 'warehouse') as check_type,
-        (SELECT COUNT(*) FROM inventory_check_items WHERE check_id = c.id) as item_count
+        (SELECT COUNT(*) FROM inventory_check_items WHERE check_id = c.id) as item_count,
+        (SELECT COALESCE(SUM(COALESCE(ci.difference, 0) * COALESCE(m.cost_price, 0)), 0)
+         FROM inventory_check_items ci
+         LEFT JOIN materials m ON ci.material_id = m.id
+         WHERE ci.check_id = c.id) as profit_loss_amount,
+        (SELECT COALESCE(SUM(COALESCE(ci.difference, 0)), 0)
+         FROM inventory_check_items ci
+         WHERE ci.check_id = c.id) as profit_loss_qty,
+        (SELECT CASE WHEN COUNT(CASE WHEN ABS(COALESCE(ci.difference, 0)) > 0.000001 THEN 1 END) > 0 THEN 1 ELSE 0 END
+         FROM inventory_check_items ci
+         WHERE ci.check_id = c.id) as has_discrepancy,
+        CASE WHEN c.status = 'completed' THEN c.updated_at ELSE NULL END as completed_at
       FROM inventory_checks c
       LEFT JOIN locations l ON c.location_id = l.id
       LEFT JOIN users u ON c.created_by = u.id
@@ -255,6 +315,7 @@ const getCheckDetail = async (req, res) => {
         m.code as material_code,
         m.name as material_name,
         m.specs as material_specs,
+        COALESCE(m.cost_price, 0) as cost_price,
         u.name as unit_name
       FROM inventory_check_items i
       LEFT JOIN materials m ON i.material_id = m.id
@@ -275,12 +336,26 @@ const getCheckDetail = async (req, res) => {
       specification: item.material_specs,
     }));
 
+    const profitLossAmount = processedItems.reduce(
+      (sum, item) => sum + Number(item.difference || 0) * Number(item.cost_price || 0),
+      0
+    );
+    const profitLossQty = processedItems.reduce((sum, item) => sum + Number(item.difference || 0), 0);
+    const hasDiscrepancy = processedItems.some(
+      (item) => Math.abs(Number(item.difference || 0)) > 0.000001
+    );
+
     ResponseHandler.success(
       res,
       inventoryCheckMap.toApi({
         ...check,
         warehouse: check.location_name,
         creator: check.creator_name,
+        item_count: processedItems.length,
+        profit_loss_amount: Number(profitLossAmount.toFixed(2)),
+        profit_loss_qty: profitLossQty,
+        has_discrepancy: hasDiscrepancy ? 1 : 0,
+        completed_at: check.status === 'completed' ? check.updated_at : null,
         items: processedItems,
       }),
       '获取库存盘点详情成功'
@@ -687,7 +762,7 @@ const updateCheck = async (req, res) => {
 
     // 检查盘点单是否存在
     const [checkResult] = await connection.execute(
-      'SELECT status FROM inventory_checks WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
+      'SELECT status, location_id FROM inventory_checks WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
       [id]
     );
 
@@ -697,11 +772,22 @@ const updateCheck = async (req, res) => {
     }
 
     const currentStatus = checkResult[0].status;
+    const checkLocationId = checkResult[0].location_id;
 
     // 进行中允许录入实盘数量和备注；待审核及终态不得再覆盖结果。
     if (!['draft', 'in_progress'].includes(currentStatus)) {
       await connection.rollback();
       return ResponseHandler.error(res, '只有草稿或进行中的盘点单可以更新', 'BAD_REQUEST', 400);
+    }
+
+    if (req.body?.syncItems === true && currentStatus !== 'draft') {
+      await connection.rollback();
+      return ResponseHandler.error(
+        res,
+        '只有草稿状态的盘点单可以增删盘点物料',
+        'BAD_REQUEST',
+        400
+      );
     }
 
     // 检查原始实盘输入，避免字段转换器把非法字符串补成0。
@@ -721,7 +807,7 @@ const updateCheck = async (req, res) => {
     }
 
     const [storedItems] = await connection.execute(
-      'SELECT id, system_quantity FROM inventory_check_items WHERE check_id = ? FOR UPDATE',
+      'SELECT id, material_id, system_quantity FROM inventory_check_items WHERE check_id = ? FOR UPDATE',
       [id]
     );
 
@@ -735,11 +821,90 @@ const updateCheck = async (req, res) => {
       [currentStatus === 'draft' ? check_date || null : null, remark || null, id]
     );
 
-    // 如果提供了物料明细，更新明细
-    if (items && Array.isArray(items) && items.length > 0) {
+    if (items && Array.isArray(items)) {
+      if (currentStatus === 'draft' && req.body?.syncItems === true) {
+        const submittedIds = new Set(
+          items.map((item) => Number(item.id)).filter((itemId) => Number.isInteger(itemId) && itemId > 0)
+        );
+        const removedIds = storedItems
+          .map((row) => Number(row.id))
+          .filter((rowId) => !submittedIds.has(rowId));
+        if (removedIds.length > 0) {
+          await connection.execute(
+            `DELETE FROM inventory_check_items WHERE check_id = ? AND id IN (${removedIds.map(() => '?').join(', ')})`,
+            [id, ...removedIds]
+          );
+        }
+      }
+
+      const activeMaterialIds = new Set(
+        storedItems
+          .filter((row) => {
+            if (currentStatus === 'draft' && req.body?.syncItems === true) {
+              return items.some((it) => Number(it.id) === Number(row.id));
+            }
+            return true;
+          })
+          .map((row) => Number(row.material_id))
+          .filter((matId) => Number.isInteger(matId) && matId > 0)
+      );
+
       for (const item of items) {
         // items already snake via inventoryCheckItemMap.fromApi
-        if (!item.id) continue;
+        if (!item.id) {
+          if (currentStatus !== 'draft') {
+            continue;
+          }
+          const materialId = Number(item.material_id);
+          if (!Number.isInteger(materialId) || materialId <= 0) {
+            await connection.rollback();
+            return ResponseHandler.error(res, '新增盘点物料缺少有效物料ID', 'VALIDATION_ERROR', 400);
+          }
+          if (activeMaterialIds.has(materialId)) {
+            await connection.rollback();
+            return ResponseHandler.error(res, '盘点明细中存在重复物料', 'DUPLICATE_ITEM', 409);
+          }
+          const [materialRows] = await connection.execute(
+            `SELECT m.id as material_id, m.unit_id, COALESCE(s.quantity, 0) as system_quantity
+             FROM materials m
+             LEFT JOIN ${SIMPLE_STOCK_SUBQUERY} s ON s.material_id = m.id AND s.location_id = ?
+             WHERE m.id = ? AND m.deleted_at IS NULL`,
+            [checkLocationId, materialId]
+          );
+          if (materialRows.length === 0) {
+            await connection.rollback();
+            return ResponseHandler.error(res, '新增的盘点物料不存在', 'VALIDATION_ERROR', 400);
+          }
+          const materialRow = materialRows[0];
+          const systemQuantity = parseCheckQuantity(materialRow.system_quantity) ?? 0;
+          const hasActual =
+            item.actual_quantity !== undefined &&
+            item.actual_quantity !== null &&
+            item.actual_quantity !== '';
+          const actualQuantity = hasActual ? parseFloat(item.actual_quantity) : systemQuantity;
+          if (!Number.isFinite(actualQuantity) || actualQuantity < 0) {
+            await connection.rollback();
+            return ResponseHandler.error(res, '实盘数量必须为有效的非负数', 'VALIDATION_ERROR', 400);
+          }
+          const difference = actualQuantity - systemQuantity;
+          await connection.execute(
+            `INSERT INTO inventory_check_items
+              (check_id, material_id, system_quantity, actual_quantity, unit_id, difference, remark)
+             VALUES (?, ?, ?, ?, ?, ?, ?)`,
+            [
+              id,
+              materialId,
+              systemQuantity,
+              actualQuantity,
+              materialRow.unit_id || null,
+              difference,
+              item.remark || null,
+            ]
+          );
+          activeMaterialIds.add(materialId);
+          continue;
+        }
+
         if (
           item.actual_quantity === undefined ||
           item.actual_quantity === null ||
@@ -994,7 +1159,7 @@ const updateCheckStatus = async (req, res) => {
     await connection.beginTransaction();
 
     const { id } = req.params;
-    const { status } = req.body;
+    const status = req.body?.status ?? req.body?.newStatus;
 
     // 验证状态值
     const validStatuses = ['draft', 'in_progress', 'pending', 'completed', 'cancelled'];
@@ -1240,7 +1405,16 @@ const adjustInventory = async (req, res) => {
 
     await connection.commit();
 
-    ResponseHandler.success(res, { id }, '库存调整成功');
+    ResponseHandler.success(
+      res,
+      {
+        id,
+        checkNo: check.check_no,
+        itemCount: items.length,
+        completedAt: new Date(),
+      },
+      '库存调整成功'
+    );
   } catch (error) {
     await connection.rollback();
     logger.error('库存调整失败:', error);

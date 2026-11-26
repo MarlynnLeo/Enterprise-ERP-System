@@ -56,7 +56,7 @@
         <div
           class="pet-sprite-stage"
           :class="`state-${currentAnimState}`"
-          :style="{ backgroundImage: `url(${currentPet.sheet})` }"
+          :style="petSpriteStyle"
           role="img"
           :aria-label="currentPet.name"
         ></div>
@@ -73,13 +73,15 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { useVisibilityInterval } from '@/composables/useVisibilityInterval'
 import {
   PET_CHANGE_EVENT,
+  getCachedPetSheet,
   getPetConfig,
   getStoredPetId,
-  getStoredPetMode
+  getStoredPetMode,
+  loadPetSheet
 } from '@/utils/cutePets'
 
 const props = defineProps({
@@ -120,6 +122,30 @@ const isCapsuleMode = computed(() => {
 })
 
 const currentPet = computed(() => getPetConfig(activePetId.value))
+const petSheetUrl = ref(getCachedPetSheet(activePetId.value))
+const petSpriteStyle = computed(() => (
+  petSheetUrl.value ? { backgroundImage: `url(${petSheetUrl.value})` } : {}
+))
+
+let sheetRequestToken = 0
+const syncPetSheet = async () => {
+  if (isCapsuleMode.value) return
+  const targetId = currentPet.value.id
+  const cached = getCachedPetSheet(targetId)
+  if (cached) {
+    petSheetUrl.value = cached
+    return
+  }
+  const token = ++sheetRequestToken
+  const resolvedUrl = await loadPetSheet(targetId)
+  if (token === sheetRequestToken && currentPet.value.id === targetId) {
+    petSheetUrl.value = resolvedUrl || ''
+  }
+}
+
+watch([isCapsuleMode, () => currentPet.value.id], () => {
+  void syncPetSheet()
+}, { immediate: true })
 
 const currentAnimState = computed(() => {
   if (isJumping.value) return 'jumping'

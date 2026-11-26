@@ -153,10 +153,12 @@ class SalesDao {
         SELECT so.*, c.name as customer_name, c.contact_person, c.contact_phone, c.address as delivery_address
         FROM sales_orders so
         JOIN customers c ON so.customer_id = c.id
+        WHERE so.deleted_at IS NULL
       `);
 
       if (orders.length > 0) {
         const orderIds = orders.map((o) => o.id);
+        const placeholders = orderIds.map(() => '?').join(',');
         const [allItems] = await pool.execute(
           `
           SELECT soi.*, COALESCE(m.code, '') as material_code, m.name as material_name,
@@ -165,9 +167,9 @@ class SalesDao {
           FROM sales_order_items soi
           LEFT JOIN materials m ON soi.material_id = m.id
           LEFT JOIN units u ON m.unit_id = u.id
-          WHERE soi.order_id IN (?)
+          WHERE soi.order_id IN (${placeholders})
         `,
-          [orderIds]
+          orderIds
         );
 
         const itemsByOrder = {};

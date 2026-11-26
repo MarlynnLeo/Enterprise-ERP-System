@@ -291,10 +291,11 @@ const submitForm = async () => {
           batchNumber: form.type === 'in' ? (form.batchNumber || '').trim() : undefined,
           unitCost: form.type === 'in' ? Number(form.unitCost) : undefined,
         }
-        await inventoryApi.adjustStock(data)
+        const response = await inventoryApi.adjustStock(data)
+        const successMessage = response?.message || '库存调整申请已提交，待财务过账审核后生效'
 
-        ElMessage.success('库存调整成功')
-        emit('success')
+        ElMessage.success(successMessage)
+        emit('success', { message: successMessage, data: response?.data })
         emit('update:modelValue', false)
         resetForm()
       } catch (error) {

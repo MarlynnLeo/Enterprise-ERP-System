@@ -43,7 +43,7 @@ export const systemApi = {
         .filter((item) => item.permission)
         .map((item) => {
           const code = item.permission
-          const typeMap = { 1: 'menu', 2: 'menu', 3: 'button' }
+          const typeMap = { 0: 'directory', 1: 'menu', 2: 'button' }
           return {
             id: item.id,
             name: item.name || code,

@@ -6,6 +6,7 @@
  */
 
 const { ResponseHandler } = require('../../../utils/responseHandler');
+const { toLocalDateString } = require('../../../utils/dateUtils');
 const { mapKeysToSnake } = require('../../../utils/fieldMap');
 const { logger } = require('../../../utils/logger');
 
@@ -104,16 +105,22 @@ const getOrders = async (req, res) => {
     const deadlineQuery = normalizePurchaseOrderQuery(req.query);
     const {
       page = 1,
-      pageSize = 10,
+      pageSize,
+      limit,
       orderNo,
       contractCode,
-      keyword,
+      keyword: rawKeyword,
+      search,
       supplierId,
       startDate,
       endDate,
       status,
     } = req.query;
-    const pagination = parsePagination(page, pageSize, { defaultPageSize: 10, maxPageSize: 100 });
+    const keyword = rawKeyword || search;
+    const pagination = parsePagination(page, pageSize ?? limit ?? 10, {
+      defaultPageSize: 10,
+      maxPageSize: 100,
+    });
     const scopeClause = await ScopeGuard.applyListScope(req, 'purchase_order', {
       tableAlias: 'o',
       ownerAlias: 'purchase_order_owner_scope',
@@ -1009,20 +1016,29 @@ const batchUpdateOrderStatus = async (req, res) => {
 const getStatistics = async (req, res) => {
   try {
     const { buildDateRangeSql } = require('../../../middleware/dataYearScope');
-    const dateRange = buildDateRangeSql('order_date', req.query?.startDate, req.query?.endDate);
+    const scopeClause = await ScopeGuard.applyListScope(req, 'purchase_order', {
+      tableAlias: 'po',
+      ownerAlias: 'purchase_order_stats_scope',
+      accessMode: 'read',
+    });
+    const dateRange = buildDateRangeSql('po.order_date', req.query?.startDate, req.query?.endDate);
     // 获取订单数量统计
     const ordersCountQuery = `
       SELECT
         COUNT(*) as total_orders,
-        COUNT(CASE WHEN status = '${PURCHASE_STATUS.DRAFT}' THEN 1 END) as draft_orders,
-        COUNT(CASE WHEN status = '${PURCHASE_STATUS.PENDING}' THEN 1 END) as pending_orders,
-        COUNT(CASE WHEN status = '${PURCHASE_STATUS.APPROVED}' THEN 1 END) as approved_orders,
-        COUNT(CASE WHEN status = '${PURCHASE_STATUS.COMPLETED}' THEN 1 END) as completed_orders,
-        COUNT(CASE WHEN status = '${PURCHASE_STATUS.CANCELLED}' THEN 1 END) as cancelled_orders
-      FROM purchase_orders
-      WHERE deleted_at IS NULL${dateRange.sql}
+        COUNT(CASE WHEN po.status = '${PURCHASE_STATUS.DRAFT}' THEN 1 END) as draft_orders,
+        COUNT(CASE WHEN po.status = '${PURCHASE_STATUS.PENDING}' THEN 1 END) as pending_orders,
+        COUNT(CASE WHEN po.status = '${PURCHASE_STATUS.APPROVED}' THEN 1 END) as approved_orders,
+        COUNT(CASE WHEN po.status = '${PURCHASE_STATUS.COMPLETED}' THEN 1 END) as completed_orders,
+        COUNT(CASE WHEN po.status = '${PURCHASE_STATUS.CANCELLED}' THEN 1 END) as cancelled_orders
+      FROM purchase_orders po
+      ${scopeClause.join}
+      WHERE po.deleted_at IS NULL${scopeClause.where}${dateRange.sql}
     `;
-    const [countRows] = await pool.query(ordersCountQuery, dateRange.params);
+    const [countRows] = await pool.query(ordersCountQuery, [
+      ...scopeClause.params,
+      ...dateRange.params,
+    ]);
 
     // 获取本月订单金额
     const currentDate = new Date();
@@ -1030,26 +1046,32 @@ const getStatistics = async (req, res) => {
     const lastDayOfMonth = new Date(currentDate.getFullYear(), currentDate.getMonth() + 1, 0);
 
     const monthlyAmountQuery = `
-      SELECT COALESCE(SUM(total_amount), 0) as monthly_amount
-      FROM purchase_orders
-      WHERE deleted_at IS NULL
-        AND order_date BETWEEN ? AND ?
+      SELECT COALESCE(SUM(po.total_amount), 0) as monthly_amount
+      FROM purchase_orders po
+      ${scopeClause.join}
+      WHERE po.deleted_at IS NULL${scopeClause.where}
+        AND po.order_date BETWEEN ? AND ?
     `;
     const [amountRows] = await pool.query(monthlyAmountQuery, [
-      firstDayOfMonth.toISOString().split('T')[0],
-      lastDayOfMonth.toISOString().split('T')[0],
+      ...scopeClause.params,
+      toLocalDateString(firstDayOfMonth),
+      toLocalDateString(lastDayOfMonth),
     ]);
 
     const topSuppliersQuery = `
-      SELECT supplier_id, supplier_name, COUNT(*) as order_count, SUM(total_amount) as total_spent
-      FROM purchase_orders
-      WHERE deleted_at IS NULL
-        AND status IN ('${PURCHASE_STATUS.APPROVED}', '${PURCHASE_STATUS.COMPLETED}')${dateRange.sql}
-      GROUP BY supplier_id, supplier_name
+      SELECT po.supplier_id, po.supplier_name, COUNT(*) as order_count, SUM(po.total_amount) as total_spent
+      FROM purchase_orders po
+      ${scopeClause.join}
+      WHERE po.deleted_at IS NULL${scopeClause.where}
+        AND po.status IN ('${PURCHASE_STATUS.APPROVED}', '${PURCHASE_STATUS.COMPLETED}')${dateRange.sql}
+      GROUP BY po.supplier_id, po.supplier_name
       ORDER BY total_spent DESC
       LIMIT 5
     `;
-    const [supplierRows] = await pool.query(topSuppliersQuery, dateRange.params);
+    const [supplierRows] = await pool.query(topSuppliersQuery, [
+      ...scopeClause.params,
+      ...dateRange.params,
+    ]);
 
     return ResponseHandler.success(res, {
       counts: countRows[0],
@@ -1694,7 +1716,7 @@ const resolveOrderMetalSnapshot = async (connection, payload = {}, items = []) =
     metal_price: metal?.price ?? itemMetal?.metal_price ?? null,
     metal_price_source: metal?.source || itemMetal?.metal_price_source || null,
     metal_price_date:
-      (metal?.last_update_at ? new Date(metal.last_update_at).toISOString().slice(0, 10) : null) ||
+      (metal?.last_update_at ? toLocalDateString(metal.last_update_at) : null) ||
       payload.orderDate ||
       null,
     metal_price_scheme_id: payload.metalPriceSchemeId || itemMetal?.metal_price_scheme_id || null,

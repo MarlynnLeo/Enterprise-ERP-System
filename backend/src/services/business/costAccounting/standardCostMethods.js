@@ -56,12 +56,13 @@ module.exports = {
       // 价格优先级: standard_costs表 > cost_price(采购成本)
       // ✅ P-1 优化: 通过子查询一次性检测子BOM，消除 N+1 查询
       const [items] = await db.pool.execute(
-        `SELECT bd.material_id, bd.quantity, bd.has_sub_bom,
+        `SELECT bd.material_id, bd.quantity, bd.base_quantity, bd.has_sub_bom,
                   m.code as material_code, m.name as material_name,
                   COALESCE(
                     (SELECT sc.standard_price FROM standard_costs sc
                      WHERE sc.material_id = m.id AND sc.is_active = 1
                      AND (sc.status IS NULL OR sc.status = 'active')
+                     AND (sc.effective_date IS NULL OR sc.effective_date <= CURDATE())
                      AND (sc.expiry_date IS NULL OR sc.expiry_date > CURDATE())
                      ORDER BY sc.effective_date DESC LIMIT 1),
                     m.cost_price,
@@ -192,7 +193,7 @@ module.exports = {
         let bomItems = [];
         try {
           const [bomMaster] = await connection.execute(
-            'SELECT id FROM bom_masters WHERE product_id = ? AND status = 1 AND deleted_at IS NULL LIMIT 1',
+            'SELECT id FROM bom_masters WHERE product_id = ? AND (status = 1 OR approved_by IS NOT NULL) AND deleted_at IS NULL ORDER BY status DESC, id DESC LIMIT 1',
             [productId]
           );
 
@@ -206,6 +207,7 @@ module.exports = {
                           (SELECT sc.standard_price FROM standard_costs sc
                            WHERE sc.material_id = m.id AND sc.is_active = 1
                            AND (sc.status IS NULL OR sc.status = 'active')
+                           AND (sc.effective_date IS NULL OR sc.effective_date <= CURDATE())
                            AND (sc.expiry_date IS NULL OR sc.expiry_date > CURDATE())
                            ORDER BY sc.effective_date DESC LIMIT 1),
                           m.cost_price,
@@ -306,6 +308,7 @@ module.exports = {
         const [configs] = await connection.execute(
           `SELECT id, name, allocation_base, rate, cost_center_id, product_id, product_category, effective_date, expiry_date, priority, is_active, created_at, updated_at, deleted_at FROM overhead_allocation_config
               WHERE is_active = 1
+                AND deleted_at IS NULL
                 AND effective_date <= ?
                 AND (expiry_date IS NULL OR expiry_date >= ?)
                 AND (product_id = ? OR product_id IS NULL)
@@ -355,7 +358,13 @@ module.exports = {
             baseValue = laborCost;
           }
 
-          ruleCost = baseValue * parseFloat(rule.rate || 0);
+          const rawRate = parseFloat(rule.rate || 0);
+          const isRatioBase =
+            rule.allocation_base === 'labor_cost' ||
+            rule.allocation_base === 'material_cost' ||
+            !['quantity', 'labor_hours', 'machine_hours'].includes(rule.allocation_base);
+          const effectiveRate = isRatioBase && rawRate > 1 ? rawRate / 100 : rawRate;
+          ruleCost = baseValue * effectiveRate;
 
           overheadCost += ruleCost;
           overheadDetails.rules.push({
@@ -563,6 +572,29 @@ module.exports = {
           laborCost: (parseFloat(psc[0].labor_cost) || 0) * quantity,
           overheadCost: (parseFloat(psc[0].overhead_cost) || 0) * quantity,
           totalCost: (parseFloat(psc[0].total_cost) || 0) * quantity,
+        };
+      }
+
+      const [msc] = await connection.execute(
+        `SELECT
+             SUM(CASE WHEN COALESCE(cost_element, 'material') = 'material' THEN standard_price ELSE 0 END) as material_cost,
+             SUM(CASE WHEN cost_element = 'labor' THEN standard_price ELSE 0 END) as labor_cost,
+             SUM(CASE WHEN cost_element = 'overhead' THEN standard_price ELSE 0 END) as overhead_cost,
+             SUM(standard_price) as total_cost
+           FROM standard_costs
+           WHERE material_id = ? AND is_active = 1
+             AND (status IS NULL OR status = 'active')
+             AND (effective_date IS NULL OR effective_date <= CURDATE())
+             AND (expiry_date IS NULL OR expiry_date > CURDATE())`,
+        [productId]
+      );
+
+      if (msc.length > 0 && msc[0].total_cost > 0) {
+        return {
+          materialCost: (parseFloat(msc[0].material_cost) || 0) * quantity,
+          laborCost: (parseFloat(msc[0].labor_cost) || 0) * quantity,
+          overheadCost: (parseFloat(msc[0].overhead_cost) || 0) * quantity,
+          totalCost: (parseFloat(msc[0].total_cost) || 0) * quantity,
         };
       }
 

@@ -27,7 +27,9 @@ const supplierQualityController = {
    */
   async getScores(req, res) {
     try {
-      const { page = 1, pageSize = 20, supplier_id, period, grade } = req.query;
+      const q = req.query || {};
+      const { page = 1, pageSize = 20, period, grade } = q;
+      const supplier_id = q.supplier_id ?? q.supplierId;
       const pagination = parsePagination(page, pageSize, {
         defaultPageSize: 20,
         maxPageSize: 100,
@@ -167,8 +169,12 @@ const supplierQualityController = {
         );
       }
 
+      const [yearNum, monthNum] = period.split('-').map(Number);
+      const lastDay = new Date(yearNum, monthNum, 0).getDate();
       const startDate = `${period}-01`;
-      const endDate = `${period}-31`;
+      const endDate = `${period}-${String(lastDay).padStart(2, '0')}`;
+      const startDateTime = `${startDate} 00:00:00`;
+      const endDateTime = `${endDate} 23:59:59`;
 
       // 从采购订单中获取本月有采购的供应商
       const suppliers = await db.query(
@@ -176,6 +182,7 @@ const supplierQualityController = {
         SELECT DISTINCT po.supplier_id
         FROM purchase_orders po
         WHERE po.supplier_id IS NOT NULL
+          AND po.deleted_at IS NULL
           AND po.order_date BETWEEN ? AND ?
       `,
         [startDate, endDate]
@@ -198,13 +205,14 @@ const supplierQualityController = {
           COALESCE(SUM(qi.quantity), 0) as total_qty,
           COALESCE(SUM(qi.unqualified_quantity), 0) as defect_qty
         FROM quality_inspections qi
-        LEFT JOIN purchase_orders po ON qi.reference_no = po.order_no
+        LEFT JOIN purchase_orders po ON qi.reference_no = po.order_no AND po.deleted_at IS NULL
         WHERE qi.inspection_type = 'incoming'
+          AND qi.deleted_at IS NULL
           AND COALESCE(qi.supplier_id, po.supplier_id) IN (${supplierIds.map(() => '?').join(',')})
           AND qi.created_at BETWEEN ? AND ?
         GROUP BY COALESCE(qi.supplier_id, po.supplier_id)
       `,
-        [...supplierIds, startDate, endDate]
+        [...supplierIds, startDateTime, endDateTime]
       );
       const qiMap = {};
       (qiBatch.rows || []).forEach((r) => {
@@ -220,6 +228,7 @@ const supplierQualityController = {
           SUM(CASE WHEN status IN ('completed','received','approved') THEN 1 ELSE 0 END) as on_time_deliveries
         FROM purchase_orders
         WHERE supplier_id IN (${supplierIds.map(() => '?').join(',')})
+          AND deleted_at IS NULL
           AND order_date BETWEEN ? AND ?
         GROUP BY supplier_id
       `,
@@ -240,10 +249,11 @@ const supplierQualityController = {
           AVG(CASE WHEN status = 'closed' THEN DATEDIFF(updated_at, created_at) ELSE NULL END) as avg_days
         FROM eight_d_reports
         WHERE supplier_id IN (${supplierIds.map(() => '?').join(',')})
+          AND deleted_at IS NULL
           AND created_at BETWEEN ? AND ?
         GROUP BY supplier_id
       `,
-        [...supplierIds, startDate, endDate]
+        [...supplierIds, startDateTime, endDateTime]
       );
       const eightDMap = {};
       (eightDBatch.rows || []).forEach((r) => {

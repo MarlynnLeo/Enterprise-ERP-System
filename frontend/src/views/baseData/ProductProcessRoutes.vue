@@ -8,7 +8,7 @@
     <FinanceQueryCard :model="filters" :loading="loading" @search="search" @reset="reset">
       <template #basic>
         <el-form-item label="关联产品">
-          <el-select v-model="filters.productId" placeholder="输入产品名称、编码或规格型号" clearable filterable remote :remote-method="searchFilterProducts" @change="search">
+          <el-select v-model="filters.productId" placeholder="输入产品名称、编码或规格型号" clearable filterable remote :remote-method="debouncedSearchFilterProducts" @change="search">
             <el-option v-for="product in filterProducts" :key="product.id" :label="materialOptionLabel(product)" :value="product.id" />
           </el-select>
         </el-form-item>
@@ -52,7 +52,7 @@
       <el-form ref="formRef" :model="draft" :rules="rules" label-width="100px">
         <el-row :gutter="20">
           <el-col :xs="24" :sm="12"><el-form-item label="关联产品" prop="productId">
-            <el-select v-model="draft.productId" :disabled="Boolean(draft.sourceTemplateId)" placeholder="输入产品名称、编码或规格型号" filterable remote :remote-method="searchProducts" class="w-full">
+            <el-select v-model="draft.productId" :disabled="Boolean(draft.sourceTemplateId)" placeholder="输入产品名称、编码或规格型号" filterable remote :remote-method="debouncedSearchProducts" class="w-full">
               <el-option v-for="product in products" :key="product.id" :label="materialOptionLabel(product)" :value="product.id" />
             </el-select>
           </el-form-item></el-col>
@@ -95,7 +95,7 @@
         </el-form>
         <div class="process-toolbar"><strong>工序物料（单件用量）</strong><el-button size="small" @click="editingStep.materials.push({ materialId: null, quantity: 1, isScanRequired: false })">添加物料</el-button></div>
         <el-table :data="editingStep.materials" border>
-          <el-table-column label="物料" min-width="220"><template #default="{ row }"><el-select v-model="row.materialId" placeholder="名称、编码或规格型号" filterable remote :remote-method="searchStepMaterials"><el-option v-for="mat in materialOptions" :key="mat.id" :label="materialOptionLabel(mat)" :value="mat.id" /></el-select></template></el-table-column>
+          <el-table-column label="物料" min-width="220"><template #default="{ row }"><el-select v-model="row.materialId" placeholder="名称、编码或规格型号" filterable remote :remote-method="query => debouncedSearchStepMaterials(query, row)"><el-option v-for="mat in (row._materialOptions || materialOptions)" :key="mat.id" :label="materialOptionLabel(mat)" :value="mat.id" /></el-select></template></el-table-column>
           <el-table-column label="单件用量" width="160"><template #default="{ row }"><el-input-number v-model="row.quantity" :min="0.000001" :precision="6" controls-position="right" class="w-full" /></template></el-table-column>
           <el-table-column label="完成前扫码" width="120"><template #default="{ row }"><el-switch v-model="row.isScanRequired" /></template></el-table-column>
           <el-table-column label="操作" width="85" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header"><template #default="{ $index }"><el-button size="small" type="danger" @click="editingStep.materials.splice($index, 1)">移除</el-button></template></el-table-column>
@@ -132,7 +132,8 @@
 <script setup>
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
-import { ref, reactive, computed, onMounted, onDeactivated, onBeforeUnmount, watch, defineAsyncComponent } from 'vue'
+import { ref, reactive, computed, onMounted, onActivated, onDeactivated, onBeforeUnmount, watch, defineAsyncComponent } from 'vue'
+import { createDebouncedRemoteSearch } from '@/utils/debouncedSearch'
 import { useRoute } from 'vue-router'
 import { Plus, Download, Upload } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
@@ -181,6 +182,7 @@ const rules = {
 const isDraft = row => Number(row.status) !== 1 && !row.publishedAt
 const errorMessage = (error, fallback) => ElMessage.error(getApiErrorMessage(error, fallback))
 let listRequest = 0
+let draftRequest = 0
 const loadRoutes = async () => {
   const current = ++listRequest
   loading.value = true
@@ -204,11 +206,32 @@ const createMaterialSearch = (target, errorText) => {
 }
 const searchFilterProducts = createMaterialSearch(filterProducts, '搜索产品失败')
 const searchProducts = createMaterialSearch(products, '搜索产品失败')
-const searchStepMaterials = createMaterialSearch(materialOptions, '搜索工序物料失败')
+const searchStepMaterials = async (query = '', targetRow = null) => {
+  if (targetRow) {
+    const req = (targetRow._searchSeq = (targetRow._searchSeq || 0) + 1)
+    try {
+      const rows = parseListData(await baseDataApi.getProcessMaterialOptions({ keyword: query, pageSize: 50 }))
+      if (req !== targetRow._searchSeq) return
+      const existing = Array.isArray(targetRow._materialOptions)
+        ? targetRow._materialOptions.find((m) => Number(m.id) === Number(targetRow.materialId))
+        : null
+      targetRow._materialOptions = existing && !rows.some((r) => Number(r.id) === Number(existing.id))
+        ? [existing, ...rows]
+        : rows
+    } catch (error) { errorMessage(error, '搜索工序物料失败') }
+    return
+  }
+  return createMaterialSearch(materialOptions, '搜索工序物料失败')(query)
+}
+const debouncedSearchFilterProducts = createDebouncedRemoteSearch(searchFilterProducts)
+const debouncedSearchProducts = createDebouncedRemoteSearch(searchProducts)
+const debouncedSearchStepMaterials = createDebouncedRemoteSearch(searchStepMaterials)
 const openDraft = async (row = null, copy = false) => {
+  const token = ++draftRequest
   viewVisible.value = false
   try {
     const source = row ? (await baseDataApi.getProcessTemplate(row.id)).data : null
+    if (token !== draftRequest) return
     draft.value = createRouteDraft(source, copy)
     if (source && !products.value.some(p => Number(p.id) === Number(source.productId))) {
       products.value.unshift({ id: source.productId, code: source.productCode, name: source.productName, specs: source.productSpecs })
@@ -216,11 +239,18 @@ const openDraft = async (row = null, copy = false) => {
       void searchProducts('')
     }
     editVisible.value = true
-  } catch (error) { errorMessage(error, '加载工艺失败') }
+  } catch (error) {
+    if (token === draftRequest) errorMessage(error, '加载工艺失败')
+  }
 }
 const addStep = () => draft.value.details.push(newProcessDetail(Math.max(0, ...draft.value.details.map(step => Number(step.orderNum) || 0)) + 1))
 const editStep = row => {
   editingStep.value = row
+  row.materials.forEach(mat => {
+    mat._materialOptions = mat.materialId
+      ? [{ id: mat.materialId, code: mat.materialCode || '', name: mat.materialName || String(mat.materialId), specs: mat.materialSpecs || '' }]
+      : []
+  })
   materialOptions.value = row.materials.map(mat => ({ id: mat.materialId, code: mat.materialCode || '', name: mat.materialName || String(mat.materialId), specs: mat.materialSpecs || '' }))
   stepVisible.value = true
 }
@@ -295,14 +325,30 @@ const uploadInstruction = async (options, step, image = false) => {
   try {
     const body = new FormData(); body.append('file', options.file); body.append('type', 'instruction')
     const { data } = await baseDataApi.uploadFile(body)
-    if (!data?.url) throw new Error('上传未返回文件地址')
-    if (image) step.sopImages.push(data.url)
-    else step.instructionDocs.push({ name: data.name || options.file.name, url: data.url })
+    const fileUrl = data?.url || data?.fileUrl
+    if (!fileUrl) throw new Error('上传未返回文件地址')
+    if (image) step.sopImages.push(fileUrl)
+    else step.instructionDocs.push({ name: data.name || data.filename || options.file.name, url: fileUrl })
     options.onSuccess?.(data)
     ElMessage.success('文件已上传，保存草稿后生效')
   } catch (error) { options.onError?.(error); errorMessage(error, '上传失败') }
 }
 const preview = doc => { previewDoc.value = doc; previewVisible.value = true }
+const applyRouteQueryFilters = () => {
+  const nextProductId = Number(route.query.productId) || ''
+  const nextName = String(route.query.name || '')
+  const changed = filters.productId !== nextProductId || filters.name !== nextName
+  if (changed) {
+    filters.productId = nextProductId
+    filters.name = nextName
+    page.value = 1
+  }
+  return changed
+}
+watch(() => [route.query.productId, route.query.name], () => {
+  if (applyRouteQueryFilters()) void loadRoutes()
+})
+let processRoutesMounted = false
 onMounted(async () => {
   await Promise.allSettled([
     loadRoutes(),
@@ -310,10 +356,16 @@ onMounted(async () => {
     loadDepartmentOptions().then(rows => { departments.value = rows }),
     workStationApi.getList({ pageSize: 100, isActive: 1 }).then(response => { stations.value = parseListData(response) })
   ])
+  processRoutesMounted = true
   const selectedProduct = routes.value.find(row => Number(row.productId) === Number(filters.productId))
   if (selectedProduct && !filterProducts.value.some(product => Number(product.id) === Number(selectedProduct.productId))) {
     filterProducts.value.unshift({ id: selectedProduct.productId, code: selectedProduct.productCode, name: selectedProduct.productName, specs: selectedProduct.productSpecs })
   }
+})
+onActivated(() => {
+  if (!processRoutesMounted) return
+  applyRouteQueryFilters()
+  void loadRoutes()
 })
 const batchActions = [
   { key: 'enable', label: '启用', type: 'success', visible: () => canUpdate.value, canRun: row => Number(row.status) !== 1, validate: (_values, rows) => {

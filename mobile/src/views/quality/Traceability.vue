@@ -33,7 +33,7 @@
             :key="tab.value"
             class="filter-chip"
             :class="{ active: activeFilter === tab.value }"
-            @click="activeFilter = tab.value"
+            @click="switchFilter(tab.value)"
           >
             <SvgIcon :name="tab.icon" size="14px" />
             <span class="chip-text">{{ tab.label }}</span>
@@ -45,52 +45,55 @@
       <div class="batch-list">
         <PullRefresh v-model="refreshing" @refresh="onRefresh">
           <!-- 空状态 -->
-          <Empty v-if="filteredBatches.length === 0 && !loading" description="暂无追溯记录" />
+          <Empty v-if="batches.length === 0 && !loading" description="暂无追溯记录" />
 
-          <!-- 批次卡片 -->
-          <div
-            v-for="(batch, index) in filteredBatches"
-            :key="batch.batchNumber + '-' + index"
-            class="batch-card"
-            @click="viewBatchDetail(batch)"
+          <List
+            v-model:loading="loading"
+            :finished="finished"
+            :immediate-check="false"
+            finished-text="没有更多了"
+            @load="loadBatches(false)"
           >
-            <!-- 卡片头部 -->
-            <div class="card-header">
-              <div
-                class="batch-type-indicator"
-                :class="batch.type === 'product' ? 'type-product' : 'type-material'"
-              >
-                {{ batch.type === 'product' ? '成品' : '原料' }}
+            <!-- 批次卡片 -->
+            <div
+              v-for="(batch, index) in batches"
+              :key="batch.batchNumber + '-' + index"
+              class="batch-card"
+              @click="viewBatchDetail(batch)"
+            >
+              <!-- 卡片头部 -->
+              <div class="card-header">
+                <div
+                  class="batch-type-indicator"
+                  :class="batch.type === 'product' ? 'type-product' : 'type-material'"
+                >
+                  {{ batch.type === 'product' ? '成品' : '原料' }}
+                </div>
+                <div class="batch-time">{{ formatDate(batch.createdAt) }}</div>
               </div>
-              <div class="batch-time">{{ formatDate(batch.createdAt) }}</div>
-            </div>
 
-            <!-- 卡片主体 -->
-            <div class="card-body">
-              <div class="material-code-row">
-                <span class="material-icon"><SvgIcon :name="batch.type === 'product' ? 'archive' : 'cube'" size="16px" /></span>
-                <span class="material-code">{{ batch.materialCode }}</span>
+              <!-- 卡片主体 -->
+              <div class="card-body">
+                <div class="material-code-row">
+                  <span class="material-icon"><SvgIcon :name="batch.type === 'product' ? 'archive' : 'cube'" size="16px" /></span>
+                  <span class="material-code">{{ batch.materialCode }}</span>
+                </div>
+                <div class="batch-number-row">
+                  <span class="label">批次号</span>
+                  <span class="value">{{ batch.batchNumber }}</span>
+                </div>
               </div>
-              <div class="batch-number-row">
-                <span class="label">批次号</span>
-                <span class="value">{{ batch.batchNumber }}</span>
+
+              <!-- 卡片底部：操作提示 -->
+              <div class="card-footer">
+                <span class="trace-hint">
+                  <VanIcon name="guide-o" size="14" />
+                  点击查看追溯链路
+                </span>
+                <VanIcon name="arrow" size="14" color="var(--text-tertiary)" />
               </div>
             </div>
-
-            <!-- 卡片底部：操作提示 -->
-            <div class="card-footer">
-              <span class="trace-hint">
-                <VanIcon name="guide-o" size="14" />
-                点击查看追溯链路
-              </span>
-              <VanIcon name="arrow" size="14" color="var(--text-tertiary)" />
-            </div>
-          </div>
-
-          <!-- 加载提示 -->
-          <div v-if="loading" class="loading-more">
-            <Loading type="spinner" size="20" color="var(--color-accent)">加载中...</Loading>
-          </div>
+          </List>
         </PullRefresh>
       </div>
     </div>
@@ -98,11 +101,12 @@
 </template>
 
 <script setup>
-  import { ref, computed, onMounted } from 'vue'
+  import { ref, onMounted, onActivated } from 'vue'
   import { useRouter } from 'vue-router'
   import SvgIcon from '@/components/icons/index.vue'
-  import { NavBar, Icon as VanIcon, Search, PullRefresh, Empty, Loading, showToast } from 'vant'
+  import { NavBar, Icon as VanIcon, Search, PullRefresh, List, Empty, showToast } from 'vant'
   import { qualityApi } from '@/api'
+  import { extractApiPaginated } from '@/utils/apiHelper'
 
   const router = useRouter()
 
@@ -110,9 +114,15 @@
   const batches = ref([])
   const loading = ref(false)
   const refreshing = ref(false)
+  const finished = ref(false)
+  const page = ref(1)
+  const pageSize = 20
   const searchKeyword = ref('')
   const activeFilter = ref('all')
   const showSearchPanel = ref(false)
+
+  let traceRequestSeq = 0
+  let activatedOnce = false
 
   // 筛选标签配置
   const filterTabs = ref([
@@ -120,28 +130,6 @@
     { label: '原料', value: 'material', icon: 'cube' },
     { label: '成品', value: 'product', icon: 'archive' }
   ])
-
-  // 按类型筛选后的批次列表
-  const filteredBatches = computed(() => {
-    let result = batches.value
-
-    // 按类型筛选
-    if (activeFilter.value !== 'all') {
-      result = result.filter((b) => b.type === activeFilter.value)
-    }
-
-    // 按搜索关键字筛选
-    if (searchKeyword.value) {
-      const kw = searchKeyword.value.toLowerCase()
-      result = result.filter(
-        (b) =>
-          (b.materialCode || '').toLowerCase().includes(kw) ||
-          (b.batchNumber || '').toLowerCase().includes(kw)
-      )
-    }
-
-    return result
-  })
 
   // 格式化日期
   const formatDate = (dateStr) => {
@@ -157,51 +145,71 @@
     return date.toLocaleDateString('zh-CN', { month: '2-digit', day: '2-digit' })
   }
 
-  // 加载批次数据
-  const loadBatches = async () => {
+  // 加载批次数据（服务端 keyword / type / 分页）
+  const loadBatches = async (reset = false) => {
+    if (!reset && (loading.value || finished.value)) return
+    const requestSeq = ++traceRequestSeq
+    if (reset) {
+      page.value = 1
+      finished.value = false
+    }
     loading.value = true
 
     try {
-      const params = { limit: 50 }
-      const response = await qualityApi.getTraceabilityRecords(params)
+      const response = await qualityApi.getTraceabilityRecords({
+        page: page.value,
+        pageSize,
+        keyword: searchKeyword.value.trim() || undefined,
+        type: activeFilter.value !== 'all' ? activeFilter.value : undefined
+      })
+      if (requestSeq !== traceRequestSeq) return
 
-      // 解析响应
-      let data = []
-      const responseData = response.data || response
-
-      if (responseData.data && Array.isArray(responseData.data)) {
-        data = responseData.data
-      } else if (Array.isArray(responseData)) {
-        data = responseData
-      } else if (responseData.list && Array.isArray(responseData.list)) {
-        data = responseData.list
-      } else if (responseData.data && responseData.data.list) {
-        data = responseData.data.list
+      const { list, total } = extractApiPaginated(response)
+      if (reset) {
+        batches.value = list
+      } else {
+        const seen = new Set(batches.value.map((b) => `${b.materialCode}::${b.batchNumber}`))
+        batches.value.push(...list.filter((b) => !seen.has(`${b.materialCode}::${b.batchNumber}`)))
       }
 
-      batches.value = data
+      if (list.length < pageSize || (total >= 0 && batches.value.length >= total)) {
+        finished.value = true
+      } else {
+        page.value += 1
+      }
     } catch (error) {
+      if (requestSeq !== traceRequestSeq) return
       console.error('加载追溯批次失败:', error)
       showToast('加载失败，请重试')
+      finished.value = true
     } finally {
-      loading.value = false
-      refreshing.value = false
+      if (requestSeq === traceRequestSeq) {
+        loading.value = false
+        refreshing.value = false
+      }
     }
+  }
+
+  const switchFilter = (val) => {
+    if (activeFilter.value === val) return
+    activeFilter.value = val
+    loadBatches(true)
   }
 
   // 下拉刷新
   const onRefresh = () => {
     refreshing.value = true
-    loadBatches()
+    loadBatches(true)
   }
 
   // 搜索
   const handleSearch = () => {
-    // 前端过滤已通过 computed 实现
+    loadBatches(true)
   }
 
   const handleClear = () => {
     searchKeyword.value = ''
+    loadBatches(true)
   }
 
   // 查看批次详情 — 跳转到追溯详情页
@@ -217,7 +225,15 @@
   }
 
   onMounted(() => {
-    loadBatches()
+    loadBatches(true)
+  })
+
+  onActivated(() => {
+    if (!activatedOnce) {
+      activatedOnce = true
+      return
+    }
+    loadBatches(true)
   })
 </script>
 

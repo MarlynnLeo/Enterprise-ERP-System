@@ -7,6 +7,7 @@
 
 const db = require('../../../config/db');
 const { CodeGenerators } = require('../../../utils/codeGenerator');
+const { toLocalDateString } = require('../../../utils/dateUtils');
 const businessConfig = require('../../../config/businessConfig');
 
 // 状态常量
@@ -64,8 +65,7 @@ const generateSalesOutboundNo = async (conn) => {
 // 日期格式化函数
 const formatDateToMySQLDate = (date) => {
   if (!date) return null;
-  const d = new Date(date);
-  return d.toISOString().split('T')[0];
+  return toLocalDateString(date);
 };
 
 module.exports = {

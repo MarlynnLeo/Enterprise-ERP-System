@@ -73,7 +73,7 @@
         show-icon
         :closable="false"
         title="资产负债表借贷不平衡预警"
-        :description="`资产总计与负债和所有者权益总计存在差额：${formatAmount(reportData.summary.balanceDiff)}，请核查未结账损益、期初余额或手工调整凭证。`"
+        :description="`资产总计与负债和所有者权益总计存在差额：${formatAmount(reportData.summary.balanceDifference ?? reportData.summary.balanceDiff)}，请核查未结账损益、期初余额或手工调整凭证。`"
         style="margin-bottom: 16px"
       />
 
@@ -237,9 +237,10 @@ const printReport = async () => {
   try {
     await withSnapshot('print', async ({ data, query }) => {
       const rows = [...flattenBalanceRows(data.assets.items, '资产'), ...flattenBalanceRows([...data.liabilities.items, ...data.equity.items], '负债和所有者权益')]
+      const showYearBeginning = !query.compareDate && rows.some(r => r.yearBeginningAmount !== undefined)
       const html = await printService.generateByDefaultTemplate('finance', 'balance_sheet', {
         report_date: formatDate(query.reportDate),
-        compare_date: query.compareDate ? formatDate(query.compareDate) : '',
+        compare_date: query.compareDate ? formatDate(query.compareDate) : (showYearBeginning ? '年初余额' : ''),
         unit_text: ReportHelper.getUnitText(query.unit),
         total_assets: formatAmount(data.summary.assetsTotal ?? data.summary.totalAssets),
         total_liabilities_equity: formatAmount(data.summary.liabilitiesAndEquityTotal ?? data.summary.totalLiabilitiesEquity ?? data.summary.liabilitiesEquityTotal),
@@ -248,8 +249,14 @@ const printReport = async () => {
           index: index + 1, side: item.side,
           name: `${'  '.repeat(item.level)}${item.name || ''}`, row_num: item.rowNum || '',
           amount: formatAmount(item.amount),
-          compare_amount: query.compareDate ? formatAmount(item.compareAmount) : '',
-          change_amount: query.compareDate ? formatAmount(item.change) : ''
+          compare_amount: query.compareDate
+            ? formatAmount(item.compareAmount)
+            : (showYearBeginning ? formatAmount(item.yearBeginningAmount) : ''),
+          change_amount: query.compareDate
+            ? formatAmount(item.change)
+            : (showYearBeginning && item.amount != null && item.yearBeginningAmount != null
+                ? formatAmount(Number(item.amount) - Number(item.yearBeginningAmount))
+                : '')
         }))
       })
       if (isActive()) { printService.previewDocument(html); ElMessage.success('打印预览已打开') }
@@ -265,6 +272,10 @@ const exportExcel = async () => {
     await withSnapshot('export', async ({ data, query }) => {
       const ExcelJS = await loadExcelJS()
       if (!isActive()) return
+      const assetRows = flattenBalanceRows(data.assets.items, '资产')
+      const liabilityEquityRows = flattenBalanceRows([...data.liabilities.items, ...data.equity.items], '负债和所有者权益')
+      const showYearBeginning = !query.compareDate && [...assetRows, ...liabilityEquityRows].some(r => r.yearBeginningAmount !== undefined)
+      const colSpan = query.compareDate ? 'F' : (showYearBeginning ? 'D' : 'C')
       const workbook = new ExcelJS.Workbook()
       const worksheet = workbook.addWorksheet('资产负债表')
       worksheet.addRow(['资产负债表'])
@@ -272,20 +283,27 @@ const exportExcel = async () => {
       worksheet.addRow([`单位: ${ReportHelper.getUnitText(query.unit)}`])
       if (query.compareDate) worksheet.addRow([`比较日期: ${formatDate(query.compareDate)}`])
       for (let row = 1; row <= (query.compareDate ? 4 : 3); row++) {
-        worksheet.mergeCells(`A${row}:${query.compareDate ? 'F' : 'C'}${row}`)
+        worksheet.mergeCells(`A${row}:${colSpan}${row}`)
         worksheet.getRow(row).alignment = { horizontal: 'center' }
       }
       worksheet.getRow(1).font = { size: 16, bold: true }
-      for (const [title, items] of [['资产', data.assets.items], ['负债和所有者权益', [...data.liabilities.items, ...data.equity.items]]]) {
+      for (const [title, items] of [['资产', assetRows], ['负债和所有者权益', liabilityEquityRows]]) {
         worksheet.addRow([])
-        worksheet.addRow(query.compareDate ? [title, '行次', '期末余额', '期初余额', '变动', '变动率(%)'] : [title, '行次', '期末余额'])
-        flattenBalanceRows(items, title).forEach(item => {
+        const headers = query.compareDate
+          ? [title, '行次', '期末余额', '期初余额', '变动', '变动率(%)']
+          : showYearBeginning
+            ? [title, '行次', '期末余额', '年初余额']
+            : [title, '行次', '期末余额']
+        worksheet.addRow(headers)
+        items.forEach(item => {
           const row = [`${'  '.repeat(item.level)}${item.name || ''}`, item.rowNum, formatAmount(item.amount)]
           if (query.compareDate) row.push(formatAmount(item.compareAmount), formatAmount(item.change), item.changePercent ?? 'N/A')
+          else if (showYearBeginning) row.push(formatAmount(item.yearBeginningAmount))
           worksheet.addRow(row)
         })
       }
-      worksheet.columns = [{ width: 30 }, { width: 10 }, ...Array.from({ length: query.compareDate ? 4 : 1 }, () => ({ width: 18 }))]
+      const extraCols = query.compareDate ? 4 : (showYearBeginning ? 2 : 1)
+      worksheet.columns = [{ width: 30 }, { width: 10 }, ...Array.from({ length: extraCols }, () => ({ width: 18 }))]
       await downloadReportWorkbook(workbook, `资产负债表_${query.reportDate}.xlsx`, isActive)
     })
   } catch (error) {

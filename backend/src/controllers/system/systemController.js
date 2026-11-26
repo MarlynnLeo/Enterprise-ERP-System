@@ -830,6 +830,17 @@ const systemController = {
         req.query.status !== undefined && req.query.status !== ''
           ? normalizeBinaryStatus(req.query.status)
           : null;
+      let userIds = [];
+      if (req.query.ids !== undefined && req.query.ids !== '') {
+        userIds = [
+          ...new Set(
+            String(req.query.ids)
+              .split(',')
+              .map((item) => Number.parseInt(item.trim(), 10))
+              .filter((id) => Number.isInteger(id) && id > 0)
+          ),
+        ];
+      }
       let roleCodes = [];
       if (req.query.roleCodes !== undefined) {
         if (typeof req.query.roleCodes !== 'string') {
@@ -850,7 +861,7 @@ const systemController = {
 
       // 构建简化的SQL查询
       let query = `
-      SELECT u.id, u.username, u.real_name,
+      SELECT u.id, u.username, u.real_name, u.status,
              u.department_id, d.name as department_name
       FROM users u
       LEFT JOIN departments d ON u.department_id = d.id
@@ -868,6 +879,11 @@ const systemController = {
       if (status !== null) {
         query += ' AND u.status = ?';
         params.push(status);
+      }
+
+      if (userIds.length) {
+        query += ` AND u.id IN (${userIds.map(() => '?').join(',')})`;
+        params.push(...userIds);
       }
 
       if (roleCodes.length) {
@@ -1426,6 +1442,9 @@ const systemController = {
       if (typeof key !== 'string' || !key.trim()) {
         return ResponseHandler.error(res, '设置键不能为空', 'VALIDATION_ERROR', 400);
       }
+      if (value === undefined) {
+        return ResponseHandler.error(res, '设置值不能为空', 'VALIDATION_ERROR', 400);
+      }
 
       if (key.trim().toLowerCase().startsWith('ai_')) {
         return ResponseHandler.error(
@@ -1527,21 +1546,50 @@ const systemController = {
   async getSystemLogs(req, res) {
     try {
       const { buildDateRangeSql } = require('../../middleware/dataYearScope');
-      const { limit = 100, offset = 0, startDate, endDate } = req.query;
-      // MySQL 的 LIMIT/OFFSET 不支持 prepared statement 参数绑定，
-      // 因此直接拼入 SQL，但已通过 parseInt + Math.min/Math.max 做了安全校验
-      const actualLimit = Math.min(Math.max(parseInt(limit) || 100, 1), 100);
-      const actualOffset = Math.max(parseInt(offset) || 0, 0);
+      const { limit = 50, page = 1, lastId, startDate, endDate } = req.query;
+      // 游标优先（避免 audit_logs 大表深 OFFSET 扫描），同时返回轻量列与分页元信息
+      const actualLimit = Math.min(Math.max(parseInt(limit, 10) || 50, 1), 100);
+      const parsedLastId = Number.parseInt(lastId, 10);
+      const hasCursor = Number.isSafeInteger(parsedLastId) && parsedLastId > 0;
+      const actualPage = hasCursor ? 1 : Math.min(Math.max(parseInt(page, 10) || 1, 1), 200);
+      const offset = hasCursor ? 0 : (actualPage - 1) * actualLimit;
+
       const dateRange = buildDateRangeSql('created_at', startDate, endDate, { isDateTime: true });
-      const whereSql = dateRange.sql ? `WHERE 1 = 1${dateRange.sql}` : '';
+      const conditions = ['1 = 1'];
+      const params = [];
+      if (dateRange.sql) {
+        conditions.push(dateRange.sql.replace(/^\s*AND\s+/i, ''));
+        params.push(...dateRange.params);
+      }
+      if (hasCursor) {
+        conditions.push('id < ?');
+        params.push(parsedLastId);
+      }
+      const whereSql = `WHERE ${conditions.join(' AND ')}`;
+      const baseWhereSql = dateRange.sql
+        ? `WHERE ${dateRange.sql.replace(/^\s*AND\s+/i, '')}`
+        : '';
+
       const [logs] = await pool.query(
         `SELECT id, user_id, username, module, action, entity_type, entity_id,
-                request_id, method, path, old_value, new_value, field_diff,
-                request_body, response_status, response_body, ip_address, created_at
-         FROM audit_logs ${whereSql} ORDER BY created_at DESC, id DESC LIMIT ${actualLimit} OFFSET ${actualOffset}`,
+                request_id, method, path, response_status, ip_address, created_at
+         FROM audit_logs ${whereSql} ORDER BY id DESC LIMIT ${actualLimit} OFFSET ${offset}`,
+        params
+      );
+      const [[{ total }]] = await pool.query(
+        `SELECT COUNT(*) AS total FROM audit_logs ${baseWhereSql}`,
         dateRange.params
       );
-      return ResponseHandler.success(res, logs, '获取系统日志成功');
+      const nextCursor = logs.length === actualLimit ? logs[logs.length - 1].id : null;
+      return ResponseHandler.paginated(
+        res,
+        logs,
+        Number(total || 0),
+        actualPage,
+        actualLimit,
+        '获取系统日志成功',
+        { nextCursor }
+      );
     } catch (error) {
       logger.error('获取系统日志失败:', error);
       return ResponseHandler.error(res, '获取系统日志失败', 'SERVER_ERROR', 500, error);

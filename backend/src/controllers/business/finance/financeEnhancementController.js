@@ -19,6 +19,8 @@ const { toLocalDateString } = require('../../../utils/dateUtils');
 const { safeParseId } = require('../../../utils/safeParseId');
 const { getRequestActorLabel } = require('../../../utils/userUtils');
 const InventoryPostingService = require('../../../services/InventoryPostingService');
+const financeCache = require('../../../utils/finance/financeCache');
+const { buildDateRangeSql } = require('../../../middleware/dataYearScope');
 const {
   parsePostingId,
   parsePostingSource,
@@ -783,13 +785,17 @@ class FinanceEnhancementController {
    */
   static async getAutomationHistory(req, res) {
     try {
-      const { page = 1, pageSize = 20 } = req.query;
+      const { page = 1, pageSize = 20, startDate, endDate } = req.query;
       const pageNum = parsePositiveInteger(page, 1, 1000);
       const pageSizeNum = parsePositiveInteger(pageSize, 20, 100);
       const offset = (pageNum - 1) * pageSizeNum;
+      const dateRange = buildDateRangeSql('ol.created_at', startDate, endDate, {
+        isDateTime: true,
+      });
 
       // 从operation_logs表获取自动化相关的操作记录（使用参数化查询）
-      const [rows] = await db.pool.query(`
+      const [rows] = await db.pool.execute(
+        `
         SELECT
           ol.id,
           ol.module,
@@ -809,21 +815,28 @@ class FinanceEnhancementController {
           'fx_revaluation', 'vat_surcharge_accrual', 'bad_debt_provision',
           'fx_wizard_reverse', 'vat_wizard_reverse', 'badDebt_wizard_reverse'
         )
+        ${dateRange.sql}
         ORDER BY ol.created_at DESC
         LIMIT ${pageSizeNum} OFFSET ${offset}
-      `);
+      `,
+        dateRange.params
+      );
 
       // 获取总数
-      const [countResult] = await db.pool.execute(`
-        SELECT COUNT(*) as total FROM operation_logs
-        WHERE operation IN (
+      const [countResult] = await db.pool.execute(
+        `
+        SELECT COUNT(*) as total FROM operation_logs ol
+        WHERE ol.operation IN (
           'depreciation', 'period_close', 'period_end',
           'year_end_transfer', 'year_end_freeze', 'year_end_execute',
           'production_cost',
           'fx_revaluation', 'vat_surcharge_accrual', 'bad_debt_provision',
           'fx_wizard_reverse', 'vat_wizard_reverse', 'badDebt_wizard_reverse'
         )
-      `);
+        ${dateRange.sql}
+      `,
+        dateRange.params
+      );
 
       // 转换操作类型
       const operationTypeMap = {
@@ -910,32 +923,40 @@ class FinanceEnhancementController {
   static async getDashboardData(req, res) {
     try {
       const { startDate, endDate } = getDefaultReportRange(req.query);
+      const dataYear = financeCache.getRequestDataYear(req);
+      const cacheKey = financeCache.buildDashboardKey(startDate, endDate, dataYear);
 
-      // 获取基础财务数据
-      const financialData = await AdvancedReportsService.getFinancialData(startDate, endDate);
+      const dashboardData = await financeCache.getOrSet(
+        cacheKey,
+        async () => {
+          // 获取基础财务数据
+          const financialData = await AdvancedReportsService.getFinancialData(startDate, endDate);
 
-      // 计算关键指标
-      const ratios = AdvancedReportsService.calculateFinancialRatios(financialData);
+          // 计算关键指标
+          const ratios = AdvancedReportsService.calculateFinancialRatios(financialData);
 
-      // 构建仪表板数据
-      const dashboardData = {
-        period: { startDate, endDate },
-        summary: {
-          totalRevenue: financialData.income.totalRevenue,
-          netIncome: financialData.income.netIncome,
-          totalAssets: financialData.assets.totalAssets,
-          totalLiabilities: financialData.liabilities.totalLiabilities,
-          totalEquity: financialData.equity.totalEquity,
+          // 构建仪表板数据
+          return {
+            period: { startDate, endDate },
+            summary: {
+              totalRevenue: financialData.income.totalRevenue,
+              netIncome: financialData.income.netIncome,
+              totalAssets: financialData.assets.totalAssets,
+              totalLiabilities: financialData.liabilities.totalLiabilities,
+              totalEquity: financialData.equity.totalEquity,
+            },
+            keyRatios: {
+              currentRatio: ratios.liquidity.currentRatio,
+              debtToAssetRatio: ratios.leverage.debtToAssetRatio,
+              netProfitMargin: ratios.profitability.netProfitMargin,
+              returnOnAssets: ratios.profitability.returnOnAssets,
+            },
+            financialData,
+            ratios,
+          };
         },
-        keyRatios: {
-          currentRatio: ratios.liquidity.currentRatio,
-          debtToAssetRatio: ratios.leverage.debtToAssetRatio,
-          netProfitMargin: ratios.profitability.netProfitMargin,
-          returnOnAssets: ratios.profitability.returnOnAssets,
-        },
-        financialData,
-        ratios,
-      };
+        financeCache.TTL.DASHBOARD
+      );
 
       ResponseHandler.success(res, dashboardData, '财务仪表板数据获取成功');
     } catch (error) {

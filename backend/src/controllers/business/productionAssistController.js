@@ -31,7 +31,7 @@ module.exports = {
       ResponseHandler.success(res, result);
     } catch (error) {
       logger.error('物料齐套检查失败:', error);
-      ResponseHandler.error(res, error.message || '检查失败');
+      BusinessError.handleError(res, error, error.message || '检查失败', ResponseHandler);
     }
   },
 
@@ -60,7 +60,7 @@ module.exports = {
       ResponseHandler.success(res, results);
     } catch (error) {
       logger.error('批量齐套检查失败:', error);
-      ResponseHandler.error(res, '批量检查失败');
+      BusinessError.handleError(res, error, '批量检查失败', ResponseHandler);
     }
   },
 

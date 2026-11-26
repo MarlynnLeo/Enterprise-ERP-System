@@ -243,12 +243,13 @@
 
 <script setup>
   defineOptions({ name: 'InventoryReport' })
-  import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
+  import { ref, reactive, computed, onMounted, onActivated, onBeforeUnmount } from 'vue'
   import DataYearPicker from '@/components/common/DataYearPicker.vue'
   import { useRouter } from 'vue-router'
   import { NavBar, Search, Empty, PullRefresh, List, showToast } from 'vant'
   import SvgIcon from '@/components/icons/index.vue'
   import { inventoryApi } from '@/api'
+  import { getApiErrorMessage } from '@/utils/errorHandler'
   import { useAuthStore } from '@/stores/auth'
   import {
     canViewInventoryValues,
@@ -434,6 +435,7 @@
     } catch (error) {
       if (requestSeq !== reportRequestSeq) return false
       console.error('获取库存报表失败:', error)
+      showToast(getApiErrorMessage(error, '获取库存报表失败'))
       finished.value = true
       return false
     } finally {
@@ -443,7 +445,16 @@
     }
   }
 
+  let activatedOnce = false
   onMounted(() => {
+    loadReport()
+  })
+  onActivated(() => {
+    if (!activatedOnce) {
+      activatedOnce = true
+      return
+    }
+    resetList()
     loadReport()
   })
 </script>

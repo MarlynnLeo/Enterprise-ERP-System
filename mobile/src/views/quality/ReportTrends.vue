@@ -23,7 +23,7 @@
 </template>
 
 <script setup>
-  import { ref, onMounted } from 'vue'
+  import { ref, onMounted, onActivated } from 'vue'
   import { NavBar, Loading, Empty } from 'vant'
   import { qualityApi } from '@/api'
   import { extractApiData } from '@/utils/apiHelper'
@@ -37,24 +37,44 @@
     { label: '按月', value: 'month' }
   ]
 
+  let trendRequestSeq = 0
+  let activatedOnce = false
+
   const fetchTrend = async () => {
+    const requestSeq = ++trendRequestSeq
     loading.value = true
     try {
       const res = await qualityApi.getTrendAnalysis({ groupBy: groupBy.value })
+      if (requestSeq !== trendRequestSeq) return
       const arr = extractApiData(res)
       const list = Array.isArray(arr) ? arr : []
-      const maxCount = Math.max(...list.map(d => d.count || 0), 1)
-      trendList.value = list.map(d => ({
-        period: d.period || d.date || '--',
-        count: d.count || 0,
-        percent: Math.round(((d.count || 0) / maxCount) * 100)
-      }))
-    } catch { trendList.value = [] } finally { loading.value = false }
+      const counts = list.map(d => Number(d.totalCount ?? d.count ?? 0) || 0)
+      const maxCount = Math.max(...counts, 1)
+      trendList.value = list.map((d, idx) => {
+        const count = counts[idx]
+        return {
+          period: d.period || d.date || '--',
+          count,
+          percent: Math.round((count / maxCount) * 100)
+        }
+      })
+    } catch {
+      if (requestSeq === trendRequestSeq) trendList.value = []
+    } finally {
+      if (requestSeq === trendRequestSeq) loading.value = false
+    }
   }
 
   const switchGroup = (g) => { groupBy.value = g; fetchTrend() }
 
   onMounted(fetchTrend)
+  onActivated(() => {
+    if (!activatedOnce) {
+      activatedOnce = true
+      return
+    }
+    fetchTrend()
+  })
 </script>
 
 <style lang="scss" scoped>

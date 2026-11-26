@@ -28,11 +28,12 @@ const { appendPaginationSQL, parsePagination } = require('../../../utils/safePag
 const PermissionService = require('../../../services/PermissionService');
 const { PermissionUtils } = require('../../../utils/authUtils');
 const ScopeGuard = require('../../../authorization/ScopeGuard');
+const { toLocalDateString } = require('../../../utils/dateUtils');
 
 // 日期参数格式化工具函数（统一入口，避免 create / update 各写一遍）
 function formatDateParam(dateStr) {
   if (!dateStr) return null;
-  return new Date(dateStr).toISOString().split('T')[0];
+  return toLocalDateString(dateStr);
 }
 
 // 计划状态常量别名
@@ -95,7 +96,7 @@ exports.getProductionPlans = async (req, res) => {
     const code = req.query.code || '';
     const contract_code = req.query.contract_code || '';
     const product = req.query.product || '';
-    const keyword = req.query.keyword || ''; // 合并搜索关键词（计划编号/合同编码/产品）
+    const keyword = req.query.keyword || req.query.search || ''; // 合并搜索关键词（计划编号/合同编码/产品）
     const startDate = req.query.startDate || '';
     const endDate = req.query.endDate || '';
     const departmentId = req.query.departmentId || req.query.department_id || '';
@@ -147,14 +148,27 @@ exports.getProductionPlans = async (req, res) => {
       }
     }
 
-    if (startDate) {
-      conditions.push('pp.start_date >= ?');
-      params.push(startDate);
-    }
+    if (req.dataYearApplied && req.dataYear) {
+      // 全局数据年度筛选：未排程(start_date IS NULL)按创建时间归属年度，已排程按计划起止落在年度内，避免新增未排程计划不可见
+      conditions.push(
+        '((pp.start_date IS NOT NULL AND pp.start_date >= ? AND COALESCE(pp.end_date, pp.start_date) <= ?) OR (pp.start_date IS NULL AND pp.created_at >= ? AND pp.created_at < ?))'
+      );
+      params.push(
+        req.dataYear.startDate,
+        req.dataYear.endDate,
+        req.dataYear.startDateTime,
+        req.dataYear.endDateTime
+      );
+    } else {
+      if (startDate) {
+        conditions.push('pp.start_date >= ?');
+        params.push(startDate);
+      }
 
-    if (endDate) {
-      conditions.push('pp.end_date <= ?');
-      params.push(endDate);
+      if (endDate) {
+        conditions.push('pp.end_date <= ?');
+        params.push(endDate);
+      }
     }
 
     if (departmentId) {
@@ -475,6 +489,10 @@ exports.getProductionPlanById = async (req, res) => {
       return ResponseHandler.error(res, '生产计划不存在', 'NOT_FOUND', 404);
     }
 
+    if (!(await ScopeGuard.assertAccess(pool, req, 'production_plan', id))) {
+      return ResponseHandler.forbidden(res, '无权查看该生产计划');
+    }
+
     const plan = plans[0];
 
     // 查询计划的物料需求，包含规格信息
@@ -762,6 +780,18 @@ exports.updateProductionPlan = async (req, res) => {
       await connection.rollback();
       return ResponseHandler.error(res, '只能修改草稿状态的生产计划', 'VALIDATION_ERROR', 400);
     }
+    if (!productId) {
+      await connection.rollback();
+      return ResponseHandler.error(res, '产品ID为必填项', 'VALIDATION_ERROR', 400);
+    }
+    if (!quantity || Number(quantity) <= 0) {
+      await connection.rollback();
+      return ResponseHandler.error(res, '生产数量必须大于0', 'VALIDATION_ERROR', 400);
+    }
+    if (!name || !String(name).trim()) {
+      await connection.rollback();
+      return ResponseHandler.error(res, '计划名称为必填项', 'VALIDATION_ERROR', 400);
+    }
 
     // 通过统一 API 解析 BOM 版本信息
     const { bomId: resolvedBomId, bomVersion: resolvedBomVersion } = await resolveBomForProduct(
@@ -868,7 +898,7 @@ exports.updateProductionPlanStatus = async (req, res) => {
     await connection.beginTransaction();
 
     const { id } = req.params;
-    const { status } = req.body;
+    const status = req.body?.status ?? req.body?.newStatus;
 
     // 验证状态值是否有效（使用统一状态流转规则的 key 集合）
     const validStatuses = Object.keys(PRODUCTION_PLAN_STATUS_FLOW);

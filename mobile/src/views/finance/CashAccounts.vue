@@ -22,10 +22,13 @@
   import { financeApi } from '@/api'
   import { financeCurrency, formatFinanceMoney } from '@/utils/financeCurrency'
 
+  defineOptions({ name: 'FinanceCashAccounts' })
+
   const router = useRouter()
 
   const pageConfig = computed(() => ({
     title: '银行账户',
+    showDataYear: false,
     searchPlaceholder: '搜索账户名称或账号',
     fields: {
       id: 'id',
@@ -38,7 +41,7 @@
         { label: '币种', field: (item) => item.currency || item.currencyCode || 'CNY' },
         {
           label: '余额',
-          field: item => formatFinanceMoney(item.balance ?? item.currentBalance ?? item.current_balance, financeCurrency(item))
+          field: item => formatFinanceMoney(item.balance ?? item.currentBalance, financeCurrency(item))
         }
       ],
       status: {

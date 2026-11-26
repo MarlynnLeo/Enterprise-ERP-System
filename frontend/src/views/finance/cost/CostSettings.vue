@@ -190,7 +190,7 @@
       </el-tab-pane>
 
       <!-- 总账映射 -->
-      <el-tab-pane label="总账映射" name="gl_mapping">
+      <el-tab-pane label="总账映射" name="gl_mapping" lazy>
         <el-card shadow="never" class="inner-card mb-md" v-loading="loadingClosingAccounts">
           <template #header>
             <div class="card-header">
@@ -275,7 +275,7 @@
       </el-tab-pane>
 
       <!-- 补料配置 -->
-      <el-tab-pane label="补料配置" name="supplement">
+      <el-tab-pane label="补料配置" name="supplement" lazy>
         <el-card shadow="never" class="inner-card">
           <template #header>
             <div class="card-header">
@@ -365,7 +365,7 @@
       </el-tab-pane>
 
       <!-- 核算方法说明 -->
-      <el-tab-pane label="核算方法说明" name="guide">
+      <el-tab-pane label="核算方法说明" name="guide" lazy>
         <div class="method-description">
           <el-collapse v-model="activeMethod">
             <el-collapse-item title="先进先出(FIFO)" name="fifo">
@@ -393,7 +393,7 @@
       </el-tab-pane>
 
       <!-- 物料标准成本 -->
-      <el-tab-pane label="物料标准成本" name="material_standard">
+      <el-tab-pane label="物料标准成本" name="material_standard" lazy>
         <el-card shadow="never" class="inner-card">
           <template #header>
             <div class="card-header">
@@ -427,7 +427,7 @@
               </el-select>
             </el-form-item>
             <el-form-item>
-              <el-button type="primary" size="small" @click="fetchMaterialStandardCosts">搜索</el-button>
+              <el-button type="primary" size="small" @click="searchMaterialStandardCosts">搜索</el-button>
             </el-form-item>
           </el-form>
 
@@ -477,7 +477,7 @@
             layout="total, sizes, prev, pager, next"
             :page-sizes="[10, 20, 25, 50]"
             class="pagination-end"
-            @size-change="fetchMaterialStandardCosts"
+            @size-change="handleStdCostSizeChange"
             @current-change="fetchMaterialStandardCosts"
           />
         </el-card>
@@ -497,10 +497,10 @@
           </el-alert>
           <el-form :model="freezeForm" :disabled="freezing" label-width="100px">
             <el-form-item label="生效日期" required>
-              <el-date-picker v-model="freezeForm.effective_date" type="date" placeholder="选择生效日期" value-format="YYYY-MM-DD" class="w-full" />
+              <el-date-picker v-model="freezeForm.effectiveDate" type="date" placeholder="选择生效日期" value-format="YYYY-MM-DD" class="w-full" />
             </el-form-item>
             <el-form-item label="失效日期">
-              <el-date-picker v-model="freezeForm.expiry_date" type="date" placeholder="不填则长期有效" value-format="YYYY-MM-DD" class="w-full" />
+              <el-date-picker v-model="freezeForm.expiryDate" type="date" placeholder="不填则长期有效" value-format="YYYY-MM-DD" class="w-full" />
             </el-form-item>
           </el-form>
           <template #footer>
@@ -524,13 +524,13 @@
               <span>{{ editStdCostForm.materialCode }} - {{ editStdCostForm.materialName }}</span>
             </el-form-item>
             <el-form-item label="标准成本" required>
-              <el-input-number v-model="editStdCostForm.standard_price" :min="0" :precision="2" class="w-full" />
+              <el-input-number v-model="editStdCostForm.standardPrice" :min="0" :precision="2" class="w-full" />
             </el-form-item>
             <el-form-item label="生效日期">
-              <el-date-picker v-model="editStdCostForm.effective_date" type="date" value-format="YYYY-MM-DD" class="w-full" />
+              <el-date-picker v-model="editStdCostForm.effectiveDate" type="date" value-format="YYYY-MM-DD" class="w-full" />
             </el-form-item>
             <el-form-item label="失效日期">
-              <el-date-picker v-model="editStdCostForm.expiry_date" type="date" placeholder="不填则长期有效" value-format="YYYY-MM-DD" class="w-full" />
+              <el-date-picker v-model="editStdCostForm.expiryDate" type="date" placeholder="不填则长期有效" value-format="YYYY-MM-DD" class="w-full" />
             </el-form-item>
             <el-form-item label="状态">
               <el-switch v-model="editStdCostForm.isActive" active-text="有效" inactive-text="失效" />
@@ -543,7 +543,7 @@
                 </AppDialog>
       </el-tab-pane>
       <!-- 制费分摊规则 -->
-      <el-tab-pane label="制费分摊规则" name="overhead_allocation">
+      <el-tab-pane label="制费分摊规则" name="overhead_allocation" lazy>
         <el-card shadow="never" class="inner-card">
           <template #header>
             <div class="card-header">
@@ -646,7 +646,7 @@
                 clearable
                 reserve-keyword
                 placeholder="精确匹配到单个产品（最高优先级）"
-                :remote-method="searchMaterials"
+                :remote-method="debouncedSearchMaterials"
                 :loading="materialsSearching"
                 class="w-full"
               >
@@ -704,7 +704,8 @@
 import BatchActionBar from '@/components/common/BatchActionBar.vue'
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import { formatLocalDate } from '@/utils/format';
-import { computed, ref, reactive, onMounted } from 'vue';
+import { computed, ref, reactive, onMounted, onActivated, watch } from 'vue';
+import { createDebouncedRemoteSearch } from '@/utils/debouncedSearch';
 import { useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus/es/components/message/index';
 import { ElMessageBox } from 'element-plus/es/components/message-box/index';
@@ -1150,8 +1151,8 @@ const stdCostSearch = reactive({
 const freezeDialogVisible = ref(false);
 const freezing = ref(false);
 const freezeForm = reactive({
-  effective_date: '',
-  expiry_date: null
+  effectiveDate: '',
+  expiryDate: null
 });
 
 // 编辑对话框
@@ -1161,14 +1162,16 @@ const editStdCostForm = reactive({
   id: null,
   materialCode: '',
   materialName: '',
-  standard_price: 0,
-  effective_date: '',
-  expiry_date: null,
+  standardPrice: 0,
+  effectiveDate: '',
+  expiryDate: null,
   isActive: true
 });
 
 // 获取物料标准成本列表
+let stdCostRequestSeq = 0;
 const fetchMaterialStandardCosts = async () => {
+  const requestSeq = ++stdCostRequestSeq;
   stdCostLoading.value = true;
   try {
     const params = {
@@ -1177,38 +1180,50 @@ const fetchMaterialStandardCosts = async () => {
       ...stdCostSearch
     };
     const res = await financeApi.cost.getMaterialStandardCosts(params);
+    if (requestSeq !== stdCostRequestSeq) return;
     const data = parseResponseData(res);
     materialStandardCosts.value = data.list || [];
     stdCostTotal.value = Number(data.total) || 0;
   } catch (error) {
+    if (requestSeq !== stdCostRequestSeq) return;
     console.error('获取物料标准成本失败:', error);
     ElMessage.error('获取物料标准成本失败');
   } finally {
-    stdCostLoading.value = false;
+    if (requestSeq === stdCostRequestSeq) stdCostLoading.value = false;
   }
+};
+
+const searchMaterialStandardCosts = () => {
+  stdCostPage.value = 1;
+  fetchMaterialStandardCosts();
+};
+
+const handleStdCostSizeChange = () => {
+  stdCostPage.value = 1;
+  fetchMaterialStandardCosts();
 };
 
 // 打开冻结对话框
 const openFreezeDialog = () => {
   // 默认使用今天作为生效日期
   const today = formatLocalDate(new Date());
-  freezeForm.effective_date = today;
-  freezeForm.expiry_date = null;
+  freezeForm.effectiveDate = today;
+  freezeForm.expiryDate = null;
   freezeDialogVisible.value = true;
 };
 
 // 执行批量冻结
 const handleFreeze = async () => {
   if (freezing.value || !canExecuteCost.value) return;
-  if (!validDateRange(freezeForm.effective_date, freezeForm.expiry_date)) {
+  if (!validDateRange(freezeForm.effectiveDate, freezeForm.expiryDate)) {
     ElMessage.warning('请选择有效的生效日期，失效日期不得早于生效日期');
     return;
   }
   freezing.value = true;
   try {
     const res = await financeApi.cost.freezeMaterialStandardCosts({
-      effective_date: freezeForm.effective_date,
-      expiry_date: freezeForm.expiry_date,
+      effectiveDate: freezeForm.effectiveDate,
+      expiryDate: freezeForm.expiryDate,
       source: 'cost_price'
     });
     const data = parseResponseData(res);
@@ -1228,9 +1243,9 @@ const openEditStdCostDialog = (row) => {
   editStdCostForm.id = row.id;
   editStdCostForm.materialCode = row.materialCode;
   editStdCostForm.materialName = row.materialName;
-  editStdCostForm.standard_price = row.standardPrice;
-  editStdCostForm.effective_date = row.effectiveDate;
-  editStdCostForm.expiry_date = row.expiryDate;
+  editStdCostForm.standardPrice = row.standardPrice;
+  editStdCostForm.effectiveDate = row.effectiveDate;
+  editStdCostForm.expiryDate = row.expiryDate;
   editStdCostForm.isActive = row.isActive === 1 || row.isActive === true;
   editStdCostDialogVisible.value = true;
 };
@@ -1238,20 +1253,20 @@ const openEditStdCostDialog = (row) => {
 // 更新标准成本
 const handleUpdateStdCost = async () => {
   if (updatingStdCost.value || !canUpdateCost.value) return;
-  if (editStdCostForm.standard_price == null || editStdCostForm.standard_price === '' || !Number.isFinite(Number(editStdCostForm.standard_price)) || Number(editStdCostForm.standard_price) <= 0) {
+  if (editStdCostForm.standardPrice == null || editStdCostForm.standardPrice === '' || !Number.isFinite(Number(editStdCostForm.standardPrice)) || Number(editStdCostForm.standardPrice) <= 0) {
     ElMessage.warning('标准成本必须大于0');
     return;
   }
-  if (!validDateRange(editStdCostForm.effective_date, editStdCostForm.expiry_date)) {
+  if (!validDateRange(editStdCostForm.effectiveDate, editStdCostForm.expiryDate)) {
     ElMessage.warning('请选择有效的生效日期，失效日期不得早于生效日期');
     return;
   }
   updatingStdCost.value = true;
   try {
     await financeApi.cost.updateMaterialStandardCost(editStdCostForm.id, {
-      standard_price: editStdCostForm.standard_price,
-      effective_date: editStdCostForm.effective_date,
-      expiry_date: editStdCostForm.expiry_date,
+      standardPrice: editStdCostForm.standardPrice,
+      effectiveDate: editStdCostForm.effectiveDate,
+      expiryDate: editStdCostForm.expiryDate,
       isActive: editStdCostForm.isActive
     });
     ElMessage.success('更新成功');
@@ -1330,6 +1345,8 @@ const searchMaterials = async (query) => {
   }
 };
 
+const debouncedSearchMaterials = createDebouncedRemoteSearch(searchMaterials);
+
 const fetchCostCenters = async () => {
   try {
     const res = await financeApi.cost.getCostCenters();
@@ -1337,7 +1354,22 @@ const fetchCostCenters = async () => {
   } catch(e) { console.error('获取成本中心失败', e); }
 };
 
+let allocationTabOptionsLoaded = false;
+const ensureAllocationTabOptions = () => {
+  if (allocationTabOptionsLoaded) return;
+  allocationTabOptionsLoaded = true;
+  fetchAllocationBases();
+  fetchCostCenters();
+};
+
+watch(activeTab, (tab) => {
+  if (tab === 'overhead_allocation') {
+    ensureAllocationTabOptions();
+  }
+});
+
 const openAllocationRuleDialog = (row = null) => {
+  ensureAllocationTabOptions();
   if (row) {
     editingAllocationRuleId.value = row.id;
     // 如果编辑时有 productId，先把它塞入 options 中便于正确显示名字
@@ -1426,15 +1458,21 @@ const handleDeleteAllocationRule = async (row) => {
 };
 
 // 页面加载时初始化
+let activatedOnce = false;
 onMounted(() => {
-  fetchAllocationBases();
   fetchAllocationRules();
-  fetchCostCenters();
   loadSettings();
   fetchSupplementReasons();
   fetchGLAccounts();
   fetchGLMappings();
   fetchClosingAccounts();
+  fetchMaterialStandardCosts();
+  activatedOnce = true;
+});
+
+onActivated(() => {
+  if (!activatedOnce) return;
+  fetchAllocationRules();
   fetchMaterialStandardCosts();
 });
 

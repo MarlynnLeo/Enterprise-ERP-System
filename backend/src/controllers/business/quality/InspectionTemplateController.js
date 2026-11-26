@@ -215,7 +215,14 @@ class InspectionTemplateController {
       const list = [];
 
       templates.forEach((t) => {
-        let ids = InspectionTemplateResolver.normalizeMaterialIds(t.material_types);
+        let ids;
+        try {
+          ids = InspectionTemplateResolver.normalizeMaterialIds(t.material_types);
+        } catch (parseError) {
+          throw new Error(`生效模板 ${t.id} 的适用物料范围数据损坏: ${parseError.message}`, {
+            cause: parseError,
+          });
+        }
         if (t.material_type) ids.push(Number(t.material_type));
         ids = [...new Set(ids.filter((id) => Number.isSafeInteger(id) && id > 0))];
         ids.forEach((matId) => {

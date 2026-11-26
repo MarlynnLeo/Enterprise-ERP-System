@@ -33,6 +33,15 @@ const ACTION_SEGMENTS = new Set([
   'confirm',
   'read',
   'write',
+  'cancel',
+  'close',
+  'pushdown',
+  'submit',
+  'receive',
+  'reconcile',
+  'adjust',
+  'use',
+  'access',
 ]);
 
 function moduleOf(code) {

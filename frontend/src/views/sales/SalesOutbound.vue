@@ -182,8 +182,9 @@
               v-if="scope.row.status === 'draft'"
               size="small"
               type="danger"
+              :loading="deleteLoadingId === scope.row.id"
+              :disabled="deleteLoadingId !== null && deleteLoadingId !== scope.row.id"
               @click="handleDelete(scope.row)"
-
               v-permission="'sales:outbound:delete'">
               删除
             </el-button>
@@ -209,6 +210,7 @@
             </el-button>
             <el-button
               v-if="canResubmitOutbound(scope.row)"
+              v-permission="'sales:outbound:update'"
               size="small" type="warning" :loading="statusUpdating"
               @click="handleStatusChange(scope.row, 'completed')"
             >重新提交出库审核</el-button>
@@ -368,7 +370,7 @@
               placeholder="请输入客户名称或编码进行搜索"
               filterable
               remote
-              :remote-method="searchCustomers"
+              :remote-method="debouncedSearchCustomers"
               :loading="customerLoading"
               class="flex-1"
               @change="handleCustomerChange"
@@ -674,6 +676,7 @@ import { parseListData, parseResponseData } from '@/utils/responseParser';
 import { formatDate } from '@/utils/helpers/dateUtils'
 import dayjs from 'dayjs'
 import { ref, computed, onMounted, watch, onBeforeUnmount, onDeactivated } from 'vue'
+import { createDebouncedRemoteSearch } from '@/utils/debouncedSearch'
 import { useAuthStore } from '@/stores/auth'
 import { canMaintainMaterialPrices, MASKED_PRICE } from '@/utils/priceVisibility'
 import { ElMessage } from 'element-plus/es/components/message/index'
@@ -724,6 +727,7 @@ const handleApprovalSelectionChange = rows => {
   selectedApprovalRows.value = rows.filter(isApprovalSelectable)
 }
 const orders = ref([])
+const deleteLoadingId = ref(null)
 const searchQuery = ref('')
 const statusFilter = ref('')
 const dateRange = ref([])
@@ -885,8 +889,9 @@ const fetchOrders = async () => {
   try {
     // 获取可以发货的订单（包括已确认、生产中、可发货等状态）
     const response = await salesApi.getOrders({
-      pageSize: 50
-    })
+      pageSize: 200,
+      allYears: true
+    }, { headers: { 'X-Data-Year': 'all' } })
     if (!current()) return
     // 使用统一解析器
     const allOrders = parseListData(response, { enableLog: false })
@@ -1158,17 +1163,21 @@ const submitOutbound = async () => {
 };
 // 处理删除
 const handleDelete = (row) => {
+  if (deleteLoadingId.value !== null) return
   ElMessageBox.confirm('确定要删除该出库单吗？', '提示', {
     confirmButtonText: '确定',
     cancelButtonText: '取消',
     type: 'warning'
   }).then(async () => {
+    deleteLoadingId.value = row.id
     try {
       await salesApi.deleteOutbound(row.id)
       ElMessage.success('删除成功')
       await Promise.all([fetchOutbounds(), fetchStats()])
     } catch {
       ElMessage.error('删除出库单失败')
+    } finally {
+      deleteLoadingId.value = null
     }
   }).catch(() => {})
 }
@@ -1332,6 +1341,7 @@ const searchCustomers = async (query) => {
     customerLoading.value = false
   }
 }
+const debouncedSearchCustomers = createDebouncedRemoteSearch(searchCustomers)
 const handleCustomerChange = async (customerId) => {
   if (!customerId) {
     outboundForm.value.customerName = ''
@@ -1560,11 +1570,13 @@ const handleStatusChange = async (row, status) => {
 // 重置状态过滤器
 const resetStatusFilter = () => {
   statusFilter.value = ''
+  outboundPagination.current = 1
   fetchOutbounds()
 }
 // 设置状态过滤器
 const setStatusFilter = (status) => {
   statusFilter.value = status
+  outboundPagination.current = 1
   fetchOutbounds()
 }
 // 打印出库单

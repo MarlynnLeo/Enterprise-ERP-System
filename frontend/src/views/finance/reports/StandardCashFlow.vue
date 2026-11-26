@@ -262,12 +262,11 @@ const exportExcel = async () => {
     if (isActive()) ElMessage.error('导出失败')
   }
 }
-onMounted(async () => {
-  try {
-    const info = await printService.getCompanyInfo()
-    if (isActive()) companyName.value = info.company_name || ''
-  } catch { if (isActive()) companyName.value = '' }
-  if (isActive()) generateReport()
+onMounted(() => {
+  void printService.getCompanyInfo()
+    .then(info => { if (isActive()) companyName.value = info.company_name || '' })
+    .catch(() => { if (isActive()) companyName.value = '' })
+  if (isActive()) void generateReport()
 })
 </script>
 

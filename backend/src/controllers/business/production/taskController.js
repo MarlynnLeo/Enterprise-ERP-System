@@ -842,7 +842,7 @@ exports.updateProductionTaskStatus = async (req, res) => {
         lock: true,
       }
     );
-    let { status } = req.body;
+    let status = req.body?.status ?? req.body?.newStatus;
 
     // 兼容前端的驼峰命名，统一转换为下划线命名
     const originalStatus = status;
@@ -953,6 +953,14 @@ exports.updateProductionTaskStatus = async (req, res) => {
 
     const taskData = taskCheck[0];
     const planId = taskData.plan_id;
+
+    if (dbStatus === TASK_STATUS.CANCELLED && currentStatus !== TASK_STATUS.CANCELLED && planId) {
+      await TaskRepository.decrementPlanPushedQuantity(
+        connection,
+        planId,
+        Number(taskData.quantity) || 0
+      );
+    }
 
     // 任务状态更新为生产中时，自动创建首检/过程检单。
     if (status === TASK_STATUS.IN_PROGRESS) {
@@ -1185,18 +1193,25 @@ exports.completeTask = async (req, res) => {
       `任务 ${task.code} 完工 ${quantity} 件，累计 ${newCompletedQuantity}/${totalQuantity}，备注: ${remark || '无'}`
     );
 
-    // 每次完工都创建成品检验单（若报工已完成且已自动生成有效终检单则不重复创建）
+    // 每次完工都按累计未检数量补齐成品检验单（部分完工+尾数全部完工不漏检，且避免与已有全额终检重复）
     try {
-      const [existingFinalInspections] = await connection.query(
-        `SELECT id FROM quality_inspections
+      const [existingFinalSummary] = await connection.query(
+        `SELECT COUNT(*) AS existing_count, COALESCE(SUM(quantity), 0) AS covered_quantity
+         FROM quality_inspections
          WHERE task_id = ? AND inspection_type = 'final' AND deleted_at IS NULL
-         LIMIT 1`,
+           AND (status IS NULL OR status != 'cancelled')`,
         [id]
       );
-      const shouldCreateFinalInspection =
+      const existingCount = Number(existingFinalSummary[0]?.existing_count) || 0;
+      const coveredQuantity = Number(existingFinalSummary[0]?.covered_quantity) || 0;
+      const uncoveredQuantity = Math.max(0, newCompletedQuantity - coveredQuantity);
+      const inspectionQty =
         numericQuantity > 0
-          ? existingFinalInspections.length === 0 || !isFullComplete
-          : existingFinalInspections.length === 0;
+          ? Math.min(numericQuantity, uncoveredQuantity)
+          : existingCount === 0
+            ? totalQuantity
+            : 0;
+      const shouldCreateFinalInspection = inspectionQty > 0;
 
       // 获取任务详情用于创建检验单（包含单位信息）
       const [taskDetails] = shouldCreateFinalInspection
@@ -1214,7 +1229,6 @@ exports.completeTask = async (req, res) => {
 
       if (shouldCreateFinalInspection && taskDetails.length > 0) {
         const taskDetail = taskDetails[0];
-        const inspectionQty = numericQuantity > 0 ? numericQuantity : totalQuantity;
         const templateData = await resolveTemplateData(
           connection,
           'final',

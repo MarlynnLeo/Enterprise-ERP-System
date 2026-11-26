@@ -358,8 +358,13 @@ useVisibilityInterval(() => {
 useVisibilityInterval(() => {
   fetchExchangeRates()
 }, 5 * 60 * 1000, { pauseOnDeactivate: true, runOnVisible: false })
-// 当页面被激活（如从其他页面返回）时重新加载用户数据
+// 当页面被激活（如从其他页面返回）时重新加载用户数据（跳过首次挂载触发，避免首屏重复请求）
+let activatedOnce = false
 onActivated(() => {
+  if (!activatedOnce) {
+    activatedOnce = true
+    return
+  }
   refreshDashboardData(false)
   // 智能刷新金属价格数据（如果超过30分钟没有更新）
   const now = new Date()

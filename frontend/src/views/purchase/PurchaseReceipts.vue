@@ -519,7 +519,7 @@ import { formatLocalDate } from '@/utils/format';
 const formatSpecification = (row) => row?.specification || row?.specs || row?.standard || row?.model || row?.spec || '未提供';
 import { parsePaginatedData, parseResponseData } from '@/utils/responseParser';
 import { loadLocationOptions } from '@/utils/optionLoaders';
-import { ref, reactive, onMounted, onBeforeUnmount, onDeactivated, nextTick, watch, computed } from 'vue';
+import { ref, reactive, onMounted, onActivated, onBeforeUnmount, onDeactivated, nextTick, watch, computed } from 'vue';
 import { useListDetailNavigation } from '@/composables/useListDetailNavigation';
 
 import { purchaseApi, qualityApi, baseDataApi } from '@/api';
@@ -700,6 +700,7 @@ const receiptStats = ref({
 });
 // 获取路由对象
 const route = useRoute();
+let skipSizeReset = false;
 useAiBusinessHandoff((query, reload) => {
   const pageChanged = pagination.value.current !== query.page || (query.pageSize && pagination.value.size !== query.pageSize);
   searchForm.receiptNo = query.keyword;
@@ -708,8 +709,10 @@ useAiBusinessHandoff((query, reload) => {
   searchForm.dateRange = query.dateRange;
   searchForm.startDate = query.startDate;
   searchForm.endDate = query.endDate;
+  skipSizeReset = true;
   pagination.value.current = query.page;
   if (query.pageSize) pagination.value.size = query.pageSize;
+  nextTick(() => { skipSizeReset = false; });
   if (reload && !pageChanged) void loadReceipts();
 }, route);
 watch(searchForm, clearApprovalSelection, { deep: true, flush: 'sync' });
@@ -721,6 +724,10 @@ onDeactivated(clearApprovalSelection);
 watch(
   () => [pagination.value.current, pagination.value.size],
   ([newPage, newSize], [oldPage, oldSize]) => {
+    if (!skipSizeReset && newSize !== oldSize && newPage !== 1) {
+      pagination.value.current = 1;
+      return;
+    }
     if (newPage !== oldPage || newSize !== oldSize) {
       loadReceipts();
     }
@@ -743,6 +750,15 @@ onMounted(async () => {
     receiptDialog.form.inspectionId = Number(inspectionId);
     await handleInspectionChange(Number(inspectionId));
   }
+});
+
+let receiptsActivatedOnce = false;
+onActivated(() => {
+  if (!receiptsActivatedOnce) {
+    receiptsActivatedOnce = true;
+    return;
+  }
+  void loadReceipts();
 });
 
 async function loadReceiptFormOptions() {
@@ -908,7 +924,7 @@ async function loadApprovedOrders() {
   try {
     const response = await purchaseApi.getOrders({
       limit: 50
-    });
+    }, { headers: { 'X-Data-Year': 'all' } });
 
     const responseData = parseResponseData(response);
     let rawOrders = [];
@@ -990,15 +1006,6 @@ function resetSearch() {
   searchForm.dateRange = [];
   searchForm.startDate = '';
   searchForm.endDate = '';
-  pagination.value.current = 1;
-  loadReceipts();
-}
-function _handlePageChange(page) {
-  pagination.value.current = page;
-  loadReceipts();
-}
-function _handleSizeChange(size) {
-  pagination.value.size = size;
   pagination.value.current = 1;
   loadReceipts();
 }
@@ -1093,17 +1100,17 @@ async function viewReceipt(receipt) {
         if (orderResponse && orderResponse.data) {
           if (Array.isArray(orderResponse.data.items) && orderResponse.data.items.length > 0) {
 
-            // 转换订单物料项到收货单物料项
+            // 转换订单物料项到收货单物料项（统一 camelCase 契约）
             data.items = orderResponse.data.items.map(item => ({
-              material_id: item.materialId,
-              material_name: item.materialName,
-              material_code: item.materialCode || item.code,
+              materialId: item.materialId,
+              materialName: item.materialName,
+              materialCode: item.materialCode || item.code,
               specification: item.specs || item.specification || item.standard || item.model || item.spec,
               unit: item.unit,
-              unit_name: item.unitName,
-              ordered_quantity: Number(item.quantity || 0),
-              received_quantity: Number(item.receivedQuantity || 0),
-              qualified_quantity: Number(item.qualifiedQuantity || 0),
+              unitName: item.unitName,
+              orderedQuantity: Number(item.quantity || 0),
+              receivedQuantity: Number(item.receivedQuantity || 0),
+              qualifiedQuantity: Number(item.qualifiedQuantity || 0),
               remarks: item.remarks || ''
             }));
           }

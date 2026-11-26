@@ -354,6 +354,7 @@ module.exports = {
 
         if (!nodeComplete) {
           await conn.commit();
+          await invalidatePendingApprovalCountCache();
           return this.getInstanceById(instance_id);
         }
 

@@ -32,7 +32,7 @@
       </template>
       <template #advanced>
         <el-form-item label="报表类型">
-          <el-select v-model="searchForm.reportType" placeholder="选择报表类型" clearable @change="handleReportTypeChange">
+          <el-select v-model="searchForm.reportType" placeholder="选择报表类型" @change="handleReportTypeChange">
             <el-option label="库存汇总报表" value="summary" />
             <el-option label="期间库存报表" value="period" />
             <el-option label="收发结存明细" value="ledger" />
@@ -54,8 +54,11 @@
             value-format="YYYY-MM-DD"
           />
         </el-form-item>
-        <el-form-item v-if="searchForm.reportType === 'period' || searchForm.reportType === 'ledger' || searchForm.reportType === 'turnover'">
-          <el-button-group>
+        <el-form-item
+          v-if="searchForm.reportType === 'period' || searchForm.reportType === 'ledger' || searchForm.reportType === 'turnover'"
+          class="date-quick-range-item"
+        >
+          <el-button-group class="date-quick-range-buttons">
             <el-button size="small" @click="setDateRange('thisMonth')">本月</el-button>
             <el-button size="small" @click="setDateRange('lastMonth')">上月</el-button>
             <el-button size="small" @click="setDateRange('thisYear')">本年</el-button>
@@ -77,7 +80,7 @@
             <el-option
               v-for="location in locationOptions"
               :key="location.id"
-              :label="location.name || location.warehouse_name || location.code"
+              :label="location.name || location.code"
               :value="location.id"
             />
           </el-select>
@@ -566,7 +569,6 @@
           </template>
         </el-table-column>
         <el-table-column prop="unitName" label="单位" width="80" />
-        <el-table-column prop="storageConditions" label="存储条件" width="150" />
         <el-table-column prop="lastMoveDate" label="最后移动日期" width="320">
           <template #default="scope">
             {{ formatDate(scope.row.lastMoveDate) }}
@@ -621,9 +623,9 @@
             </div>
           </template>
         </el-table-column>
-        <el-table-column prop="avgUnitPrice" label="平均单价" width="305">
+        <el-table-column prop="averagePrice" label="平均单价" width="305">
           <template #default="scope">
-            {{ formatCurrency(scope.row.avgUnitPrice) }}
+            {{ formatCurrency(scope.row.averagePrice) }}
           </template>
         </el-table-column>
       </el-table>
@@ -718,7 +720,7 @@ import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { formatDate } from '@/utils/helpers/dateUtils'
 import { formatCurrency, formatNumber } from '@/utils/format'
 import { debounce } from '@/utils/commonHelpers'
-import { ref, onMounted, reactive } from 'vue'
+import { ref, onMounted, onActivated, onDeactivated, onUnmounted, reactive } from 'vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import dayjs from 'dayjs'
 import { baseDataApi } from '@/api'
@@ -746,6 +748,12 @@ const statistics = ref({
 const categoryOptions = ref([])
 const locationOptions = ref([])
 const baseDataRequests = usePageRequestScope({ onResume: () => fetchBaseData() })
+const reportRequests = usePageRequestScope({
+  onLeave: () => {
+    debouncedSearch.cancel?.()
+    loading.value = false
+  }
+})
 // 搜索表单
 const searchForm = ref({
   reportType: 'summary',
@@ -809,11 +817,14 @@ const handleSearchInput = (value) => {
 }
 // 重置搜索
 const handleReset = () => {
+  debouncedSearch.cancel?.()
   searchForm.value = {
     reportType: 'summary',
     materialName: '',
     categoryId: '',
     locationId: '',
+    startDate: '',
+    endDate: '',
     dateRange: []
   }
   if (pagination) {
@@ -823,6 +834,8 @@ const handleReset = () => {
 }
 // 获取报表数据
 const fetchReportData = async () => {
+  const isCurrent = reportRequests.start('report')
+  if (!isCurrent()) return
   try {
     loading.value = true
     // 安全检查：确保 pagination 对象存在
@@ -830,10 +843,14 @@ const fetchReportData = async () => {
       console.error('分页对象未初始化')
       return
     }
+    const activeReportType = searchForm.value.reportType || 'summary'
+    if (searchForm.value.reportType !== activeReportType) {
+      searchForm.value.reportType = activeReportType
+    }
     const params = {
       page: pagination.currentPage || 1,
       pageSize: pagination.pageSize || 10,
-      reportType: searchForm.value.reportType
+      reportType: activeReportType
     }
     // 只添加非空的搜索参数
     if (searchForm.value.materialName && searchForm.value.materialName.trim()) {
@@ -846,7 +863,7 @@ const fetchReportData = async () => {
       params.locationId = searchForm.value.locationId
     }
     // 如果是期间报表、明细报表或周转分析，添加日期参数
-    if (['period', 'ledger', 'turnover'].includes(searchForm.value.reportType)) {
+    if (['period', 'ledger', 'turnover'].includes(activeReportType)) {
       if (searchForm.value.dateRange && searchForm.value.dateRange.length === 2) {
         params.startDate = searchForm.value.dateRange[0]
         params.endDate = searchForm.value.dateRange[1]
@@ -857,18 +874,19 @@ const fetchReportData = async () => {
     }
     // 根据报表类型选择不同的API端点
     let reportRequest = inventoryApi.getInventoryReport
-    if (searchForm.value.reportType === 'ledger') {
+    if (activeReportType === 'ledger') {
       reportRequest = inventoryApi.getTransactionList
-    } else if (searchForm.value.reportType === 'turnover') {
+    } else if (activeReportType === 'turnover') {
       // 周转分析使用期间报表API，但reportType设为period
       params.reportType = 'period'
     }
     const response = await reportRequest(params)
+    if (!isCurrent()) return
     // 拦截器已解包，response.data 就是业务数据
     const responseData = response.data
 
     // 处理统计数据
-    if (searchForm.value.reportType === 'period') {
+    if (activeReportType === 'period') {
       statistics.value = responseData.statistics || {
         totalItems: 0,
         totalBeginningValue: 0,
@@ -878,7 +896,7 @@ const fetchReportData = async () => {
         totalEndingValue: 0,
         avgTurnoverRate: 0
       }
-    } else if (searchForm.value.reportType === 'ledger') {
+    } else if (activeReportType === 'ledger') {
       statistics.value = responseData.statistics || {
         totalTransactions: 0,
         totalInQuantity: 0,
@@ -902,6 +920,7 @@ const fetchReportData = async () => {
       pagination.total = Number(responseData.total) || 0
     }
   } catch (error) {
+    if (!isCurrent()) return
     console.error('获取报表数据失败:', error)
     ElMessage.error('获取报表数据失败')
     // 确保即使出错也有默认值
@@ -910,7 +929,7 @@ const fetchReportData = async () => {
       pagination.total = 0
     }
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 // 获取基础数据
@@ -994,6 +1013,7 @@ const getReportTypeText = () => {
     period: '期间库存报表',
     ledger: '收发结存明细',
     turnover: '周转分析报表',
+    aging: '库龄分析报表',
     location: '分布报表',
     value: '价值报表',
     warning: '预警报表'
@@ -1067,6 +1087,7 @@ const getAgingStatusText = (days) => {
 const handleSizeChange = (val) => {
   if (pagination) {
     pagination.pageSize = val
+    pagination.currentPage = 1
     fetchReportData()
   }
 }
@@ -1151,6 +1172,7 @@ const getTurnoverSuggestion = (rate, days) => {
   return '重点关注'
 }
 // 初始化
+let activatedOnce = false
 onMounted(() => {
   // 设置默认日期为当月
   const now = new Date()
@@ -1161,8 +1183,23 @@ onMounted(() => {
   const lastDayStr = `${year}-${month}-${String(lastDay).padStart(2, '0')}`
   searchForm.value.startDate = firstDay
   searchForm.value.endDate = lastDayStr
+  searchForm.value.dateRange = [firstDay, lastDayStr]
   fetchBaseData()
   fetchReportData()
+  activatedOnce = true
+})
+onActivated(() => {
+  if (!activatedOnce) {
+    activatedOnce = true
+    return
+  }
+  fetchReportData()
+})
+onDeactivated(() => {
+  debouncedSearch.cancel?.()
+})
+onUnmounted(() => {
+  debouncedSearch.cancel?.()
 })
 </script>
 <style scoped>
@@ -1182,6 +1219,12 @@ onMounted(() => {
 .search-form {
   display: flex;
   flex-wrap: wrap;
+}
+.date-quick-range-buttons {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  white-space: nowrap;
 }
 .period-info {
   font-size: 14px;

@@ -2,7 +2,7 @@
  * Application entry.
  */
 
-import { createApp, defineAsyncComponent } from 'vue'
+import { createApp } from 'vue'
 import { createPinia } from 'pinia'
 import { ElLoading } from 'element-plus/es/components/loading/index'
 import { ElMessage } from 'element-plus/es/components/message/index'
@@ -178,13 +178,7 @@ if (authStore.isAuthenticated) {
 
 app.use(permissionDirective)
 app.directive('loading', ElLoading.directive)
-// 常用业务公共组件保持全局可用，但不再阻塞登录页下载和解析。
-app.component('FinanceQueryCard', defineAsyncComponent(() => import('./components/common/FinanceQueryCard.vue')))
-app.component('BusinessTable', defineAsyncComponent(() => import('./components/common/BusinessTable.vue')))
-app.component('BatchActionBar', defineAsyncComponent(() => import('./components/common/BatchActionBar.vue')))
-app.component('PageHeader', defineAsyncComponent(() => import('./components/ui/PageHeader.vue')))
-app.component('EmptyState', defineAsyncComponent(() => import('./components/ui/EmptyState.vue')))
-app.component('AppDialog', defineAsyncComponent(() => import('./components/ui/AppDialog.vue')))
+// 常用业务公共组件已随已登录主框架 Layout.vue 同步注册，避免登录页下载且消除首次进业务页二次异步闪烁。
 
 Promise.allSettled([languageReady, themeReady])
   .then((results) => {

@@ -419,7 +419,7 @@ const processInspectionController = {
         INSERT INTO process_inspection_punch_records
         (inspector_id, inspector_name, production_line_id, production_line_name,
          process_id, process_name, punch_time, punch_type, remark)
-        VALUES (?, ?, ?, ?, ?, ?, NOW(), 'visit', ?)
+        VALUES (?, ?, ?, ?, ?, ?, NOW(), 'patrol', ?)
       `,
         [
           userId,

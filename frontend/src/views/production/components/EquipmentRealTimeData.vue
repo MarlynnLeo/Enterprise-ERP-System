@@ -41,7 +41,7 @@
           <el-card class="parameter-card">
             <template #header>
               <div class="parameter-header">
-                <span class="parameter-name">{{ parameter.parameter_name }}</span>
+                <span class="parameter-name">{{ parameter.parameterName }}</span>
                 <el-tag
                   :type="getParameterStatusType(parameter)"
                   size="small"
@@ -291,10 +291,10 @@ const getCurrentValue = (parameter) => {
   if (parameter.data.length === 0) return '-'
 
   const latestData = parameter.data[0] // 数据按时间倒序排列
-  if (latestData.value !== null) {
+  if (latestData.value !== null && latestData.value !== undefined) {
     return latestData.value
-  } else if (latestData.text_value) {
-    return latestData.text_value
+  } else if (latestData.textValue ?? latestData.text_value) {
+    return latestData.textValue ?? latestData.text_value
   }
   return '-'
 }

@@ -82,6 +82,7 @@
         <el-date-picker
           v-model="form.arrivalDate"
           type="date"
+          value-format="YYYY-MM-DD"
           placeholder="选择到货日期"
         />
       </el-form-item>
@@ -147,7 +148,7 @@ const form = reactive({
   quantity: 1,
   unit: '',
   unitId: null,
-  arrivalDate: new Date(),
+  arrivalDate: dayjs().format('YYYY-MM-DD'),
   note: ''
 })
 
@@ -175,8 +176,9 @@ const fetchPurchaseOrderSelectOptions = async (query = '') => {
   try {
     const response = await purchaseApi.getOrders({
       pageSize: 50,
-      orderNo: String(query || '').trim() || undefined
-    })
+      orderNo: String(query || '').trim() || undefined,
+      allYears: true
+    }, { headers: { 'X-Data-Year': 'all' } })
     const orders = parseListData(response, { enableLog: false })
     if (orders.length > 0) {
       const validStatuses = ['confirmed', 'approved', 'received', 'partial_received', 'inspecting', 'inspected', 'warehousing']
@@ -399,7 +401,7 @@ const handleClose = () => {
   Object.assign(form, {
     purchaseOrderNo: '', purchaseOrderId: '', supplierName: '', supplierId: '',
     supplierCode: '', purchaseOrderItemId: null, materialId: '', materialName: '', materialCode: '',
-    specs: '', batchNo: '', quantity: 1, unit: '', unitId: null, arrivalDate: new Date(), note: ''
+    specs: '', batchNo: '', quantity: 1, unit: '', unitId: null, arrivalDate: dayjs().format('YYYY-MM-DD'), note: ''
   })
 }
 </script>

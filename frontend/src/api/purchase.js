@@ -79,9 +79,9 @@ export const purchaseApi = {
     submitRequisition: (id) => api.put(`/purchase/requisitions/${id}/status`, { newStatus: 'submitted' }),
 
     // 采购订单
-    getOrders: async (params) => {
+    getOrders: async (params, config = {}) => {
         try {
-            const response = await fastApi.get('/purchase/orders', { params });
+            const response = await fastApi.get('/purchase/orders', { ...config, params });
             return normalizePurchaseOrderResponse(response);
         } catch (error) {
             console.error('获取订单列表失败:', error);
@@ -150,7 +150,10 @@ export const purchaseApi = {
     }),
     receiveOrderWithInspection: (id, items, idempotencyKey) => api.post(`/purchase/orders/${id}/receive-with-inspection`, {
         items: normalizePurchaseReceivingItems(items),
-    }, { headers: { 'X-Idempotency-Key': idempotencyKey || createIdempotencyKey(`purchase-arrival:${id}`) } }),
+    }, {
+        idempotent: true,
+        headers: { 'Idempotency-Key': idempotencyKey || createIdempotencyKey(`purchase-arrival:${id}`) }
+    }),
     getOrderStats: () => api.get('/purchase/orders/statistics'),
 
     // 采购订单关联申请单
@@ -164,7 +167,7 @@ export const purchaseApi = {
     },
 
     // 采购入库
-    getReceipts: (params) => api.get('/purchase/receipts', { params }),
+    getReceipts: (params, config = {}) => api.get('/purchase/receipts', { ...config, params }),
     getPurchaseHistoryItems: (params) => api.get('/purchase/receipts/history-items', { params }),
     getReceipt: (id) => api.get(`/purchase/receipts/${id}`),
     outsourcedProcessing: {
@@ -189,7 +192,10 @@ export const purchaseApi = {
         receiveWithInspection: (id, items, idempotencyKey) => api.post(
             `/purchase/outsourced-receipts/${id}/receive-with-inspection`,
             { items },
-            { headers: { 'X-Idempotency-Key': idempotencyKey || createIdempotencyKey(`outsourced-arrival:${id}`) } }
+            {
+                idempotent: true,
+                headers: { 'Idempotency-Key': idempotencyKey || createIdempotencyKey(`outsourced-arrival:${id}`) }
+            }
         ),
         arrive: (id, items) => api.post(`/purchase/outsourced-receipts/${id}/arrive`, { items })
     },
@@ -216,7 +222,10 @@ export const purchaseApi = {
     createReturn: (data) => api.post('/purchase/returns', data),
     updateReturn: (id, data) => api.put(`/purchase/returns/${id}`, data),
     deleteReturn: (id) => api.delete(`/purchase/returns/${id}`),
-    updateReturnStatus: (id, data) => api.put(`/purchase/returns/${id}/status`, data),
+    updateReturnStatus: (id, data) => {
+        const payload = typeof data === 'string' ? { newStatus: data } : data;
+        return api.put(`/purchase/returns/${id}/status`, payload);
+    },
     getReturnStats: () => api.get('/purchase/returns-statistics'),
 
     // 获取采购统计数据

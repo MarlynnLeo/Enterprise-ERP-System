@@ -61,6 +61,7 @@ exports.getPricingList = async (req, res) => {
     if (filterType === 'no_pricing') {
       whereClause += ' AND pp.id IS NULL';
     } else if (filterType === 'cost_variance') {
+      whereClause += ' AND pp.id IS NOT NULL AND pp.cost_price > 0';
       applyFilterLater = true; // 成本变动需要计算后筛选
     } else if (filterType === 'low_margin') {
       const threshold = Number.isFinite(lowMarginThreshold) ? lowMarginThreshold : 10;

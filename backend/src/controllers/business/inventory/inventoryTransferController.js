@@ -128,7 +128,8 @@ const getTransferList = async (req, res) => {
     // 列表查询 camel → snake
     const q = inventoryTransferMap.fromListQuery(req.query || {});
     const page = req.query.page || 1;
-    const limit = req.query.limit || 10;
+    const limit = req.query.limit ?? req.query.pageSize ?? 10;
+    const search = String(q.search || req.query.keyword || '').trim();
     const transfer_no = q.transfer_no || '';
     const status = q.status || '';
     const from_location_id = q.from_location_id || '';
@@ -148,6 +149,17 @@ const getTransferList = async (req, res) => {
     if (transfer_no) {
       whereClause += ' AND t.transfer_no LIKE ?';
       params.push(`%${transfer_no}%`);
+    }
+
+    if (search) {
+      whereClause += ` AND (t.transfer_no LIKE ? OR EXISTS (
+        SELECT 1
+        FROM inventory_transfer_items iti_kw
+        LEFT JOIN materials m_kw ON iti_kw.material_id = m_kw.id
+        WHERE iti_kw.transfer_id = t.id
+          AND (m_kw.name LIKE ? OR m_kw.code LIKE ? OR m_kw.specs LIKE ?)
+      ))`;
+      params.push(`%${search}%`, `%${search}%`, `%${search}%`, `%${search}%`);
     }
 
     if (status) {
@@ -782,7 +794,7 @@ const updateTransferStatus = async (req, res) => {
     return ResponseHandler.forbidden(res, '无权变更该调拨单状态');
   }
 
-  const { newStatus } = req.body || {};
+  const newStatus = req.body?.newStatus ?? req.body?.status ?? req.body?.new_status;
 
   const validStatuses = ['draft', 'pending', 'approved', 'completed', 'reversed', 'cancelled'];
   if (!validStatuses.includes(newStatus)) {
@@ -998,11 +1010,34 @@ const getTransferStatistics = async (req, res) => {
       tableAlias: 't',
       ownerAlias: 'inventory_transfer_stats_owner_scope',
     });
+    const transferNo = String(req.query?.transferNo ?? req.query?.transfer_no ?? '').trim();
+    const materialName = String(req.query?.materialName ?? req.query?.material_name ?? '').trim();
+    const status = String(req.query?.status ?? '').trim();
     const dateRange = buildDateRangeSql(
       't.transfer_date',
       req.query?.startDate || req.query?.start_date,
       req.query?.endDate || req.query?.end_date
     );
+    let extraWhere = '';
+    const extraParams = [];
+    if (transferNo) {
+      extraWhere += ' AND t.transfer_no LIKE ?';
+      extraParams.push(`%${transferNo}%`);
+    }
+    if (status) {
+      extraWhere += ' AND t.status = ?';
+      extraParams.push(status);
+    }
+    if (materialName) {
+      extraWhere += ` AND EXISTS (
+        SELECT 1
+        FROM inventory_transfer_items ti_search
+        LEFT JOIN materials m_search ON ti_search.material_id = m_search.id
+        WHERE ti_search.transfer_id = t.id
+          AND (m_search.name LIKE ? OR m_search.code LIKE ? OR m_search.specs LIKE ?)
+      )`;
+      extraParams.push(`%${materialName}%`, `%${materialName}%`, `%${materialName}%`);
+    }
     const [results] = await db.pool.execute(
       `
       SELECT
@@ -1014,9 +1049,9 @@ const getTransferStatistics = async (req, res) => {
         SUM(CASE WHEN t.status = 'cancelled' THEN 1 ELSE 0 END) as cancelledCount
       FROM inventory_transfers t
       ${scopeClause.join || ''}
-      WHERE t.deleted_at IS NULL${scopeClause.where || ''}${dateRange.sql}
+      WHERE t.deleted_at IS NULL${scopeClause.where || ''}${extraWhere}${dateRange.sql}
     `,
-      [...(scopeClause.params || []), ...dateRange.params]
+      [...(scopeClause.params || []), ...extraParams, ...dateRange.params]
     );
 
     ResponseHandler.success(res, results[0], '获取调拨单统计信息成功');

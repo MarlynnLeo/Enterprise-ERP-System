@@ -18,9 +18,11 @@
 </template>
 
 <script setup>
-  import { ref, computed } from 'vue'
+  import { ref, computed, onMounted, onActivated } from 'vue'
   import { useRouter } from 'vue-router'
   import ModuleIndexPage from '@/components/common/ModuleIndexPage.vue'
+  import { equipmentApi } from '@/api'
+  import { extractApiData } from '@/utils/apiHelper'
 
   const router = useRouter()
 
@@ -30,6 +32,35 @@
     runningEquipments: 0,
     maintenanceTasks: 0,
     errorEquipments: 0
+  })
+
+  let statsRequestSeq = 0
+  let activatedOnce = false
+
+  async function loadStatistics() {
+    const requestSeq = ++statsRequestSeq
+    try {
+      const res = await equipmentApi.getStats()
+      if (requestSeq !== statsRequestSeq) return
+      const data = extractApiData(res, {})
+      statistics.value = {
+        totalEquipments: Number(data.total || 0),
+        runningEquipments: Number(data.normal || 0),
+        maintenanceTasks: Number(data.maintenance || 0),
+        errorEquipments: Number(data.repair || 0)
+      }
+    } catch {
+      // 统计拉取失败时保留当前值，不阻塞菜单导航
+    }
+  }
+
+  onMounted(loadStatistics)
+  onActivated(() => {
+    if (!activatedOnce) {
+      activatedOnce = true
+      return
+    }
+    loadStatistics()
   })
 
   const statsCards = computed(() => [

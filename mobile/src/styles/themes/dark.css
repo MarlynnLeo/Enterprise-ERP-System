@@ -70,8 +70,9 @@
   --van-text-color-2: var(--text-secondary);
   --van-text-color-3: var(--text-tertiary);
   --van-active-color: var(--surface-elevated-active);
-  --van-background: var(--bg-secondary);
-  --van-background-2: var(--bg-primary);
+  --van-background: var(--bg-primary);
+  --van-background-2: var(--bg-secondary);
+  --van-card-background: var(--surface-elevated);
   --van-border-color: rgba(255, 255, 255, 0.1);
 
   --van-nav-bar-background: var(--bg-header);

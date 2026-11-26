@@ -32,6 +32,7 @@
   // 页面配置
   const pageConfig = computed(() => ({
     title: '供应商管理',
+    showDataYear: false,
     searchPlaceholder: '搜索供应商名称或联系人',
     filterField: 'status',
     tags: [

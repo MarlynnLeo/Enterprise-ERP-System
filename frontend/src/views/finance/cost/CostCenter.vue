@@ -290,7 +290,7 @@ import BatchActionBar from '@/components/common/BatchActionBar.vue'
 import { useFinanceBatchSelection } from '@/views/finance/composables/useFinanceBatchSelection'
 import { createFinanceBatchActions } from '@/views/finance/composables/financeBatchActions'
 import { getApiErrorMessage } from '@/utils/errorHandler'
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, onActivated } from 'vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { Plus, OfficeBuilding, Edit, DataAnalysis, Delete, Refresh } from '@element-plus/icons-vue'
@@ -383,19 +383,23 @@ function handleRowDblClick(row) {
 }
 
 // 加载成本中心列表
+let costCentersRequestSeq = 0
 const loadCostCenters = async () => {
+  const requestSeq = ++costCentersRequestSeq
   loading.value = true
   try {
     const res = await financeApi.cost.getCostCenters()
+    if (requestSeq !== costCentersRequestSeq) return
     costCenters.value = flattenCenterRows(parseListData(res, { enableLog: false }))
     if (selectedCenter.value) {
       selectedCenter.value = costCenters.value.find(c => c.id === selectedCenter.value.id) || null
     }
   } catch (error) {
+    if (requestSeq !== costCentersRequestSeq) return
     console.error('加载成本中心失败:', error)
     ElMessage.error('加载成本中心失败')
   } finally {
-    loading.value = false
+    if (requestSeq === costCentersRequestSeq) loading.value = false
   }
 }
 
@@ -497,7 +501,15 @@ const getTypeName = (type) => ({ production: '生产', service: '服务', admini
 const getTypeColor = (type) => ({ production: 'success', service: 'primary', administration: 'warning' }[type] || 'info')
 
 // 初始化
+let activatedOnce = false
 onMounted(() => {
+  loadCostCenters()
+  loadCenterOptions()
+  activatedOnce = true
+})
+
+onActivated(() => {
+  if (!activatedOnce) return
   loadCostCenters()
   loadCenterOptions()
 })

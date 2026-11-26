@@ -172,7 +172,7 @@ describe('成本设置 DTO 和按钮闭环', () => {
     await fillField(form, '失效日期', '')
     const request = pending(); mocks.cost.updateMaterialStandardCost.mockReturnValueOnce(request.promise)
     const first = wrapper.vm.handleUpdateStdCost(); await wrapper.vm.handleUpdateStdCost()
-    expect(mocks.cost.updateMaterialStandardCost).toHaveBeenCalledExactlyOnceWith(6, { standard_price: 15.25, effective_date: '2026-10-01', expiry_date: '', isActive: true })
+    expect(mocks.cost.updateMaterialStandardCost).toHaveBeenCalledExactlyOnceWith(6, { standardPrice: 15.25, effectiveDate: '2026-10-01', expiryDate: '', isActive: true })
     request.resolve({ data: {} }); await first
     expect(wrapper.vm.editStdCostDialogVisible).toBe(false)
   })

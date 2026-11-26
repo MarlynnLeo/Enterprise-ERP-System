@@ -10,6 +10,7 @@ const { logger } = require('../../utils/logger');
 const { parsePagination } = require('../../utils/safePagination');
 const { normalizeAvatarUrl } = require('../../utils/avatarUrl');
 const appCache = require('../../utils/appCache');
+const { currentDateString } = require('../../utils/dateUtils');
 
 function parseDateOnly(value) {
   if (!value) return null;
@@ -254,7 +255,7 @@ exports.getUserActivities = async (req, res) => {
     // 调用真实的审计查询引擎
     const result = await AuditService.query({
       userId,
-      module: category && category !== 'all' ? category : undefined,
+      activityCategory: category && category !== 'all' ? category : undefined,
       startDate,
       endDate,
       page: pagination.page,
@@ -307,12 +308,15 @@ exports.getUserStatistics = async (req, res) => {
     let completedTodos = 0;
     let completionRate = 0;
 
+    let averageResponseTime = '暂无';
+
     try {
       const [todoResult] = await db.pool.query(
         `
         SELECT
           COUNT(*) as total,
-          SUM(CASE WHEN completed = 1 THEN 1 ELSE 0 END) as completed
+          SUM(CASE WHEN completed = 1 THEN 1 ELSE 0 END) as completed,
+          AVG(CASE WHEN completed = 1 THEN GREATEST(TIMESTAMPDIFF(MINUTE, createdAt, updatedAt), 0) ELSE NULL END) as avg_minutes
         FROM todos
         WHERE userId = ?
       `,
@@ -322,6 +326,11 @@ exports.getUserStatistics = async (req, res) => {
       totalTodos = parseInt(todoResult[0]?.total) || 0;
       completedTodos = parseInt(todoResult[0]?.completed) || 0;
       completionRate = totalTodos > 0 ? Math.round((completedTodos / totalTodos) * 100) : 0;
+      const avgMinutes = Number(todoResult[0]?.avg_minutes);
+      if (completedTodos > 0 && Number.isFinite(avgMinutes)) {
+        averageResponseTime =
+          avgMinutes >= 60 ? `${(avgMinutes / 60).toFixed(1)}小时` : `${Math.round(avgMinutes)}分钟`;
+      }
 
       logger.info(`待办统计: 总数=${totalTodos}, 已完成=${completedTodos}`);
     } catch (todoError) {
@@ -343,7 +352,7 @@ exports.getUserStatistics = async (req, res) => {
         SELECT COUNT(DISTINCT DATE(created_at)) as login_count
         FROM audit_logs
         WHERE user_id = ?
-          AND action IN ('LOGIN', 'login', '登录')
+          AND action IN ('LOGIN', 'login', '登录', 'AUTH_LOGIN')
       `,
         [userId]
       );
@@ -457,7 +466,7 @@ exports.getUserStatistics = async (req, res) => {
       },
       activityStats: {
         monthlyActivity: Math.min(Math.round((daysActive / 30) * 100), 100),
-        averageResponseTime: '2.3小时',
+        averageResponseTime,
         efficiencyScore: Math.min(
           Math.round((completedTodos / Math.max(totalTodos, 1)) * 100),
           100
@@ -671,7 +680,7 @@ exports.exportActivities = async (req, res) => {
       res.setHeader('Content-Type', 'text/csv; charset=utf-8');
       res.setHeader(
         'Content-Disposition',
-        `attachment; filename="user_activities_${new Date().toISOString().split('T')[0]}.csv"`
+        `attachment; filename="user_activities_${currentDateString()}.csv"`
       );
       res.send('﻿' + csvContent); // BOM for UTF-8
     } else {
@@ -679,7 +688,7 @@ exports.exportActivities = async (req, res) => {
       res.setHeader('Content-Type', 'application/json');
       res.setHeader(
         'Content-Disposition',
-        `attachment; filename="user_activities_${new Date().toISOString().split('T')[0]}.json"`
+        `attachment; filename="user_activities_${currentDateString()}.json"`
       );
       return ResponseHandler.success(res, activities);
     }

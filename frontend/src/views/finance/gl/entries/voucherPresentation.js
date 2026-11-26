@@ -43,6 +43,7 @@ export const DOCUMENT_TYPE_LABELS = Object.freeze({
   invoice: '发票',
   purchase_invoice: '采购发票',
   sales_invoice: '销售发票',
+  sales_collection: '销售收款',
   payment: '付款单',
   collection: '收款单',
   expense: '费用单',

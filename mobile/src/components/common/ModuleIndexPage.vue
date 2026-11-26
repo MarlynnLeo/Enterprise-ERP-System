@@ -153,15 +153,15 @@
     gap: 12px;
   }
 
-  // ========== 统计概览 — 横排 ==========
+  // ========== 统计概览 — 经典紧凑横排摘要条 ==========
   .stats-banner {
     display: flex;
     align-items: center;
     justify-content: space-around;
     background: var(--bg-secondary);
     border-radius: var(--radius-md);
-    min-height: 74px;
-    padding: 12px 8px;
+    min-height: 58px;
+    padding: 10px 8px;
     margin: 8px 0 12px;
     border: 1px solid var(--surface-border, var(--border-subtle));
     box-shadow: none;
@@ -175,8 +175,11 @@
   }
 
   .stat-num {
-    font-size: 1.25rem;
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 1.125rem;
     font-weight: 600;
+    line-height: 1.3;
     color: var(--text-primary);
   }
 

@@ -275,7 +275,7 @@
               <el-link
                 v-if="row.glEntryId || row.voucherId"
                 type="primary"
-                :underline="false"
+                underline="never"
                 @click.stop="openVoucherDetail(row)"
                 title="穿透查看关联记账凭证"
               >
@@ -565,7 +565,7 @@
           <el-link
             v-if="currentTransaction.glEntryId || currentTransaction.voucherId"
             type="primary"
-            :underline="false"
+            underline="never"
             @click.stop="openVoucherDetail(currentTransaction)"
           >
             {{ currentTransaction.voucherDisplayNumber || currentTransaction.voucherNumber || currentTransaction.voucherEntryNumber || '查看凭证' }}
@@ -680,7 +680,7 @@ import { formatDate } from '@/utils/helpers/dateUtils';
 import { getApprovalStatusColor, getApprovalStatusText } from '@/constants/systemConstants';
 import { formatCurrency, formatLocalDate } from '@/utils/format';
 
-import { ref, reactive, onMounted, onBeforeUnmount, nextTick, computed } from 'vue';
+import { ref, reactive, onMounted, onActivated, onBeforeUnmount, nextTick, computed } from 'vue';
 import { useListDetailNavigation } from '@/composables/useListDetailNavigation';
 import { ElMessage } from 'element-plus/es/components/message/index';
 import { ElMessageBox } from 'element-plus/es/components/message-box/index';
@@ -1171,7 +1171,9 @@ const deleteTransaction = async (row) => {
 };
 
 // 加载交易列表
+let cashListRequestSeq = 0;
 const loadTransactions = async () => {
+  const requestSeq = ++cashListRequestSeq;
   loading.value = true;
   try {
     const params = {
@@ -1186,6 +1188,7 @@ const loadTransactions = async () => {
     }
 
     const response = await financeApi.cashTransactions.getList(params);
+    if (requestSeq !== cashListRequestSeq) return;
     transactionList.value = response.data?.transactions || [];
     total.value = parseInt(response.data?.total) || 0;
 
@@ -1203,10 +1206,13 @@ const loadTransactions = async () => {
 
     loadStats();
   } catch (error) {
+    if (requestSeq !== cashListRequestSeq) return;
     console.error('获取交易列表失败:', error);
     ElMessage.error('获取交易列表失败: ' + (getApiErrorMessage(error, '未知错误')));
   } finally {
-    loading.value = false;
+    if (requestSeq === cashListRequestSeq) {
+      loading.value = false;
+    }
   }
 };
 
@@ -1309,27 +1315,35 @@ const printCashStatement = async () => {
       return;
     }
 
+    const items = list.map((item, index) => {
+      const amountText = formatCurrency(item.amount);
+      return {
+        index: index + 1,
+        transactionDate: formatDate(item.transactionDate),
+        referenceNumber: item.referenceNumber || item.transactionNumber || '-',
+        counterparty: item.counterparty || '-',
+        description: item.description || '-',
+        incomeAmount: item.type === 'income' ? amountText : '-',
+        expenseAmount: item.type === 'expense' ? amountText : '-',
+        balance: item.balance !== null && item.balance !== undefined ? formatCurrency(item.balance) : '—',
+      };
+    });
+
     const printData = {
       printDate: formatLocalDate(new Date()),
       totalIncome: formatCurrency(transactionStats.totalIncome),
       totalExpense: formatCurrency(transactionStats.totalExpense),
+      finalBalance: formatCurrency(transactionStats.netAmount),
       netAmount: formatCurrency(transactionStats.netAmount),
       totalCount: transactionStats.totalCount,
-      transactions: list.map((item, index) => ({
-        index: index + 1,
-        date: formatDate(item.transactionDate),
-        number: item.transactionNumber || '-',
-        type: getTransactionTypeText(item.type),
-        category: getCategoryText(item.category),
-        amount: formatCurrency(item.amount),
-        counterparty: item.counterparty || '-',
-        description: item.description || '-',
-        status: getAuditStatusText(item.status),
-      })),
+      items,
     };
 
-    if (printService && typeof printService.previewDocument === 'function') {
-      await printService.previewDocument('cash-statement', printData);
+    if (printService && typeof printService.previewByDefaultTemplate === 'function') {
+      await printService.previewByDefaultTemplate('finance', 'cash_statement', printData);
+    } else if (printService && typeof printService.generateByDefaultTemplate === 'function') {
+      const html = await printService.generateByDefaultTemplate('finance', 'cash_statement', printData);
+      await printService.previewDocument(html);
     } else {
       window.print();
     }
@@ -1342,6 +1356,7 @@ const printCashStatement = async () => {
 // 分页相关方法
 const handleSizeChange = (size) => {
   pageSize.value = size;
+  currentPage.value = 1;
   loadTransactions();
 };
 
@@ -1350,8 +1365,17 @@ const handleCurrentChange = (page) => {
   loadTransactions();
 };
 
+let activatedOnce = false;
+
 onMounted(() => {
   loadTransactions();
+  activatedOnce = true;
+});
+
+onActivated(() => {
+  if (activatedOnce) {
+    loadTransactions();
+  }
 });
 
 const { checkedRows, batchBusy, onBatchSelectionChange, onBatchBusyChange, handleBatchComplete } = useFinanceBatchSelection(transactionList, transactionTableRef)

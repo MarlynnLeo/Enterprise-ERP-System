@@ -205,6 +205,7 @@ describe('MF-06 material totals and shared stock projection', () => {
       if (/FROM bom_details/.test(sql)) return [details];
       if (/FROM inventory_stock_balances/.test(sql))
         return [[{ material_id: 7, available_qty: stock }]];
+      if (/FROM inventory_outbound/.test(sql)) return [[]];
       throw new Error(`Unexpected SQL: ${sql}`);
     });
   }

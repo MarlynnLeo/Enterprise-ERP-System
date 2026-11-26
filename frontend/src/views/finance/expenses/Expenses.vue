@@ -271,7 +271,9 @@
 
       <!-- 主表格（无可见操作列） -->
       <div class="table-container">
+        <TableSkeleton v-if="loading && expenseList.length === 0" />
         <el-table
+          v-show="!(loading && expenseList.length === 0)"
           ref="expenseTableRef"
           :data="expenseList"
           stripe
@@ -321,7 +323,7 @@
               <el-link
                 v-if="row.glEntryId"
                 type="primary"
-                :underline="false"
+                underline="never"
                 @click.stop="openVoucherDetail(row)"
                 title="穿透查看费用报销记账凭证"
               >
@@ -360,7 +362,7 @@
           :page-sizes="PAGE_SIZE_OPTIONS"
           :total="total"
           layout="total, sizes, prev, pager, next, jumper"
-          @size-change="fetchExpenses"
+          @size-change="handleSizeChange"
           @current-change="fetchExpenses"
         />
       </div>
@@ -758,13 +760,14 @@
 
 <script setup>
 import TableInteractionHelp from '@/components/common/TableInteractionHelp.vue'
+import TableSkeleton from '@/components/common/TableSkeleton.vue'
 import BatchActionBar from '@/components/common/BatchActionBar.vue';
 import { useFinanceBatchSelection } from '@/views/finance/composables/useFinanceBatchSelection';
 import { createFinanceBatchActions } from '@/views/finance/composables/financeBatchActions';
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination';
 import { getThemeDefaultPageSize } from '@/utils/themePageSize';
 import { formatLocalDate, formatDisplayDate as formatDate } from '@/utils/format';
-import { ref, reactive, computed, onMounted, nextTick, watch } from 'vue';
+import { ref, reactive, computed, onMounted, onActivated, nextTick, watch } from 'vue';
 import { ElMessage } from 'element-plus/es/components/message/index';
 import { ElMessageBox } from 'element-plus/es/components/message-box/index';
 import { getApiErrorMessage } from '@/utils/errorHandler';
@@ -1020,7 +1023,9 @@ const getStatusText = (status) => {
 };
 
 // 数据获取
+let expensesRequestSeq = 0;
 const fetchExpenses = async () => {
+  const requestSeq = ++expensesRequestSeq;
   loading.value = true;
   try {
     const params = {
@@ -1036,6 +1041,7 @@ const fetchExpenses = async () => {
     if (searchForm.keyword) params.keyword = searchForm.keyword;
 
     const res = await financeApi.getExpenses(params);
+    if (requestSeq !== expensesRequestSeq) return;
     const pageData = parsePaginatedData(res, { enableLog: false });
     expenseList.value = pageData.list;
     total.value = pageData.total;
@@ -1056,10 +1062,19 @@ const fetchExpenses = async () => {
       }
     }
   } catch (error) {
+    if (requestSeq !== expensesRequestSeq) return;
     console.error('获取费用列表失败:', error);
   } finally {
-    loading.value = false;
+    if (requestSeq === expensesRequestSeq) {
+      loading.value = false;
+    }
   }
+};
+
+const handleSizeChange = (size) => {
+  pageSize.value = size;
+  currentPage.value = 1;
+  fetchExpenses();
 };
 
 const fetchCategories = async () => {
@@ -1474,10 +1489,18 @@ const handleSyncDingtalk = async () => {
 };
 
 // 初始化
+let activatedOnce = false;
 onMounted(() => {
   fetchCategories();
   fetchExpenses();
   fetchStats();
+  activatedOnce = true;
+});
+
+onActivated(() => {
+  if (activatedOnce) {
+    refreshFinanceBatch();
+  }
 });
 
 const { checkedRows, batchBusy, onBatchSelectionChange, onBatchBusyChange, handleBatchComplete } =

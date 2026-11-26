@@ -45,9 +45,10 @@
       <el-table-column prop="createdAt" label="上传时间" width="160" />
       <template #actions="{ row }">
           <div class="table-actions">
-            <el-button size="small" type="primary" v-permission="'system:documents:view'" @click="handleDownload(row)">
+            <el-button v-if="row.fileUrl && row.fileUrl !== 'manual'" size="small" type="primary" v-permission="'system:documents:view'" @click="handleDownload(row)">
               <el-icon><Download /></el-icon> 下载
             </el-button>
+            <el-tag v-else size="small" type="info">无附件</el-tag>
             <el-popconfirm title="确定删除？" @confirm="handleDelete(row.id)">
               <template #reference>
                 <el-button size="small" type="danger" v-permission="'system:documents:delete'">

@@ -6,6 +6,27 @@
 
 const { formatDate, toNumber } = require('../fieldMap');
 
+function formatDateTimeValue(value) {
+  if (value == null || value === '') return null;
+  if (value instanceof Date) {
+    if (Number.isNaN(value.getTime())) return null;
+    const y = value.getFullYear();
+    const m = String(value.getMonth() + 1).padStart(2, '0');
+    const d = String(value.getDate()).padStart(2, '0');
+    const hh = String(value.getHours()).padStart(2, '0');
+    const mm = String(value.getMinutes()).padStart(2, '0');
+    const ss = String(value.getSeconds()).padStart(2, '0');
+    return `${y}-${m}-${d} ${hh}:${mm}:${ss}`;
+  }
+  const s = String(value).trim();
+  if (/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}/.test(s) && !/[zZ]|[+-]\d{2}:?\d{2}$/.test(s)) {
+    return s.replace('T', ' ').slice(0, 19);
+  }
+  const parsed = new Date(s);
+  if (Number.isNaN(parsed.getTime())) return formatDate(value);
+  return formatDateTimeValue(parsed);
+}
+
 const inventoryInboundItemMap = {
   toApi(row) {
     if (row == null) return null;
@@ -170,6 +191,9 @@ const inventoryOutboundItemMap = {
 
 const resolveOutboundType = (row) => {
   const type = row.outbound_type ?? row.outboundType;
+  if (type === 'outbound_supplement') {
+    return 'production';
+  }
   if (type && type !== 'manual' && type !== 'other') {
     return type;
   }
@@ -349,6 +373,23 @@ const inventoryCheckMap = {
   toApi(row) {
     if (row == null) return null;
     if (Array.isArray(row)) return row.map((r) => inventoryCheckMap.toApi(r));
+    const profitLossAmount =
+      row.profit_loss_amount != null
+        ? toNumber(row.profit_loss_amount, 0)
+        : row.profit_loss != null
+          ? toNumber(row.profit_loss, 0)
+          : 0;
+    const profitLossQty = row.profit_loss_qty != null ? toNumber(row.profit_loss_qty, 0) : 0;
+    const hasDiscrepancy =
+      row.has_discrepancy != null
+        ? Boolean(Number(row.has_discrepancy))
+        : Math.abs(profitLossAmount) > 0.000001 || Math.abs(profitLossQty) > 0.000001;
+    const profitLoss =
+      Math.abs(profitLossAmount) > 0.000001
+        ? profitLossAmount
+        : Math.abs(profitLossQty) > 0.000001
+          ? profitLossQty
+          : 0;
     const api = {
       id: row.id,
       checkNo: row.check_no ?? null,
@@ -365,7 +406,19 @@ const inventoryCheckMap = {
       createdBy: row.created_by ?? null,
       createdAt: formatDate(row.created_at),
       updatedAt: formatDate(row.updated_at),
+      completedAt:
+        row.completed_at != null
+          ? formatDateTimeValue(row.completed_at)
+          : row.complete_time != null
+            ? formatDateTimeValue(row.complete_time)
+            : row.status === 'completed'
+              ? formatDateTimeValue(row.updated_at)
+              : null,
       itemCount: row.item_count != null ? toNumber(row.item_count, 0) : null,
+      profitLossAmount,
+      profitLossQty,
+      hasDiscrepancy,
+      profitLoss,
     };
     if (Array.isArray(row.items)) {
       api.items = row.items.map((it) => inventoryCheckItemMap.toApi(it));

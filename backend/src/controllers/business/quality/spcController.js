@@ -179,7 +179,9 @@ const spcController = {
    */
   async getControlPlans(req, res) {
     try {
-      const { page = 1, pageSize = 20, keyword, is_active } = req.query;
+      const q = req.query || {};
+      const { page = 1, pageSize = 20, keyword } = q;
+      const is_active = q.is_active ?? q.isActive;
       const pagination = parsePagination(page, pageSize, {
         defaultPageSize: 20,
         maxPageSize: 100,

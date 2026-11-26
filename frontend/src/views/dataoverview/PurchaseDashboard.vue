@@ -178,6 +178,7 @@
 <script setup>
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { usePageRequestScope } from '@/composables/usePageRequestScope'
 import { useRouter } from 'vue-router'
 import { Search } from '@element-plus/icons-vue'
 import Chart from '@/utils/chartCore'
@@ -487,6 +488,8 @@ watch(timeRange, () => {
   loadData()
 })
 watch(search, () => { currentPage.value = 1 })
+
+usePageRequestScope({ onResume: () => { void loadData() } })
 
 onMounted(async () => {
   await loadData()

@@ -142,7 +142,7 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { formatJournalAmount } from './journalGrid'
 
-import { postingMethodLabel, settlementMethodLabel, voucherStatus, digitUppercase } from './voucherPresentation'
+import { postingMethodLabel, settlementMethodLabel, voucherStatus, digitUppercase, formatDocumentType } from './voucherPresentation'
 import AccountAuxDialog from './AccountAuxDialog.vue'
 
 const emit = defineEmits(['open-entry', 'select-line'])

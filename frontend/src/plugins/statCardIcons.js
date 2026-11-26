@@ -153,10 +153,16 @@ const scheduleFrame = (callback) => {
   }
 }
 
+const isIconSizeDisabled = () => {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return false
+  const raw = window.getComputedStyle?.(document.documentElement)?.getPropertyValue('--stat-card-icon-size')?.trim()
+  return raw === '0' || raw === '0px'
+}
+
 const runScheduledScan = () => {
   const root = queuedRoot
   queuedRoot = null
-  if (destroyed || !root) return
+  if (destroyed || !root || isIconSizeDisabled()) return
 
   const cards = collectCards(root)
   let index = 0

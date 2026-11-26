@@ -9,10 +9,10 @@
             <Icon name="manager-o" color="var(--color-primary)" />
             <span class="dept-name">{{ dept.name }}</span>
           </div>
-          <div class="dept-meta" v-if="dept.managerName || dept.memberCount">
+          <div class="dept-meta" v-if="dept.managerName || dept.userCount != null">
             <span v-if="dept.managerName">负责人: {{ dept.managerName }}</span>
-            <span v-if="dept.memberCount">
-              {{ dept.managerName ? ' | ' : '' }}{{ dept.memberCount }}人
+            <span v-if="dept.userCount != null">
+              {{ dept.managerName ? ' | ' : '' }}{{ dept.userCount }}人
             </span>
           </div>
           <div class="dept-meta" v-if="dept.description">{{ dept.description }}</div>

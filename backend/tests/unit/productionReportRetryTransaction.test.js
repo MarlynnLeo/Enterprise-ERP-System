@@ -39,7 +39,7 @@ beforeEach(() => {
   fixture = new DatabaseSync(':memory:');
   fixture.exec(`CREATE TABLE production_tasks (id INTEGER PRIMARY KEY, status TEXT, quantity NUMERIC, completed_quantity NUMERIC, progress NUMERIC, pause_reason TEXT, deleted_at TEXT);
     CREATE TABLE production_processes (id INTEGER PRIMARY KEY, task_id INTEGER, quantity NUMERIC, status TEXT, sequence INTEGER, progress NUMERIC);
-    CREATE TABLE quality_inspections (id INTEGER PRIMARY KEY, inspection_no TEXT, inspection_type TEXT, task_id INTEGER, reference_id INTEGER, status TEXT, first_article_result TEXT, production_can_continue INTEGER, inspector_id INTEGER, actual_date TEXT, note TEXT, quantity NUMERIC, unqualified_quantity NUMERIC, deleted_at TEXT);
+    CREATE TABLE quality_inspections (id INTEGER PRIMARY KEY, inspection_no TEXT, inspection_type TEXT, task_id INTEGER, reference_id INTEGER, status TEXT, result TEXT, first_article_result TEXT, production_can_continue INTEGER, inspector_id INTEGER, actual_date TEXT, note TEXT, quantity NUMERIC, unqualified_quantity NUMERIC, deleted_at TEXT);
     CREATE TABLE production_reports (id INTEGER PRIMARY KEY, report_no TEXT, task_id INTEGER, process_id INTEGER, process_name TEXT,
       operator_id INTEGER, operator_name TEXT, report_time TEXT, report_quantity NUMERIC, completed_quantity NUMERIC, qualified_quantity NUMERIC,
       defective_quantity NUMERIC, unqualified_quantity NUMERIC, work_hours NUMERIC, remarks TEXT);

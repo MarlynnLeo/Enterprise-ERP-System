@@ -112,7 +112,7 @@
   import { computed, ref, watch, onBeforeUnmount } from 'vue'
   import { useRoute } from 'vue-router'
   import { NavBar, Loading, Empty, Button, Icon as VanIcon, showToast, showConfirmDialog } from 'vant'
-  import { financeApi, default as api } from '@/api'
+  import { financeApi } from '@/api'
   import { useAuthStore } from '@/stores/auth'
   import { extractApiData } from '@/utils/apiHelper'
   import { getApiErrorMessage } from '@/utils/errorHandler'
@@ -157,7 +157,7 @@
       if (!Number.isSafeInteger(Number(id)) || Number(id) <= 0) throw new Error('凭证编号无效')
       const [response, itemsResp] = await Promise.all([
         financeApi.getEntry(id),
-        api.get(`/finance/entries/${id}/items`)
+        financeApi.getEntryItems(id)
       ])
       if (!isCurrent()) return
       const data = extractApiData(response)

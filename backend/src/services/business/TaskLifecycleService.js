@@ -159,7 +159,11 @@ async function syncPlanStatus(planId, connection) {
   let newPlanStatus = currentPlanStatus;
 
   // 统一的优先级判断（完整版 — 修复 #2 两处不一致的问题）
-  if (stats.completed_count === activeTotal && activeTotal > 0) {
+  if (activeTotal === 0) {
+    if (!['completed', 'cancelled'].includes(currentPlanStatus)) {
+      newPlanStatus = 'draft';
+    }
+  } else if (stats.completed_count === activeTotal && activeTotal > 0) {
     newPlanStatus = 'completed';
   } else if (stats.warehousing_count > 0) {
     newPlanStatus = 'warehousing';

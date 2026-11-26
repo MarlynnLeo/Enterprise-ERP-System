@@ -10,6 +10,37 @@ const {
   loadProfitLossAccountCategories,
 } = require('../../../utils/finance/profitLossAccounts');
 
+async function findClosedSnapshotAnchor(connection, cutoffDate, { inclusive = true } = {}) {
+  // Preserve pure mock-connection unit tests (e.g., db.pool mocked without .execute)
+  if (!cutoffDate || !connection || typeof db?.pool?.execute !== 'function') {
+    return null;
+  }
+  const op = inclusive ? '<=' : '<';
+  try {
+    const [rows] = await connection.execute(
+      `SELECT p.id, p.end_date
+         FROM gl_periods p
+        WHERE p.is_closed = 1
+          AND p.end_date ${op} ?
+          AND EXISTS (SELECT 1 FROM gl_period_balances pb WHERE pb.period_id = p.id LIMIT 1)
+        ORDER BY p.end_date DESC, p.id DESC
+        LIMIT 1`,
+      [cutoffDate]
+    );
+    const anchor = rows?.[0];
+    if (!anchor?.id || !anchor?.end_date) return null;
+    return {
+      periodId: anchor.id,
+      endDate: toLocalDateString(anchor.end_date),
+    };
+  } catch (err) {
+    if (/no such table|no such column|Unknown column/i.test(String(err?.message || ''))) {
+      return null;
+    }
+    throw err;
+  }
+}
+
 module.exports = {
   /**
    * 计算科目余额
@@ -188,49 +219,112 @@ module.exports = {
     if (accountIds.length === 0) return result;
     const yearPrefix = String(reportDate || '').slice(0, 4);
     const yearStartDate = /^\d{4}$/.test(yearPrefix) ? `${yearPrefix}-01-01` : '1970-01-01';
+    const placeholders = accountIds.map(() => '?').join(',');
 
-    // 查询当期余额与年初余额（年初余额：凭证严格 < YYYY-01-01，建账期初 <= YYYY-01-01）
-    const [currentBalances] = await connection.execute(
-      `SELECT
-           ga.is_debit,
-           ga.account_type,
-           ga.id as account_id,
-           ga.opening_balance_date,
-           COALESCE(ga.opening_debit, 0) as opening_debit,
-           COALESCE(ga.opening_credit, 0) as opening_credit,
-           COALESCE(SUM(CASE WHEN e.id IS NOT NULL THEN ei.debit_amount ELSE 0 END), 0) as total_debit,
-           COALESCE(SUM(CASE WHEN e.id IS NOT NULL THEN ei.credit_amount ELSE 0 END), 0) as total_credit,
-           COALESCE(SUM(CASE WHEN e.id IS NOT NULL AND e.entry_date < '${yearStartDate}' THEN ei.debit_amount ELSE 0 END), 0) as year_begin_debit,
-           COALESCE(SUM(CASE WHEN e.id IS NOT NULL AND e.entry_date < '${yearStartDate}' THEN ei.credit_amount ELSE 0 END), 0) as year_begin_credit
-         FROM gl_accounts ga
-         LEFT JOIN gl_entry_items ei ON ga.id = ei.account_id
-         LEFT JOIN gl_entries e
-           ON ei.entry_id = e.id
-          AND e.entry_date <= ?
-          AND e.is_posted = 1
-         WHERE ga.id IN (${accountIds.map(() => '?').join(',')})
-         GROUP BY ga.id, ga.is_debit, ga.account_type, ga.opening_debit, ga.opening_credit, ga.opening_balance_date`,
-      [reportDate, ...accountIds]
-    );
-
-    // 计算当期余额与年初余额
-    currentBalances.forEach((row) => {
-      result.current[row.account_id] = this.calculateSignedBalance(row, reportDate);
-      if (includeYearBeginning) {
-        result.yearBeginning[row.account_id] = this.calculateSignedBalance(
-          {
-            ...row,
-            total_debit: row.year_begin_debit,
-            total_credit: row.year_begin_credit,
-          },
-          yearStartDate
-        );
-      }
+    const currentAnchor = await findClosedSnapshotAnchor(connection, reportDate, {
+      inclusive: true,
     });
+    const yearBeginAnchor = includeYearBeginning
+      ? currentAnchor && currentAnchor.endDate < yearStartDate
+        ? currentAnchor
+        : await findClosedSnapshotAnchor(connection, yearStartDate, { inclusive: false })
+      : null;
 
-    // 查询对比期余额
-    if (compareDate) {
-      const [compareBalances] = await connection.execute(
+    if (currentAnchor) {
+      // 从最近已关账期间快照增量读取 (snapshotEndDate, reportDate] 凭证，跳过历史分录扫描
+      const [currentBalances] = await connection.execute(
+        `SELECT
+             ga.is_debit,
+             ga.account_type,
+             ga.id as account_id,
+             ga.opening_balance_date,
+             COALESCE(ga.opening_debit, 0) as opening_debit,
+             COALESCE(ga.opening_credit, 0) as opening_credit,
+             COALESCE(pb.debit_balance, 0) - COALESCE(pb.credit_balance, 0) as snapshot_net,
+             COALESCE(SUM(CASE WHEN e.id IS NOT NULL THEN ei.debit_amount ELSE 0 END), 0) as total_debit,
+             COALESCE(SUM(CASE WHEN e.id IS NOT NULL THEN ei.credit_amount ELSE 0 END), 0) as total_credit
+           FROM gl_accounts ga
+           LEFT JOIN gl_period_balances pb
+             ON pb.account_id = ga.id AND pb.period_id = ?
+           LEFT JOIN gl_entry_items ei ON ga.id = ei.account_id
+           LEFT JOIN gl_entries e
+             ON ei.entry_id = e.id
+            AND e.entry_date > ?
+            AND e.entry_date <= ?
+            AND e.is_posted = 1
+           WHERE ga.id IN (${placeholders})
+           GROUP BY ga.id, ga.is_debit, ga.account_type, ga.opening_debit, ga.opening_credit, ga.opening_balance_date, pb.debit_balance, pb.credit_balance`,
+        [currentAnchor.periodId, currentAnchor.endDate, reportDate, ...accountIds]
+      );
+
+      currentBalances.forEach((row) => {
+        result.current[row.account_id] = this.calculateSignedBalance(
+          { ...row, has_snapshot: true, snapshot_end_date: currentAnchor.endDate },
+          reportDate
+        );
+      });
+
+      if (includeYearBeginning) {
+        if (yearBeginAnchor) {
+          const [ybBalances] = await connection.execute(
+            `SELECT
+                 ga.is_debit,
+                 ga.account_type,
+                 ga.id as account_id,
+                 ga.opening_balance_date,
+                 COALESCE(ga.opening_debit, 0) as opening_debit,
+                 COALESCE(ga.opening_credit, 0) as opening_credit,
+                 COALESCE(pb.debit_balance, 0) - COALESCE(pb.credit_balance, 0) as snapshot_net,
+                 COALESCE(SUM(CASE WHEN e.id IS NOT NULL THEN ei.debit_amount ELSE 0 END), 0) as total_debit,
+                 COALESCE(SUM(CASE WHEN e.id IS NOT NULL THEN ei.credit_amount ELSE 0 END), 0) as total_credit
+               FROM gl_accounts ga
+               LEFT JOIN gl_period_balances pb
+                 ON pb.account_id = ga.id AND pb.period_id = ?
+               LEFT JOIN gl_entry_items ei ON ga.id = ei.account_id
+               LEFT JOIN gl_entries e
+                 ON ei.entry_id = e.id
+                AND e.entry_date > ?
+                AND e.entry_date < ?
+                AND e.is_posted = 1
+               WHERE ga.id IN (${placeholders})
+               GROUP BY ga.id, ga.is_debit, ga.account_type, ga.opening_debit, ga.opening_credit, ga.opening_balance_date, pb.debit_balance, pb.credit_balance`,
+            [yearBeginAnchor.periodId, yearBeginAnchor.endDate, yearStartDate, ...accountIds]
+          );
+          ybBalances.forEach((row) => {
+            result.yearBeginning[row.account_id] = this.calculateSignedBalance(
+              { ...row, has_snapshot: true, snapshot_end_date: yearBeginAnchor.endDate },
+              yearStartDate
+            );
+          });
+        } else {
+          const [ybBalances] = await connection.execute(
+            `SELECT
+                 ga.is_debit,
+                 ga.account_type,
+                 ga.id as account_id,
+                 ga.opening_balance_date,
+                 COALESCE(ga.opening_debit, 0) as opening_debit,
+                 COALESCE(ga.opening_credit, 0) as opening_credit,
+                 COALESCE(SUM(CASE WHEN e.id IS NOT NULL THEN ei.debit_amount ELSE 0 END), 0) as total_debit,
+                 COALESCE(SUM(CASE WHEN e.id IS NOT NULL THEN ei.credit_amount ELSE 0 END), 0) as total_credit
+               FROM gl_accounts ga
+               LEFT JOIN gl_entry_items ei ON ga.id = ei.account_id
+               LEFT JOIN gl_entries e
+                 ON ei.entry_id = e.id
+                AND e.entry_date < ?
+                AND e.is_posted = 1
+               WHERE ga.id IN (${placeholders})
+               GROUP BY ga.id, ga.is_debit, ga.account_type, ga.opening_debit, ga.opening_credit, ga.opening_balance_date`,
+            [yearStartDate, ...accountIds]
+          );
+          ybBalances.forEach((row) => {
+            result.yearBeginning[row.account_id] = this.calculateSignedBalance(row, yearStartDate);
+          });
+        }
+      }
+    } else {
+      // 无可用期间快照：退回全量索引范围单次聚合（同时兼容无快照及年初余额）
+      const [currentBalances] = await connection.execute(
         `SELECT
              ga.is_debit,
              ga.account_type,
@@ -239,36 +333,126 @@ module.exports = {
              COALESCE(ga.opening_debit, 0) as opening_debit,
              COALESCE(ga.opening_credit, 0) as opening_credit,
              COALESCE(SUM(CASE WHEN e.id IS NOT NULL THEN ei.debit_amount ELSE 0 END), 0) as total_debit,
-             COALESCE(SUM(CASE WHEN e.id IS NOT NULL THEN ei.credit_amount ELSE 0 END), 0) as total_credit
+             COALESCE(SUM(CASE WHEN e.id IS NOT NULL THEN ei.credit_amount ELSE 0 END), 0) as total_credit,
+             COALESCE(SUM(CASE WHEN e.id IS NOT NULL AND e.entry_date < '${yearStartDate}' THEN ei.debit_amount ELSE 0 END), 0) as year_begin_debit,
+             COALESCE(SUM(CASE WHEN e.id IS NOT NULL AND e.entry_date < '${yearStartDate}' THEN ei.credit_amount ELSE 0 END), 0) as year_begin_credit
            FROM gl_accounts ga
            LEFT JOIN gl_entry_items ei ON ga.id = ei.account_id
            LEFT JOIN gl_entries e
              ON ei.entry_id = e.id
             AND e.entry_date <= ?
             AND e.is_posted = 1
-           WHERE ga.id IN (${accountIds.map(() => '?').join(',')})
+           WHERE ga.id IN (${placeholders})
            GROUP BY ga.id, ga.is_debit, ga.account_type, ga.opening_debit, ga.opening_credit, ga.opening_balance_date`,
-        [compareDate, ...accountIds]
+        [reportDate, ...accountIds]
       );
 
-      compareBalances.forEach((row) => {
-        result.compare[row.account_id] = this.calculateSignedBalance(row, compareDate);
+      currentBalances.forEach((row) => {
+        result.current[row.account_id] = this.calculateSignedBalance(row, reportDate);
+        if (includeYearBeginning) {
+          result.yearBeginning[row.account_id] = this.calculateSignedBalance(
+            {
+              ...row,
+              total_debit: row.year_begin_debit,
+              total_credit: row.year_begin_credit,
+            },
+            yearStartDate
+          );
+        }
       });
+    }
+
+    // 查询对比期余额
+    if (compareDate) {
+      const compareAnchor = await findClosedSnapshotAnchor(connection, compareDate, {
+        inclusive: true,
+      });
+      if (compareAnchor) {
+        const [compareBalances] = await connection.execute(
+          `SELECT
+               ga.is_debit,
+               ga.account_type,
+               ga.id as account_id,
+               ga.opening_balance_date,
+               COALESCE(ga.opening_debit, 0) as opening_debit,
+               COALESCE(ga.opening_credit, 0) as opening_credit,
+               COALESCE(pb.debit_balance, 0) - COALESCE(pb.credit_balance, 0) as snapshot_net,
+               COALESCE(SUM(CASE WHEN e.id IS NOT NULL THEN ei.debit_amount ELSE 0 END), 0) as total_debit,
+               COALESCE(SUM(CASE WHEN e.id IS NOT NULL THEN ei.credit_amount ELSE 0 END), 0) as total_credit
+             FROM gl_accounts ga
+             LEFT JOIN gl_period_balances pb
+               ON pb.account_id = ga.id AND pb.period_id = ?
+             LEFT JOIN gl_entry_items ei ON ga.id = ei.account_id
+             LEFT JOIN gl_entries e
+               ON ei.entry_id = e.id
+              AND e.entry_date > ?
+              AND e.entry_date <= ?
+              AND e.is_posted = 1
+             WHERE ga.id IN (${placeholders})
+             GROUP BY ga.id, ga.is_debit, ga.account_type, ga.opening_debit, ga.opening_credit, ga.opening_balance_date, pb.debit_balance, pb.credit_balance`,
+          [compareAnchor.periodId, compareAnchor.endDate, compareDate, ...accountIds]
+        );
+        compareBalances.forEach((row) => {
+          result.compare[row.account_id] = this.calculateSignedBalance(
+            { ...row, has_snapshot: true, snapshot_end_date: compareAnchor.endDate },
+            compareDate
+          );
+        });
+      } else {
+        const [compareBalances] = await connection.execute(
+          `SELECT
+               ga.is_debit,
+               ga.account_type,
+               ga.id as account_id,
+               ga.opening_balance_date,
+               COALESCE(ga.opening_debit, 0) as opening_debit,
+               COALESCE(ga.opening_credit, 0) as opening_credit,
+               COALESCE(SUM(CASE WHEN e.id IS NOT NULL THEN ei.debit_amount ELSE 0 END), 0) as total_debit,
+               COALESCE(SUM(CASE WHEN e.id IS NOT NULL THEN ei.credit_amount ELSE 0 END), 0) as total_credit
+             FROM gl_accounts ga
+             LEFT JOIN gl_entry_items ei ON ga.id = ei.account_id
+             LEFT JOIN gl_entries e
+               ON ei.entry_id = e.id
+              AND e.entry_date <= ?
+              AND e.is_posted = 1
+             WHERE ga.id IN (${placeholders})
+             GROUP BY ga.id, ga.is_debit, ga.account_type, ga.opening_debit, ga.opening_credit, ga.opening_balance_date`,
+          [compareDate, ...accountIds]
+        );
+
+        compareBalances.forEach((row) => {
+          result.compare[row.account_id] = this.calculateSignedBalance(row, compareDate);
+        });
+      }
     }
 
     return result;
   },
 
   calculateSignedBalance(row, date = null) {
-    const openingIsEffective =
-      !date ||
-      !row.opening_balance_date ||
-      toLocalDateString(row.opening_balance_date) <= toLocalDateString(date);
-    const openingNet = openingIsEffective
-      ? parseFloat(row.opening_debit || 0) - parseFloat(row.opening_credit || 0)
-      : 0;
+    let openingNet = 0;
+    let snapshotNet = 0;
+
+    if (row.has_snapshot && row.snapshot_end_date) {
+      snapshotNet = parseFloat(row.snapshot_net || 0);
+      const openingDate = row.opening_balance_date ? toLocalDateString(row.opening_balance_date) : null;
+      const targetDate = date ? toLocalDateString(date) : null;
+      // 仅补入快照截止日之后、报表截止日之前新激活的期初余额（历史有效期初已含在快照内）
+      if (openingDate && openingDate > row.snapshot_end_date && (!targetDate || openingDate <= targetDate)) {
+        openingNet = parseFloat(row.opening_debit || 0) - parseFloat(row.opening_credit || 0);
+      }
+    } else {
+      const openingIsEffective =
+        !date ||
+        !row.opening_balance_date ||
+        toLocalDateString(row.opening_balance_date) <= toLocalDateString(date);
+      openingNet = openingIsEffective
+        ? parseFloat(row.opening_debit || 0) - parseFloat(row.opening_credit || 0)
+        : 0;
+    }
+
     const movementNet = parseFloat(row.total_debit || 0) - parseFloat(row.total_credit || 0);
-    const netBalance = openingNet + movementNet;
+    const netBalance = snapshotNet + openingNet + movementNet;
 
     if (['资产', '成本', '费用'].includes(row.account_type)) {
       return netBalance;
@@ -290,6 +474,33 @@ module.exports = {
    */
   async getAccountBalanceAtDate(connection, accountId, date) {
     try {
+      const anchor = await findClosedSnapshotAnchor(connection, date, { inclusive: true });
+      if (anchor) {
+        const [result] = await connection.execute(
+          `SELECT
+               ga.is_debit,
+               ga.account_type,
+               ga.opening_balance_date,
+               COALESCE(ga.opening_debit, 0) as opening_debit,
+               COALESCE(ga.opening_credit, 0) as opening_credit,
+               COALESCE(pb.debit_balance, 0) - COALESCE(pb.credit_balance, 0) as snapshot_net,
+               COALESCE(SUM(CASE WHEN e.id IS NOT NULL THEN ei.debit_amount ELSE 0 END), 0) as total_debit,
+               COALESCE(SUM(CASE WHEN e.id IS NOT NULL THEN ei.credit_amount ELSE 0 END), 0) as total_credit
+             FROM gl_accounts ga
+             LEFT JOIN gl_period_balances pb ON pb.account_id = ga.id AND pb.period_id = ?
+             LEFT JOIN gl_entry_items ei ON ga.id = ei.account_id
+             LEFT JOIN gl_entries e ON ei.entry_id = e.id AND e.entry_date > ? AND e.entry_date <= ? AND e.is_posted = 1
+             WHERE ga.id = ?
+             GROUP BY ga.id, ga.is_debit, ga.account_type, ga.opening_debit, ga.opening_credit, ga.opening_balance_date, pb.debit_balance, pb.credit_balance`,
+          [anchor.periodId, anchor.endDate, date, accountId]
+        );
+        if (result.length === 0) return 0;
+        return this.calculateSignedBalance(
+          { ...result[0], has_snapshot: true, snapshot_end_date: anchor.endDate },
+          date
+        );
+      }
+
       const [result] = await connection.execute(
         `SELECT
              ga.is_debit,

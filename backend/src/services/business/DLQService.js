@@ -545,3 +545,37 @@ class DLQService {
 }
 
 module.exports = DLQService;
+
+const runBomPostProcess = async ({ bomId, productId } = {}) => {
+  const BomExplosionService = require('../BomExplosionService');
+  let resolvedProductId = productId;
+  if (!resolvedProductId && bomId) {
+    const [rows] = await db.pool.query(
+      'SELECT product_id FROM bom_masters WHERE id = ? AND deleted_at IS NULL',
+      [bomId]
+    );
+    resolvedProductId = rows[0]?.product_id || null;
+  }
+  if (resolvedProductId) await BomExplosionService.updateHasSubBomFlag(resolvedProductId);
+  if (bomId) await BomExplosionService.invalidateCache(bomId);
+};
+
+DLQService.handlers.set('BOM:approvePostProcess', runBomPostProcess);
+DLQService.handlers.set('BOM:unapprovePostProcess', runBomPostProcess);
+DLQService.handlers.set('BOM:updatePostProcess', runBomPostProcess);
+DLQService.handlers.set('InventoryOutbound:asyncSideEffects', async ({ outboundId } = {}) => {
+  if (!outboundId) return;
+  const [rows] = await db.pool.query(
+    'SELECT id, outbound_no, status, reference_id, reference_type FROM inventory_outbound WHERE id = ? AND deleted_at IS NULL',
+    [outboundId]
+  );
+  if (rows[0]?.status === 'completed') {
+    const AsyncTaskService = require('./AsyncTaskService');
+    AsyncTaskService.createTraceabilityAsync('production_outbound', {
+      outbound_id: rows[0].id,
+      outbound_no: rows[0].outbound_no,
+      reference_type: rows[0].reference_type,
+      reference_id: rows[0].reference_id,
+    });
+  }
+});

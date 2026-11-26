@@ -34,7 +34,7 @@
         </el-form-item>
         <el-form-item label="产品">
           <el-select v-model="filters.productId" clearable filterable remote placeholder="搜索产品"
-                     :remote-method="searchProducts">
+                     :remote-method="debouncedSearchProducts">
             <el-option v-for="p in productOptions" :key="p.id" :label="`${p.code} - ${p.name}`" :value="p.id"></el-option>
           </el-select>
         </el-form-item>
@@ -255,7 +255,8 @@
 <script setup>
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
-import { ref, reactive, onMounted, computed, watch } from 'vue';
+import { ref, reactive, onMounted, onActivated, computed, watch } from 'vue';
+import { createDebouncedRemoteSearch } from '@/utils/debouncedSearch';
 import { ElMessage } from 'element-plus/es/components/message/index';
 import { Download } from '@element-plus/icons-vue';
 import { baseDataApi, financeApi } from '@/api';
@@ -349,6 +350,8 @@ const searchProducts = async (query) => {
   }
 };
 
+const debouncedSearchProducts = createDebouncedRemoteSearch(searchProducts);
+
 // 加载数据
 const loadData = () => {
   if (activeTab.value === 'detail') {
@@ -359,7 +362,9 @@ const loadData = () => {
 };
 
 // 加载明细
+let ledgerRequestSeq = 0;
 const loadLedger = async () => {
+  const requestSeq = ++ledgerRequestSeq;
   loading.value = true;
   try {
     const params = {
@@ -373,14 +378,16 @@ const loadLedger = async () => {
       params.endDate = dateRange.value[1];
     }
     const res = await financeApi.cost.getCostLedger(params);
+    if (requestSeq !== ledgerRequestSeq) return;
     const data = parseResponseData(res, {});
     ledgerList.value = data.list || [];
     pagination.total = Number(data.total) || 0;
   } catch (error) {
+    if (requestSeq !== ledgerRequestSeq) return;
     console.error('加载成本明细失败:', error);
     ElMessage.error('加载成本明细失败');
   } finally {
-    loading.value = false;
+    if (requestSeq === ledgerRequestSeq) loading.value = false;
   }
 };
 
@@ -515,9 +522,17 @@ const getStatusText = (status) => {
 };
 
 // 初始化
+let activatedOnce = false;
 onMounted(() => {
   loadCostCenterOptions();
   loadLedger();
+  activatedOnce = true;
+});
+
+onActivated(() => {
+  if (activatedOnce) {
+    loadData();
+  }
 });
 </script>
 

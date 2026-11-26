@@ -98,7 +98,7 @@
 <script setup>
 defineOptions({ name: 'WorkflowApprovals' })
 
-import { ref, computed, onBeforeUnmount, watch } from 'vue'
+import { ref, computed, onBeforeUnmount, onActivated, onDeactivated, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { showToast, showSuccessToast, showConfirmDialog } from 'vant'
 import { workflowApi } from '@/api/modules/workflow'
@@ -367,7 +367,11 @@ async function onWithdraw(row) {
 }
 
 /** 从通知 deep link 进入：?instanceId=&action=approve|reject */
+let isPageActive = true
+let activatedOnce = false
+
 async function handleDeepLinkQuery() {
+  if (!isPageActive || route.path !== '/workflow/approvals') return
   const version = ++deepLinkVersion
   const instanceId = route.query.instanceId || route.query.id
   if (!instanceId) { await fetchPage(true); return }
@@ -424,10 +428,33 @@ async function handleDeepLinkQuery() {
 }
 
 watch(() => [route.query.instanceId || route.query.id, route.query.action], (value, previous) => {
+  if (!isPageActive || route.path !== '/workflow/approvals') return
   if (!previous || value[0]) handleDeepLinkQuery()
 }, { immediate: true })
 watch(detailVis, visible => { if (!visible) detailVersion += 1 }, { flush: 'sync' })
-onBeforeUnmount(() => { listVersion += 1; detailVersion += 1; deepLinkVersion += 1 })
+onActivated(() => {
+  isPageActive = true
+  if (!activatedOnce) {
+    activatedOnce = true
+    return
+  }
+  fetchPage(true)
+  if (route.path === '/workflow/approvals' && (route.query.instanceId || route.query.id)) {
+    handleDeepLinkQuery()
+  }
+})
+onDeactivated(() => {
+  isPageActive = false
+  listVersion += 1
+  detailVersion += 1
+  deepLinkVersion += 1
+})
+onBeforeUnmount(() => {
+  isPageActive = false
+  listVersion += 1
+  detailVersion += 1
+  deepLinkVersion += 1
+})
 </script>
 
 <style scoped>

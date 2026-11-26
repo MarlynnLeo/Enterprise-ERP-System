@@ -56,12 +56,13 @@
             range-separator="至"
             start-placeholder="开始日期"
             end-placeholder="结束日期"
+            value-format="YYYY-MM-DD"
             @change="() => handleSearch(true)"
           />
         </el-form-item>
       </template>
       <template #actions>
-        <el-dropdown class="ml-sm">
+        <el-dropdown v-permission="'sales:packing:view'" class="ml-sm">
           <el-button type="primary">
             更多操作<el-icon class="el-icon--right"><ArrowDown /></el-icon>
           </el-button>
@@ -643,7 +644,7 @@ import { getApiErrorMessage } from '@/utils/errorHandler';
 import { handleTableRowView } from '@/utils/tableRowView';
 import { formatLocalDate } from '@/utils/format';
 //
-import { ref, reactive, onMounted, onUnmounted, onDeactivated, watch, computed, toRefs } from 'vue';
+import { ref, reactive, onMounted, onActivated, onUnmounted, onDeactivated, watch, computed, toRefs } from 'vue';
 import { useRouter } from 'vue-router';
 import { usePaginatedFetching, useFormSubmit } from '@/composables/useDataFetching';
 import { usePageRequestScope } from '@/composables/usePageRequestScope';
@@ -807,7 +808,15 @@ const rules = {
   salesOrderNo: [{ required: true, message: '请输入销售订单号', trigger: 'blur' }],
   packingDate: [{ required: true, message: '请选择装箱日期', trigger: 'change' }],
 };
+let packingActivatedOnce = false;
 onMounted(() => {
+  void fetchData();
+});
+onActivated(() => {
+  if (!packingActivatedOnce) {
+    packingActivatedOnce = true;
+    return;
+  }
   void fetchData();
 });
 const searchPackingLists = (isCurrent) => {
@@ -842,7 +851,7 @@ const handleSearch = (immediate = false) => {
 // 获取客户选项
 const fetchCustomers = async () => {
   try {
-    const response = await baseDataApi.getCustomers({ pageSize: 50, status: 'active' });
+    const response = await baseDataApi.getCustomers({ pageSize: 200, status: 'active' });
     const dataArray = parseListData(response, { enableLog: false });
     customerOptions.value = dataArray.filter(
       (item) => item && item.id !== undefined && item.id !== null && item.name
@@ -855,7 +864,7 @@ const fetchCustomers = async () => {
 // 获取销售订单选项
 const fetchSalesOrders = async () => {
   try {
-    const response = await salesApi.getOrders({ pageSize: 50 });
+    const response = await salesApi.getOrders({ pageSize: 200, allYears: true }, { headers: { 'X-Data-Year': 'all' } });
     const dataArray = parseListData(response, { enableLog: false });
     // 过滤掉无效的数据
     salesOrderOptions.value = dataArray.filter(
@@ -929,7 +938,7 @@ const fetchProducts = async () => {
 // 获取单位选项
 const fetchUnits = async () => {
   try {
-    const response = await baseDataApi.getUnits({ pageSize: 50, status: 1 });
+    const response = await baseDataApi.getUnits({ pageSize: 200, status: 1 });
     const dataArray = parseListData(response, { enableLog: false });
     unitOptions.value = dataArray.filter(
       (item) => item && item.id !== undefined && item.id !== null && item.name
@@ -1412,7 +1421,8 @@ const searchSalesOrderByNo = async () => {
     const response = await salesApi.getOrders({
       search: salesOrderNo,
       pageSize: 20,
-    });
+      allYears: true,
+    }, { headers: { 'X-Data-Year': 'all' } });
     const salesOrders = parseListData(response, { enableLog: false });
     const salesOrder = salesOrders.find((s) => s.orderNo === salesOrderNo);
     if (salesOrder) {

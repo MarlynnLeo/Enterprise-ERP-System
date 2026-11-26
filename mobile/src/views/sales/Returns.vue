@@ -146,7 +146,7 @@
 
 <script setup>
   defineOptions({ name: 'SalesReturns' })
-  import { computed, ref } from 'vue'
+  import { computed, ref, onActivated } from 'vue'
   import DataYearPicker from '@/components/common/DataYearPicker.vue'
   import { useRouter } from 'vue-router'
   import {
@@ -207,6 +207,15 @@
       status: statusTabs[activeTab.value].value || undefined
     })
   }
+
+  let activatedOnce = false
+  onActivated(() => {
+    if (!activatedOnce) {
+      activatedOnce = true
+      return
+    }
+    reloadData()
+  })
 
   // 搜索
   const onSearch = (val) => {

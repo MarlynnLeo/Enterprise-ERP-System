@@ -1462,7 +1462,7 @@ const assetsController = {
         return ResponseHandler.error(res, '无效的资产ID', 'VALIDATION_ERROR', 400);
       }
 
-      const splitData = req.body;
+      const splitData = mapKeysToSnake(req.body || {});
       const validationError = validateRequiredFields(splitData, ['split_cost'], {
         split_cost: '拆分金额',
       });

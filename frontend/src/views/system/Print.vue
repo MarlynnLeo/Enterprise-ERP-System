@@ -291,7 +291,14 @@
               审核日期使用 <code v-text="'{{approval_date}}'"></code>；未审核时留空。
             </p>
             <div v-if="currentTemplate.template_type === 'sales_outbound'">
-              <p class="template-tip">销售出库单模板 - 可用变量: \{\{outbound_no\}\}, \{\{order_no\}\}, \{\{customer_name\}\}, \{\{delivery_date\}\}, \{\{#each items\}\}...\{\{/each\}\} 等</p>
+              <p class="template-tip">
+                销售出库单模板 - 可用变量:
+                <code v-text="'{{outbound_no}}'"></code>,
+                <code v-text="'{{order_no}}'"></code>,
+                <code v-text="'{{customer_name}}'"></code>,
+                <code v-text="'{{delivery_date}}'"></code>,
+                <code v-text="'{{#each items}}...{{/each}}'"></code> 等
+              </p>
               <el-input
                 v-model="currentTemplate.content"
                 type="textarea"
@@ -491,6 +498,44 @@ const editMode = ref('visual')
 const visualContent = ref('')
 const previewHtml = ref('')
 const visualEditor = ref(null)
+const preservedStyleWrapper = ref({ prefix: '', suffix: '' })
+
+const hasRichTemplateMarkup = (html = '') => /<(?:style|html|head|body)\b|<!doctype/i.test(String(html))
+const splitTemplateForVisual = (html = '') => {
+  const raw = String(html || '')
+  const styleBlocks = raw.match(/<style\b[^>]*>[\s\S]*?<\/style>/gi) || []
+  const bodyMatch = raw.match(/<body\b[^>]*>([\s\S]*?)<\/body>/i)
+  const bodyContent = (bodyMatch ? bodyMatch[1] : raw).replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '')
+  if (!bodyMatch && styleBlocks.length === 0) {
+    return { prefix: '', suffix: '', visualBody: raw }
+  }
+  if (bodyMatch) {
+    const bodyIndex = raw.search(/<body\b[^>]*>/i)
+    const openTagEnd = bodyIndex + bodyMatch[0].indexOf('>') + 1
+    const closeTagIndex = raw.lastIndexOf(bodyMatch[1]) + bodyMatch[1].length
+    return {
+      prefix: raw.slice(0, openTagEnd),
+      suffix: raw.slice(closeTagIndex),
+      visualBody: bodyContent
+    }
+  }
+  return {
+    prefix: styleBlocks.join('\n'),
+    suffix: '',
+    visualBody: bodyContent
+  }
+}
+
+watch(editMode, (mode) => {
+  if (mode === 'visual' && templateDialogVisible.value) {
+    const split = splitTemplateForVisual(currentTemplate.content || '')
+    preservedStyleWrapper.value = { prefix: split.prefix, suffix: split.suffix }
+    visualContent.value = split.visualBody
+    if (split.prefix || split.suffix) {
+      ElMessage.info('当前模板包含样式表或完整文档结构，已锁定样式区，建议在代码编辑模式修改完整排版')
+    }
+  }
+})
 
 // v-html 内容统一清洗后再渲染
 const sanitizedVisualContent = computed(() => sanitizeHtml(visualContent.value))
@@ -634,9 +679,11 @@ const openTemplateDialog = (row) => {
     })
   }
 
-  // 重置编辑模式
-  editMode.value = 'visual'
-  visualContent.value = currentTemplate.content || ''
+  // 包含 <style> 或完整 HTML 文档结构时默认使用代码模式，防止可视化清洗丢失样式
+  const split = splitTemplateForVisual(currentTemplate.content || '')
+  preservedStyleWrapper.value = { prefix: split.prefix, suffix: split.suffix }
+  editMode.value = hasRichTemplateMarkup(currentTemplate.content) ? 'code' : 'visual'
+  visualContent.value = split.visualBody
   updatePreview()
 
   templateDialogVisible.value = true
@@ -746,8 +793,10 @@ const loadDefaultSalesOutboundTemplate = async () => {
       currentTemplate.name = template.name || '销售出库单默认模板'
     }
     currentTemplate.content = content
-    visualContent.value = content
-    if (visualEditor.value) visualEditor.value.innerHTML = sanitizeHtml(content)
+    const split = splitTemplateForVisual(content)
+    preservedStyleWrapper.value = { prefix: split.prefix, suffix: split.suffix }
+    visualContent.value = split.visualBody
+    if (visualEditor.value) visualEditor.value.innerHTML = sanitizeHtml(split.visualBody)
     updatePreview()
     ElMessage.success('已加载默认销售出库模板')
   } catch (error) {
@@ -759,8 +808,9 @@ const loadDefaultSalesOutboundTemplate = async () => {
 // 可视化编辑器方法
 const onVisualEditorInput = () => {
   if (visualEditor.value) {
-    const content = sanitizeHtml(visualEditor.value.innerHTML)
-    currentTemplate.content = content
+    const sanitizedBody = sanitizeHtml(visualEditor.value.innerHTML)
+    const { prefix, suffix } = preservedStyleWrapper.value
+    currentTemplate.content = prefix || suffix ? `${prefix}${sanitizedBody}${suffix}` : sanitizedBody
     updatePreview()
   }
 }

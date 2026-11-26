@@ -67,6 +67,12 @@ module.exports = {
         params.push(safeFilters.account_type);
       }
 
+      if (safeFilters.keyword) {
+        whereClause += ' AND (account_code LIKE ? OR account_name LIKE ?)';
+        const kw = `%${safeFilters.keyword}%`;
+        params.push(kw, kw);
+      }
+
       const countQuery = `SELECT COUNT(*) as total FROM gl_accounts ${whereClause}`;
       const [countResult] = await db.pool.query(countQuery, params);
       const total = countResult[0].total;

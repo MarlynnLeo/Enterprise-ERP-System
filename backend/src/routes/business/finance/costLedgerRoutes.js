@@ -79,10 +79,12 @@ router.get('/summary/:dimension', requirePermission('finance:cost:view'), async 
  */
 router.get('/trend', requirePermission('finance:cost:view'), async (req, res) => {
   try {
-    const { period, count } = req.query;
+    const { period, count, startDate, endDate } = req.query;
     const data = await CostLedgerService.getCostTrend({
       period: period || 'month',
       count: parseInt(count) || 12,
+      startDate,
+      endDate,
     });
     ResponseHandler.success(res, data);
   } catch (error) {

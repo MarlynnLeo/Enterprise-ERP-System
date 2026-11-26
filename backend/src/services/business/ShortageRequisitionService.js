@@ -16,6 +16,7 @@ const {
   getPendingRequisitionQtyByMaterial,
   splitByCoverage,
 } = require('./PendingPurchaseCoverageService');
+const { currentDateString } = require('../../utils/dateUtils');
 
 /**
  * @param {object} connection mysql connection (in transaction)
@@ -232,7 +233,7 @@ async function createRequisitionFromOutboundShortage(connection, opts = {}) {
   }
 
   const requisitionNo = await CodeGenerators.generatePurchaseRequisitionCode(connection);
-  const requestDate = new Date().toISOString().slice(0, 10);
+  const requestDate = currentDateString();
   const remarks = `出库缺料自动请购 ${outboundNo || outboundId}（${lines.length} 项物料）`;
 
   // created_by：仅用稳定身份（user id / username），禁止 real_name 反查

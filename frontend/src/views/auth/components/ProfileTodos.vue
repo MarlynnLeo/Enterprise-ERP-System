@@ -829,60 +829,70 @@ const batchActions = [
 }
 
 .todo-summary-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
-  margin-bottom: 16px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 0;
+  margin-bottom: 12px;
+  border: 1px solid var(--color-border-base, var(--el-border-color-lighter));
+  border-radius: var(--radius-lg, 12px);
+  background: var(--color-bg-base, var(--el-bg-color));
+  overflow: hidden;
 }
 
 .summary-card {
+  flex: 1 1 152px;
   min-width: 0;
+  min-height: 48px;
   display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 14px;
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 10px;
-  background: var(--el-fill-color-extra-light);
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 12px 16px;
+  border: 0;
+  border-right: 1px solid var(--color-border-light, var(--el-border-color-lighter));
+  border-radius: 0;
+  background: var(--color-bg-base, var(--el-bg-color));
+  transition: background-color var(--transition-fast, 0.15s);
+}
+
+.summary-card:last-child {
+  border-right: 0;
+}
+
+.summary-card:hover {
+  background: var(--color-bg-light, var(--color-bg-hover));
+}
+
+.summary-card > div {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+  min-width: 0;
 }
 
 .summary-card strong {
-  display: block;
-  color: var(--el-text-color-primary);
-  font-size: 22px;
-  line-height: 1.1;
+  order: 2;
+  display: inline-flex;
+  color: var(--color-text-primary, var(--el-text-color-primary));
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums lining-nums;
+  font-size: var(--font-size-xl, 18px);
+  font-weight: 600;
+  line-height: 1.4;
 }
 
 .summary-card span {
-  color: var(--el-text-color-secondary);
-  font-size: 12px;
+  order: 1;
+  color: var(--color-text-secondary, var(--el-text-color-secondary));
+  font-size: var(--font-size-xs, 12px);
+  line-height: 1.5;
 }
 
 .summary-icon {
-  width: 40px;
-  height: 40px;
-  flex: 0 0 40px;
-  font-size: 20px;
-}
-
-.summary-icon--primary {
-  color: var(--color-on-primary, var(--el-color-white));
-  background: var(--el-color-primary);
-}
-
-.summary-icon--success {
-  color: var(--color-on-success, var(--el-color-white));
-  background: var(--el-color-success);
-}
-
-.summary-icon--warning {
-  color: var(--color-on-warning, var(--el-color-white));
-  background: var(--el-color-warning);
-}
-
-.summary-icon--danger {
-  color: var(--color-on-danger, var(--el-color-white));
-  background: var(--el-color-danger);
+  display: none;
 }
 
 .todo-toolbar {
@@ -1087,10 +1097,6 @@ const batchActions = [
 }
 
 @media (max-width: 1200px) {
-  .todo-summary-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
   .todo-toolbar {
     align-items: flex-start;
     flex-direction: column;
@@ -1117,8 +1123,8 @@ const batchActions = [
     width: 100%;
   }
 
-  .todo-summary-grid {
-    grid-template-columns: 1fr;
+  .summary-card {
+    flex-basis: 130px;
   }
 
   .status-tabs,

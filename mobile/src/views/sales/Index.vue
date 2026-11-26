@@ -20,7 +20,7 @@
 </template>
 
 <script setup>
-  import { ref, computed, onMounted } from 'vue'
+  import { ref, computed, onMounted, onActivated } from 'vue'
   import { useRouter } from 'vue-router'
 
   import ModuleIndexPage from '@/components/common/ModuleIndexPage.vue'
@@ -33,6 +33,7 @@
   // ---- 统计数据 ----
   const statistics = ref({
     totalOrders: 0,
+    totalSales: 0,
     totalAmount: 0,
     pendingOrders: 0,
     completedOrders: 0
@@ -55,7 +56,7 @@
     },
     {
       label: '销售金额',
-      value: formatAmount(statistics.value.totalAmount),
+      value: formatAmount(statistics.value.totalSales ?? statistics.value.totalAmount),
       icon: 'cash',
       color: 'bg-green'
     },
@@ -181,7 +182,15 @@
     }
   }
 
+  let activatedOnce = false
   onMounted(() => {
+    loadStatistics()
+  })
+  onActivated(() => {
+    if (!activatedOnce) {
+      activatedOnce = true
+      return
+    }
     loadStatistics()
   })
 </script>

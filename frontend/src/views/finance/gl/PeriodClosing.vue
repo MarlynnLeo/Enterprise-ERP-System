@@ -50,7 +50,7 @@
               v-for="entry in wizardsStatus.fx.entries"
               :key="entry.id"
               type="primary"
-              :underline="false"
+              underline="never"
               @click="openVoucherDetail(entry)"
             >
               {{ entry.voucherDisplay }}
@@ -89,7 +89,7 @@
               v-for="entry in wizardsStatus.vat.entries"
               :key="entry.id"
               type="primary"
-              :underline="false"
+              underline="never"
               @click="openVoucherDetail(entry)"
             >
               {{ entry.voucherDisplay }}
@@ -128,7 +128,7 @@
               v-for="entry in wizardsStatus.badDebt.entries"
               :key="entry.id"
               type="primary"
-              :underline="false"
+              underline="never"
               @click="openVoucherDetail(entry)"
             >
               {{ entry.voucherDisplay }}
@@ -372,7 +372,7 @@
             <el-button
               v-if="isYearEndPeriodClosed"
               type="warning"
-              @click="router.push('/finance/settings')"
+              @click="router.push({ path: '/finance/settings', query: { tab: 'automation' } })"
             >
               前往年度结转
             </el-button>
@@ -420,7 +420,7 @@
             <el-link
               v-if="row.entryId || row.id"
               type="primary"
-              :underline="false"
+              underline="never"
               @click.stop="openVoucherDetail(row)"
               title="穿透查看损益结转记账凭证"
             >

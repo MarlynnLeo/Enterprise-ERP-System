@@ -19,15 +19,20 @@ class EquipmentMonitoringService extends BaseService {
    * 获取设备列表
    */
   async getEquipmentList(filters = {}) {
-    const { status, location, equipment_type, page = 1, pageSize = 20 } = filters;
+    const { status, location, equipment_type, keyword, page = 1, pageSize = 20 } = filters;
 
     const conditions = {};
     if (status) conditions.status = normalizeEquipmentStatus(status);
     if (location) conditions.location = location;
-    if (equipment_type) conditions.model = equipment_type;
+    // 表结构无 equipment_type 列；仅当传入精确型号过滤参数且非虚拟分类枚举时按 model 匹配
+    if (equipment_type && !['production', 'testing', 'packaging', 'transport', 'auxiliary'].includes(equipment_type)) {
+      conditions.model = equipment_type;
+    }
 
+    const search = keyword ? { fields: ['code', 'name', 'model', 'manufacturer', 'location'], value: keyword } : undefined;
     return await this.findList({
       conditions,
+      search,
       page,
       pageSize,
       sort: 'created_at',
@@ -167,8 +172,9 @@ class EquipmentMonitoringService extends BaseService {
   /**
    * 记录设备数据
    */
-  async recordEquipmentData(equipmentId, parameterCode, value, textValue = null) {
+  async recordEquipmentData(equipmentId, parameterCode, value = null, textValue = null) {
     const connection = await this.getConnection();
+    const normalizedValue = value === undefined ? null : value;
 
     try {
       // 获取参数配置
@@ -178,7 +184,9 @@ class EquipmentMonitoringService extends BaseService {
       );
 
       if (parameterRows.length === 0) {
-        throw new Error(`参数 ${parameterCode} 不存在`);
+        const err = new Error(`参数 ${parameterCode} 不存在`);
+        err.statusCode = 404;
+        throw err;
       }
 
       const parameter = parameterRows[0];
@@ -188,29 +196,38 @@ class EquipmentMonitoringService extends BaseService {
       if (
         parameter.parameter_type !== 'boolean' &&
         parameter.parameter_type !== 'string' &&
-        value !== null
+        normalizedValue !== null
       ) {
-        const numValue = parseFloat(value);
-        if (parameter.alarm_min !== null && numValue < parameter.alarm_min) {
-          status = 'alarm';
-        } else if (parameter.alarm_max !== null && numValue > parameter.alarm_max) {
-          status = 'alarm';
-        } else if (parameter.warning_min !== null && numValue < parameter.warning_min) {
-          status = 'warning';
-        } else if (parameter.warning_max !== null && numValue > parameter.warning_max) {
-          status = 'warning';
+        const numValue = parseFloat(normalizedValue);
+        if (!Number.isNaN(numValue)) {
+          if (parameter.alarm_min !== null && numValue < Number(parameter.alarm_min)) {
+            status = 'alarm';
+          } else if (parameter.alarm_max !== null && numValue > Number(parameter.alarm_max)) {
+            status = 'alarm';
+          } else if (parameter.warning_min !== null && numValue < Number(parameter.warning_min)) {
+            status = 'warning';
+          } else if (parameter.warning_max !== null && numValue > Number(parameter.warning_max)) {
+            status = 'warning';
+          }
         }
       }
 
       // 记录数据
       await connection.execute(
         'INSERT INTO equipment_data (equipment_id, parameter_id, value, text_value, status) VALUES (?, ?, ?, ?, ?)',
-        [equipmentId, parameter.id, value, textValue, status]
+        [equipmentId, parameter.id, normalizedValue, textValue ?? null, status]
       );
 
-      // 如果是报警状态，创建报警记录
+      // 如果是报警状态，复用当前连接创建报警记录避免连接池嵌套借用死锁
       if (status === 'alarm' || status === 'warning') {
-        await this.createAlarm(equipmentId, parameter.id, status, value, parameter);
+        await this.createAlarm(
+          equipmentId,
+          parameter.id,
+          status,
+          normalizedValue,
+          parameter,
+          connection
+        );
       }
 
       // 更新实时数据缓存
@@ -218,8 +235,8 @@ class EquipmentMonitoringService extends BaseService {
       await cacheService.set(
         cacheKey,
         {
-          value,
-          textValue,
+          value: normalizedValue,
+          textValue: textValue ?? null,
           status,
           timestamp: new Date(),
         },
@@ -235,8 +252,15 @@ class EquipmentMonitoringService extends BaseService {
   /**
    * 创建报警记录
    */
-  async createAlarm(equipmentId, parameterId, alarmLevel, currentValue, parameter) {
-    const connection = await this.getConnection();
+  async createAlarm(
+    equipmentId,
+    parameterId,
+    alarmLevel,
+    currentValue,
+    parameter,
+    externalConnection = null
+  ) {
+    const connection = externalConnection || (await this.getConnection());
 
     try {
       // 检查是否已有相同的活跃报警
@@ -250,6 +274,11 @@ class EquipmentMonitoringService extends BaseService {
       }
 
       const alarmMessage = `${parameter.parameter_name} ${alarmLevel === 'alarm' ? '报警' : '警告'}: 当前值 ${currentValue}${parameter.unit || ''}`;
+      const numericVal = Number(currentValue);
+      const upper = alarmLevel === 'alarm' ? parameter.alarm_max : parameter.warning_max;
+      const lower = alarmLevel === 'alarm' ? parameter.alarm_min : parameter.warning_min;
+      const thresholdValue =
+        upper !== null && upper !== undefined && numericVal > Number(upper) ? upper : lower;
 
       await connection.execute(
         `
@@ -262,18 +291,16 @@ class EquipmentMonitoringService extends BaseService {
           parameterId,
           alarmLevel,
           alarmMessage,
-          currentValue,
-          alarmLevel === 'alarm'
-            ? currentValue > parameter.alarm_max
-              ? parameter.alarm_max
-              : parameter.alarm_min
-            : currentValue > parameter.warning_max
-              ? parameter.warning_max
-              : parameter.warning_min,
+          currentValue ?? null,
+          thresholdValue ?? null,
         ]
       );
+      await cacheService.delete(`equipment_detail_${equipmentId}`);
+      await cacheService.delete('equipment_statistics');
     } finally {
-      connection.release();
+      if (!externalConnection) {
+        connection.release();
+      }
     }
   }
 
@@ -347,15 +374,33 @@ class EquipmentMonitoringService extends BaseService {
   /**
    * 确认报警
    */
-  async acknowledgeAlarm(alarmId, userId) {
+  async acknowledgeAlarm(alarmId, userId, note = '') {
     const connection = await this.getConnection();
 
     try {
+      const [alarmRows] = await connection.execute(
+        'SELECT equipment_id FROM equipment_alarms WHERE id = ? LIMIT 1',
+        [alarmId]
+      );
+      const trimmedNote = typeof note === 'string' ? note.trim() : '';
       await connection.execute(
-        'UPDATE equipment_alarms SET status = "acknowledged", acknowledged_at = NOW(), acknowledged_by = ? WHERE id = ?',
-        [userId, alarmId]
+        `UPDATE equipment_alarms
+         SET status = "acknowledged",
+             acknowledged_at = NOW(),
+             acknowledged_by = ?,
+             resolution_note = CASE
+               WHEN ? <> '' AND (resolution_note IS NULL OR resolution_note = '') THEN ?
+               ELSE resolution_note
+             END
+         WHERE id = ?`,
+        [userId, trimmedNote, `[确认备注] ${trimmedNote}`, alarmId]
       );
 
+      if (alarmRows[0]?.equipment_id) {
+        await cacheService.delete(`equipment_detail_${alarmRows[0].equipment_id}`);
+      }
+      await cacheService.delete('equipment_statistics');
+      await cacheService.delPattern('http:*monitoring*');
       return { success: true };
     } finally {
       connection.release();
@@ -369,11 +414,20 @@ class EquipmentMonitoringService extends BaseService {
     const connection = await this.getConnection();
 
     try {
+      const [alarmRows] = await connection.execute(
+        'SELECT equipment_id FROM equipment_alarms WHERE id = ? LIMIT 1',
+        [alarmId]
+      );
       await connection.execute(
         'UPDATE equipment_alarms SET status = "resolved", resolved_at = NOW(), resolved_by = ?, resolution_note = ? WHERE id = ?',
         [userId, resolutionNote, alarmId]
       );
 
+      if (alarmRows[0]?.equipment_id) {
+        await cacheService.delete(`equipment_detail_${alarmRows[0].equipment_id}`);
+      }
+      await cacheService.delete('equipment_statistics');
+      await cacheService.delPattern('http:*monitoring*');
       return { success: true };
     } finally {
       connection.release();
@@ -426,6 +480,7 @@ class EquipmentMonitoringService extends BaseService {
       await cacheService.delete(`equipment_detail_${equipmentId}`);
       await cacheService.deleteByPrefix(`equipment_realtime_${equipmentId}_`);
       await cacheService.delete('equipment_statistics');
+      await cacheService.delPattern('http:*monitoring*');
 
       return { success: true, previousStatus, newStatus };
     } catch (error) {

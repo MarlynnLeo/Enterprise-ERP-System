@@ -28,6 +28,7 @@ const {
 const ScopeGuard = require('../../../../authorization/ScopeGuard');
 const { createHash } = require('crypto');
 const Precision = require('../../../../utils/precision');
+const { currentDateString, toLocalDateString } = require('../../../../utils/dateUtils');
 
 const fetchBomItemsForOutbound = async (connection, outboundId, referenceType, referenceId) => {
   try {
@@ -597,7 +598,7 @@ const batchOutbound = async (req, res) => {
     }
 
     // ===== 年度结存校验 =====
-    const dateToCheck = outbound_date || new Date().toISOString().split('T')[0];
+    const dateToCheck = outbound_date ? toLocalDateString(outbound_date) : currentDateString();
     const PeriodValidationService = require('../../../../services/business/PeriodValidationService');
     const inventoryCheck = await PeriodValidationService.validateInventoryTransaction(dateToCheck);
     if (!inventoryCheck.allowed) {
@@ -707,17 +708,9 @@ const batchOutbound = async (req, res) => {
     const outboundNo = await CodeGenerators.generateInventoryOutboundCode(connection);
 
     // 4. 格式化出库日期
-    let formattedOutboundDate;
-    if (outbound_date) {
-      // 如果是ISO格式的日期字符串，提取日期部分
-      if (typeof outbound_date === 'string' && outbound_date.includes('T')) {
-        formattedOutboundDate = outbound_date.split('T')[0];
-      } else {
-        formattedOutboundDate = outbound_date;
-      }
-    } else {
-      formattedOutboundDate = new Date().toISOString().split('T')[0];
-    }
+    const formattedOutboundDate = outbound_date
+      ? toLocalDateString(outbound_date)
+      : currentDateString();
 
     // 5. 创建出库单
     const createdBy = req.user?.id || req.user?.userId || null;

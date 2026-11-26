@@ -95,27 +95,27 @@
         <div class="efficiency-card">
           <div class="efficiency-item">
             <div class="efficiency-label">
-              <span class="label-text">设备利用率</span>
-              <span class="label-value">{{ efficiency.equipmentUtilization }}%</span>
+              <span class="label-text">任务完成率</span>
+              <span class="label-value">{{ efficiency.taskCompletionRate }}%</span>
             </div>
             <div class="progress-bar">
-              <div class="progress-fill" :style="{ width: efficiency.equipmentUtilization + '%' }"></div>
+              <div class="progress-fill" :style="{ width: efficiency.taskCompletionRate + '%' }"></div>
             </div>
           </div>
 
           <div class="efficiency-item">
             <div class="efficiency-label">
-              <span class="label-text">人员利用率</span>
-              <span class="label-value">{{ efficiency.personnelUtilization }}%</span>
+              <span class="label-text">工序完成率</span>
+              <span class="label-value">{{ efficiency.processCompletionRate }}%</span>
             </div>
             <div class="progress-bar">
-              <div class="progress-fill" :style="{ width: efficiency.personnelUtilization + '%' }"></div>
+              <div class="progress-fill" :style="{ width: efficiency.processCompletionRate + '%' }"></div>
             </div>
           </div>
 
           <div class="efficiency-item">
             <div class="efficiency-label">
-              <span class="label-text">合格率</span>
+              <span class="label-text">产品合格率</span>
               <span class="label-value">{{ efficiency.qualificationRate }}%</span>
             </div>
             <div class="progress-bar">
@@ -125,11 +125,11 @@
 
           <div class="efficiency-item">
             <div class="efficiency-label">
-              <span class="label-text">准时交付率</span>
-              <span class="label-value">{{ efficiency.onTimeDeliveryRate }}%</span>
+              <span class="label-text">计划完成率</span>
+              <span class="label-value">{{ efficiency.planCompletionRate }}%</span>
             </div>
             <div class="progress-bar">
-              <div class="progress-fill" :style="{ width: efficiency.onTimeDeliveryRate + '%' }"></div>
+              <div class="progress-fill" :style="{ width: efficiency.planCompletionRate + '%' }"></div>
             </div>
           </div>
         </div>
@@ -164,7 +164,7 @@
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, onActivated } from 'vue'
 import { useRouter } from 'vue-router'
 import Icon from '@/components/icons/index.vue'
 import { showToast } from 'vant'
@@ -184,10 +184,10 @@ const todayStats = ref({
 })
 
 const efficiency = ref({
-  equipmentUtilization: 0,
-  personnelUtilization: 0,
+  taskCompletionRate: 0,
+  processCompletionRate: 0,
   qualificationRate: 0,
-  onTimeDeliveryRate: 0
+  planCompletionRate: 0
 })
 
 const realtimeTasks = ref([])
@@ -195,13 +195,18 @@ const realtimeTasks = ref([])
 const getResponseData = (response) => response?.data || response || {}
 
 const toTaskCard = (task) => {
-  const totalQuantity = Number(task.plannedQuantity || task.totalQuantity || 0)
-  const completedQuantity = Number(task.completedQuantity || 0)
-  const progress = totalQuantity > 0 ? Math.min(Math.round((completedQuantity / totalQuantity) * 100), 100) : 0
+  const totalQuantity = Number(task.quantity ?? task.plannedQuantity ?? task.totalQuantity ?? 0)
+  const completedQuantity = Number(task.completedQuantity ?? 0)
+  const progress =
+    task.progress !== undefined && task.progress !== null
+      ? Math.min(Math.round(Number(task.progress) || 0), 100)
+      : totalQuantity > 0
+        ? Math.min(Math.round((completedQuantity / totalQuantity) * 100), 100)
+        : 0
 
   return {
     id: task.id,
-    code: task.taskNo || task.taskCode || '-',
+    code: task.code || task.taskCode || task.taskNo || '-',
     productName: task.productName || task.materialName || '-',
     totalQuantity,
     completedQuantity,
@@ -219,26 +224,43 @@ const loadDashboardData = async () => {
 
   if (statsRes.status === 'fulfilled') {
     const stats = getResponseData(statsRes.value)
-    const totalTasks = Number(stats.totalTasks || 0)
-    const completedTasks = Number(stats.completedTasks || 0)
-    const inProgressTasks = Number(stats.inProgressTasks || 0)
+    const taskStats = stats.tasks || {}
+    const prodStats = stats.production || {}
+    const totalTasks = Number(taskStats.total ?? stats.totalTasks ?? 0)
+    const completedTasks = Number(taskStats.completed ?? stats.completedTasks ?? 0)
+    const inProgressTasks = Number(taskStats.inProgress ?? stats.inProgressTasks ?? 0)
+    const pendingTasks = Number(taskStats.pending ?? stats.newTasks ?? stats.pendingTasks ?? 0)
 
     todayStats.value = {
       totalTasks,
-      newTasks: Number(stats.newTasks || stats.pendingTasks || 0),
+      newTasks: pendingTasks,
       completedTasks,
       completionRate: totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0,
       inProgressTasks,
       inProgressRate: totalTasks > 0 ? Math.round((inProgressTasks / totalTasks) * 100) : 0,
-      totalOutput: Number(stats.totalOutput || stats.completedQuantity || 0),
+      totalOutput: Number(prodStats.totalQuantity ?? stats.totalOutput ?? stats.completedQuantity ?? 0),
       outputUnit: stats.outputUnit || '件'
     }
 
+    const planStats = stats.plans || {}
+    const processStats = stats.processes || {}
+    const planTotal = Number(planStats.total ?? 0)
+    const planCompleted = Number(planStats.completed ?? 0)
+    const processTotal = Number(processStats.total ?? 0)
+    const processCompleted = Number(processStats.completed ?? 0)
+    const parsedProcessRate = Number.parseFloat(String(processStats.rate ?? ''))
+    const processCompletionRate =
+      processTotal > 0
+        ? Math.round((processCompleted / processTotal) * 100)
+        : Number.isFinite(parsedProcessRate)
+          ? Math.round(parsedProcessRate)
+          : 0
+
     efficiency.value = {
-      equipmentUtilization: Number(stats.equipmentUtilization || 0),
-      personnelUtilization: Number(stats.personnelUtilization || 0),
-      qualificationRate: Number(stats.qualificationRate || 0),
-      onTimeDeliveryRate: Number(stats.onTimeDeliveryRate || 0)
+      taskCompletionRate: todayStats.value.completionRate,
+      processCompletionRate,
+      qualificationRate: Number(prodStats.qualityRate ?? stats.qualificationRate ?? 0),
+      planCompletionRate: planTotal > 0 ? Math.round((planCompleted / planTotal) * 100) : 0
     }
   }
 
@@ -266,7 +288,10 @@ const refreshData = async () => {
 const getStatusClass = (status) => {
   const statusMap = {
     pending: 'status-pending',
+    allocated: 'status-pending',
     in_progress: 'status-progress',
+    inspection: 'status-progress',
+    warehousing: 'status-progress',
     completed: 'status-completed'
   }
   return statusMap[status] || 'status-pending'
@@ -275,15 +300,28 @@ const getStatusClass = (status) => {
 const getStatusText = (status) => {
   const statusMap = {
     pending: '待开始',
+    allocated: '已排产',
     in_progress: '进行中',
+    inspection: '待检验',
+    warehousing: '待入库',
     completed: '已完成'
   }
   return statusMap[status] || '未知'
 }
 
+let activatedOnce = false
 onMounted(() => {
   loadDashboardData().catch((error) => {
     console.error('加载生产看板失败:', error)
+  })
+})
+onActivated(() => {
+  if (!activatedOnce) {
+    activatedOnce = true
+    return
+  }
+  loadDashboardData().catch((error) => {
+    console.error('刷新生产看板失败:', error)
   })
 })
 </script>

@@ -211,22 +211,46 @@
   background-color: color-mix(in srgb, var(--color-primary) 8%, transparent) !important;
 }
 
-/* ========== 标签尺寸；形状与语义色在下方 .el-tag 区块统一定义 ========== */
-[data-theme] .el-tag--small {
-  height: 20px;
-  line-height: 18px;
-  padding: 0 8px;
-  font-size: var(--font-size-xs, var(--font-size-base));
-}
-
-/* ========== 按钮（纯色表面，语义状态走 token） ========== */
+/* ========== 按钮（纯色表面，语义状态走 token，尺寸随字号缩放） ========== */
 [data-theme] .el-button {
+  --el-button-size: var(--el-component-size);
+  font-size: var(--font-size-sm, 13px);
+  font-weight: 500;
   border-radius: var(--radius-sm, 6px) !important;
   box-shadow: none;
   transition:
     background-color 0.15s var(--transition-timing, cubic-bezier(0.22, 1, 0.36, 1)),
     border-color 0.15s var(--transition-timing, cubic-bezier(0.22, 1, 0.36, 1)),
     color 0.15s var(--transition-timing, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+:root[data-theme] .el-button:not(.is-link) {
+  height: var(--el-button-size);
+  padding: 0 14px;
+}
+
+:root[data-theme] .el-button--small {
+  --el-button-size: var(--el-component-size-small);
+  font-size: var(--font-size-xs, 12px);
+}
+
+:root[data-theme] .el-button--small:not(.is-link) {
+  padding: 0 10px;
+}
+
+:root[data-theme] .el-button--large {
+  --el-button-size: var(--el-component-size-large);
+  font-size: var(--font-size-base, 14px);
+}
+
+:root[data-theme] .el-button.is-circle {
+  width: var(--el-button-size);
+  padding: 0;
+  border-radius: 50% !important;
+}
+
+:root[data-theme] .el-button.is-round {
+  border-radius: var(--radius-round, 999px) !important;
 }
 
 [data-theme] .el-button:hover {
@@ -288,16 +312,29 @@
 
 /* ========== 卡片 ========== */
 [data-theme] .el-card {
-  border-radius: var(--radius-lg, 8px) !important;
+  border-radius: var(--radius-lg, 12px) !important;
   border: 1px solid var(--color-border-base) !important;
-  background-color: var(--color-bg-section, var(--color-bg-base)) !important;
+  background-color: var(--color-bg-base) !important;
   color: var(--color-text-primary) !important;
   box-shadow: var(--shadow-card, var(--shadow-sm, none));
+  transition: border-color var(--transition-base, 0.2s);
 }
 
+[data-theme] .el-card:hover {
+  box-shadow: var(--shadow-card-hover, none);
+  border-color: var(--color-border-darker, var(--color-border-base)) !important;
+}
+
+[data-theme] .el-card > .el-card__header,
 [data-theme] .el-card__header {
-  border-bottom: 1px solid var(--color-border-lighter, var(--color-border-base)) !important;
+  min-height: 44px;
+  padding: 10px 16px !important;
+  font-weight: 500;
+  font-size: var(--font-size-sm, 13px);
+  line-height: 1.5;
+  border-bottom: 1px solid var(--color-border-light, var(--color-border-base)) !important;
   color: var(--color-text-primary) !important;
+  background-color: var(--color-bg-base);
 }
 
 /*
@@ -389,7 +426,7 @@
   color: var(--color-text-primary) !important;
 }
 
-/* ========== 业务页壳：module-page / 查询卡 / 页头卡 ========== */
+/* ========== 业务页壳：module-page / 查询卡 / 页头卡 / 紧凑布局密度 ========== */
 [data-theme] .module-page {
   color: var(--color-text-primary);
 }
@@ -414,6 +451,551 @@
 [data-theme] .search-card {
   background: var(--color-bg-base) !important;
   border-color: var(--color-border-lighter, var(--color-border-base)) !important;
+}
+
+/* 全主题共享经典紧凑业务页面与卡片密度 */
+:root[data-theme] .module-page:not(.dashboard-page) {
+  gap: 0 !important;
+}
+
+:root[data-theme] .module-page:not(.dashboard-page) > :is(
+  .header-card, .search-card, .filter-card, .action-card, .data-card, .table-card,
+  .empty-card, .box-card, .history-panel,
+  .statistics-row, .stats-row, .stats-cards, .stat-cards, .stats-grid
+) {
+  margin-top: 0 !important;
+  margin-bottom: var(--module-section-gap, 12px) !important;
+}
+
+:root[data-theme] .module-page:not(.dashboard-page) .el-card > .el-card__body {
+  padding: var(--module-panel-padding, 16px) !important;
+}
+
+:root[data-theme] .module-page:not(.dashboard-page) :is(.data-card, .table-card, .box-card, .history-panel) .finance-query-card {
+  margin: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+:root[data-theme] .module-page:not(.dashboard-page) :is(.data-card, .table-card, .box-card, .history-panel) .el-card.finance-query-card > .el-card__body {
+  padding: 0 !important;
+}
+
+:root[data-theme] .module-page:not(.dashboard-page) :is(.data-card, .table-card, .box-card) > .el-card__body > :is(
+  .filter-bar, .filter-section, .search-container, .role-header, .menu-header,
+  .finance-query-card, .el-form--inline
+),
+:root[data-theme] .module-page:not(.dashboard-page) .history-panel > .search-bar {
+  margin: 0 0 12px !important;
+  padding: 0 0 12px !important;
+  border-bottom: 1px solid var(--color-border-light, var(--color-border-base)) !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+:root[data-theme] .module-page:not(.dashboard-page) :is(.data-card, .table-card, .box-card) > .el-card__body > :is(
+  .filter-bar, .filter-section, .search-container, .finance-query-card, .el-form--inline
+) + .el-table {
+  margin-top: 0 !important;
+}
+
+:root[data-theme] .module-page:not(.dashboard-page) .data-card > .el-card__body > .el-form--inline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+
+:root[data-theme] .module-page:not(.dashboard-page) .data-card > .el-card__body > .el-form--inline .el-form-item {
+  margin: 0;
+}
+
+:root[data-theme] .module-page:not(.dashboard-page) .data-card > .el-card__body > .el-form--inline .el-select {
+  width: 168px;
+  max-width: 100%;
+}
+
+:root[data-theme] .module-page:not(.dashboard-page) :is(.history-panel, .reconciliation-tabs) {
+  padding: 16px !important;
+  background: var(--color-bg-base) !important;
+  border: 1px solid var(--color-border-base) !important;
+  border-radius: var(--radius-lg, 12px) !important;
+  box-shadow: none !important;
+}
+
+:root[data-theme] .module-page.purchase-history {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+:root[data-theme] .purchase-history > .header-card {
+  flex-shrink: 0;
+}
+
+:root[data-theme] .purchase-history > .history-panel {
+  flex: 1;
+  min-height: 0;
+  height: auto;
+}
+
+/* 页头紧凑单行排版（去除全幅白盒卡片壳） */
+:root[data-theme] .module-page:not(.dashboard-page) > .el-card.header-card {
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+}
+
+:root[data-theme] .module-page:not(.dashboard-page) > .el-card.header-card > .el-card__body {
+  padding: 4px 0 !important;
+}
+
+:root[data-theme] .module-page:not(.dashboard-page) .header-card .header-content {
+  min-height: 36px;
+  align-items: center !important;
+  gap: 8px 16px !important;
+}
+
+:root[data-theme] .module-page:not(.dashboard-page) .header-card .title-section {
+  display: flex;
+  align-items: baseline;
+  gap: 4px 12px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+:root[data-theme] .module-page:not(.dashboard-page) .header-card .title-section h2,
+:root[data-theme] .module-page:not(.dashboard-page) .page-header-title {
+  margin: 0 !important;
+  font-size: var(--font-size-xl, 18px) !important;
+  font-weight: 600;
+  line-height: 1.4 !important;
+  letter-spacing: -0.01em;
+  color: var(--color-text-primary);
+}
+
+:root[data-theme] .module-page:not(.dashboard-page) .header-card .subtitle,
+:root[data-theme] .module-page:not(.dashboard-page) .page-header-subtitle {
+  margin: 0 !important;
+  font-size: var(--font-size-xs, 12px) !important;
+  line-height: 1.5 !important;
+  color: var(--color-text-secondary);
+}
+
+:root[data-theme] .module-page:not(.dashboard-page) .page-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px !important;
+}
+
+/* 查询工具栏紧凑标准规格 */
+:root[data-theme] .module-page:not(.dashboard-page) .el-card.search-card > .el-card__body,
+:root[data-theme] .el-card.finance-query-card > .el-card__body {
+  padding: 12px 16px !important;
+}
+
+:root[data-theme] .module-page:not(.dashboard-page) .search-form,
+:root[data-theme] .finance-query-card .search-form {
+  align-items: center !important;
+  column-gap: 16px !important;
+  row-gap: 8px !important;
+}
+
+:root[data-theme] .search-card .el-form-item,
+:root[data-theme] .finance-query-card .el-form-item {
+  margin: 0 !important;
+  min-width: 0;
+  max-width: 100%;
+}
+
+:root[data-theme] .search-card .el-form-item__label,
+:root[data-theme] .finance-query-card .el-form-item__label {
+  height: auto !important;
+  padding-right: 8px;
+  line-height: var(--el-component-size) !important;
+  font-size: var(--font-size-sm, 13px);
+  font-weight: 500;
+  color: var(--color-text-regular);
+}
+
+:root[data-theme] .search-card .el-form-item__content,
+:root[data-theme] .finance-query-card .el-form-item__content {
+  min-height: var(--el-component-size);
+  line-height: var(--el-component-size);
+  gap: 6px !important;
+}
+
+:root[data-theme] .finance-query-card .el-form-item:not(.finance-query-card__actions) .el-form-item__content {
+  --finance-query-control-width: 160px;
+  width: var(--finance-query-control-width) !important;
+  max-width: 100%;
+  flex: 0 1 var(--finance-query-control-width) !important;
+  min-width: 0;
+}
+
+:root[data-theme] :is(.search-card, .finance-query-card) .el-form-item__error {
+  position: static;
+  flex-basis: 100%;
+}
+
+:root[data-theme] .finance-query-card .el-form-item .el-form-item__content:has(
+  .el-date-editor--daterange, .el-date-editor--monthrange, .el-date-editor--yearrange
+) {
+  --finance-query-control-width: 240px;
+}
+
+:root[data-theme] .finance-query-card .el-form-item .el-form-item__content:has(.el-date-editor--datetimerange) {
+  --finance-query-control-width: 320px;
+}
+
+:root[data-theme] .finance-query-card .el-form-item .el-form-item__content:has(.query-range-inputs) {
+  --finance-query-control-width: 240px;
+}
+
+:root[data-theme] .finance-query-card .el-form-item:not(.finance-query-card__actions) .el-form-item__content:has(.el-button-group) {
+  --finance-query-control-width: auto;
+  width: auto !important;
+  flex: 0 0 auto !important;
+}
+
+:root[data-theme] .finance-query-card .el-form-item__content .el-button-group {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+
+:root[data-theme] .finance-query-card .query-range-inputs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+}
+
+:root[data-theme] .finance-query-card .query-range-inputs > .el-input {
+  flex: 1 1 0;
+  min-width: 0;
+  width: 0;
+}
+
+:root[data-theme] .finance-query-card .finance-query-card__advanced {
+  margin-top: 6px !important;
+  padding-top: 6px !important;
+  border-top: 1px dashed var(--color-border-light, var(--color-border-base));
+}
+
+/* 表格、序时簿与输入控件密度 */
+:root[data-theme] .el-table {
+  font-size: var(--font-size-base, 14px);
+  font-family: var(--font-family-base, var(--font-ui));
+  font-variant-numeric: tabular-nums lining-nums;
+  border-radius: var(--radius-md, 8px) !important;
+}
+
+:root[data-theme] .el-table .cell {
+  padding-right: 12px;
+  padding-left: 12px;
+  font-size: inherit;
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+:root[data-theme] .journal-table.el-table .el-table__header th.el-table__cell {
+  font-size: var(--font-size-xs, 12px) !important;
+}
+
+:root[data-theme] .journal-table.el-table .el-table__body td.el-table__cell {
+  font-size: var(--font-size-sm, 13px) !important;
+}
+
+:root[data-theme] .journal-table.el-table .cell {
+  line-height: max(22px, 1.5em);
+}
+
+:root[data-theme] :is(.module-page, .business-table) .journal-heading strong {
+  font-size: var(--font-size-base, 14px);
+}
+
+:root[data-theme] :is(.module-page, .business-table) .journal-heading .journal-hint,
+:root[data-theme] :is(.module-page, .business-table) :is(.journal-hint, .journal-selection, .journal-pagination-note) {
+  font-size: var(--font-size-xs, 12px);
+}
+
+:root[data-theme] :is(.module-page, .business-table) .journal-selection {
+  line-height: max(20px, calc(var(--font-size-xs, 12px) * 1.5));
+}
+
+:root[data-theme] :is(.module-page, .business-table) .journal-toolbar .journal-actions .el-button:not(.is-link) {
+  height: max(26px, calc(var(--font-size-xs, 12px) * 1.5 + 8px)) !important;
+  font-size: var(--font-size-xs, 12px) !important;
+}
+
+:root[data-theme] :is(.module-page, .business-table) .journal-toolbar > .journal-actions {
+  box-sizing: border-box;
+  height: var(--journal-control-height);
+  min-height: var(--journal-control-height);
+  padding: 0;
+}
+
+:root[data-theme] .module-page:not(.dashboard-page) .journal-toolbar,
+:root[data-theme] .business-table .journal-toolbar {
+  padding: 4px 0 8px !important;
+  margin-bottom: 12px !important;
+  background: var(--color-bg-base) !important;
+  border-bottom: 1px solid var(--color-border-light, var(--color-border-base)) !important;
+}
+
+:root[data-theme] .module-page:not(.dashboard-page) .journal-summary-bar {
+  margin-top: 12px !important;
+  padding: 8px 16px !important;
+  border-radius: var(--radius-md, 8px);
+  background: var(--color-bg-light, var(--color-bg-section)) !important;
+  border: 1px solid var(--color-border-base) !important;
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+:root[data-theme] .attendance-container .el-table .el-table__header th.el-table__cell > .cell {
+  white-space: normal !important;
+  overflow-wrap: anywhere;
+  text-overflow: clip !important;
+}
+
+:root[data-theme] .el-input,
+:root[data-theme] .el-textarea {
+  font-size: var(--font-size-sm, 13px);
+}
+
+:root[data-theme] .el-input:not(.el-input-group) > .el-input__wrapper,
+:root[data-theme] .el-date-editor.el-input__wrapper,
+:root[data-theme] .el-textarea__inner {
+  border-radius: var(--theme-input-radius);
+}
+
+:root[data-theme] .el-select__wrapper {
+  min-height: var(--el-component-size);
+  padding: 2px 8px;
+  line-height: 1.5;
+  font-size: var(--font-size-sm, 13px);
+}
+
+:root[data-theme] .el-input--small,
+:root[data-theme] .el-select--small .el-select__wrapper {
+  font-size: var(--font-size-xs, 12px);
+}
+
+:root[data-theme] .el-input--large,
+:root[data-theme] .el-select--large .el-select__wrapper {
+  font-size: var(--font-size-base, 14px);
+}
+
+:root[data-theme] .el-select--small .el-select__wrapper {
+  min-height: var(--el-component-size-small);
+}
+
+:root[data-theme] .el-select--large .el-select__wrapper {
+  min-height: var(--el-component-size-large);
+}
+
+:root[data-theme] .el-select__wrapper.is-disabled {
+  background: var(--el-disabled-bg-color);
+}
+
+:root[data-theme] .workspace-layout .workspace-module.is-selected:focus-visible {
+  outline-color: var(--color-primary);
+}
+
+:root[data-theme] .el-popper.is-light {
+  box-shadow: var(--workspace-floating-shadow, var(--shadow-lg));
+  border-radius: var(--radius-md, 8px) !important;
+}
+
+/* 表格脚部、分页器、标签页与弹窗紧凑规格 */
+:root[data-theme] .module-page:not(.dashboard-page) :is(.table-header, .table-toolbar, .data-toolbar) {
+  min-height: 32px;
+  margin: 0 !important;
+  padding: 6px 12px !important;
+  gap: 8px !important;
+  border-bottom: 1px solid var(--color-border-light, var(--color-border-base));
+}
+
+:root[data-theme] .module-page:not(.dashboard-page) :is(
+  .pagination-container, .pagination-wrapper, .table-pagination,
+  .pagination-bar, .pagination-end, .pagination
+),
+:root[data-theme] .module-page:not(.dashboard-page) .flex-end:has(> .el-pagination),
+:root[data-theme] .module-page:not(.dashboard-page) :is(.el-card__body, .el-tab-pane) > .el-pagination {
+  display: flex;
+  justify-content: flex-end;
+  justify-content: safe flex-end;
+  align-items: center;
+  margin: 8px 0 0 !important;
+  padding: 8px 0 0 !important;
+  border-top: 1px solid var(--color-border-light, var(--color-border-base));
+  background-color: var(--color-bg-base);
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+:root[data-theme] .el-pagination {
+  --el-pagination-button-height: var(--el-component-size-small);
+  --el-pagination-button-width: var(--el-component-size-small);
+  padding: 0;
+  gap: 6px;
+  font-size: var(--font-size-xs, 12px);
+}
+
+:root[data-theme] .el-pagination :is(.btn-prev, .btn-next, .el-pager li) {
+  min-width: var(--el-pagination-button-width) !important;
+  height: var(--el-pagination-button-height) !important;
+  padding: 0 5px;
+  margin: 0 !important;
+  border-radius: var(--radius-sm, 6px) !important;
+  line-height: 1.5 !important;
+  background: var(--color-bg-base) !important;
+  border: 1px solid var(--color-border-base) !important;
+  box-shadow: none !important;
+}
+
+:root[data-theme] .el-pagination .el-input {
+  --el-input-height: var(--el-component-size-small);
+}
+
+:root[data-theme] .el-pagination .el-select__wrapper {
+  min-height: var(--el-component-size-small);
+  padding-block: 1px;
+  font-size: var(--font-size-xs, 12px);
+}
+
+:root[data-theme] .el-pagination .el-pager {
+  display: flex;
+  gap: 6px;
+}
+
+:root[data-theme] .module-page:not(.dashboard-page) .el-tabs--border-card,
+:root[data-theme] .module-page:not(.dashboard-page) .module-tabs .inner-card.el-card {
+  background: var(--color-bg-base) !important;
+  border: 1px solid var(--color-border-base) !important;
+  border-radius: var(--radius-md, 8px) !important;
+  box-shadow: none !important;
+}
+
+:root[data-theme] .module-page:not(.dashboard-page) .el-tabs--border-card > .el-tabs__header {
+  padding: 0 8px !important;
+  background-color: var(--color-bg-page);
+  border-bottom: 1px solid var(--color-border-base);
+}
+
+:root[data-theme] .module-page:not(.dashboard-page) .el-tabs--border-card > .el-tabs__content,
+:root[data-theme] .module-page:not(.dashboard-page) .module-tabs .inner-card.el-card > .el-card__body {
+  padding: 10px 12px !important;
+}
+
+:root[data-theme] .module-page:not(.dashboard-page) .module-tabs .inner-card.el-card > .el-card__header {
+  padding: 6px 10px !important;
+}
+
+:root[data-theme] .module-page:not(.dashboard-page) .el-tabs__item {
+  height: 32px;
+  padding: 0 14px;
+  line-height: 32px;
+  font-size: var(--font-size-sm, 13px);
+  transition: color var(--transition-base, 0.2s);
+}
+
+:root[data-theme] .module-page:not(.dashboard-page) :is(.ai-tabs, .settings-tabs, .el-tabs--border-card) > .el-tabs__content {
+  padding: 10px 12px !important;
+}
+
+:root[data-theme] .module-page:not(.dashboard-page) .el-tabs__header {
+  margin-bottom: 8px;
+}
+
+:root[data-theme] .el-dialog .el-dialog__header {
+  padding: 16px 48px 16px 20px !important;
+}
+
+:root[data-theme] .el-dialog .el-dialog__title {
+  font-size: var(--font-size-lg, 16px);
+  line-height: 1.5;
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+:root[data-theme] .el-dialog .el-dialog__headerbtn {
+  top: 12px;
+  right: 12px;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-sm, 6px);
+}
+
+:root[data-theme] .el-dialog .el-dialog__body {
+  padding: 20px !important;
+}
+
+:root[data-theme] .el-dialog .el-dialog__footer {
+  padding: 12px 20px !important;
+}
+
+:root[data-theme] .el-dialog .el-form-item {
+  margin-bottom: 16px;
+}
+
+:root[data-theme] .el-dialog .el-form-item__error:not(.el-form-item__error--inline) {
+  position: static;
+  flex-basis: 100%;
+  line-height: var(--line-height-base, 1.5);
+  overflow-wrap: anywhere;
+}
+
+:root[data-theme] .el-dialog .el-descriptions__cell {
+  padding: 6px 10px !important;
+}
+
+:root[data-theme] .data-card .erp-empty-state {
+  padding: 16px 8px;
+}
+
+:root[data-theme] .data-card .el-empty {
+  padding: 16px 0;
+}
+
+:root[data-theme] .data-card .el-empty__image {
+  width: 64px !important;
+}
+
+:root[data-theme] .data-card .el-empty__description {
+  margin-top: 8px;
+}
+
+@media (max-width: 768px) {
+  :root[data-theme] .module-page:not(.dashboard-page) .header-card .header-content {
+    flex-wrap: wrap;
+  }
+
+  :root[data-theme] .finance-query-card .el-form-item:not(.finance-query-card__actions) .el-form-item__content {
+    --finance-query-control-width: 100%;
+    flex: 1 1 0 !important;
+  }
+
+  :root[data-theme] .finance-query-card .el-form-item {
+    flex: 1 1 100%;
+  }
+
+  :root[data-theme] .finance-query-card .el-form-item__label {
+    width: auto !important;
+  }
+
+  :root[data-theme] .finance-query-card .el-form-item:has(.el-range-editor) {
+    flex-wrap: wrap;
+  }
+
+  :root[data-theme] .finance-query-card .el-form-item:has(.el-range-editor) .el-form-item__content {
+    flex-basis: 100% !important;
+  }
 }
 
 /* ========== Switch / Checkbox / Radio 选中态 ========== */
@@ -836,16 +1418,31 @@
 }
 
 [data-theme] .el-tag {
-  height: 24px;
-  line-height: 22px;
-  border-radius: var(--theme-status-radius, var(--radius-round, 999px)) !important;
+  height: max(22px, calc(var(--font-size-base, 14px) + 8px));
+  line-height: 1.4;
+  border-radius: var(--theme-status-radius, var(--radius-sm, 6px)) !important;
   border-width: var(--theme-status-border-width, 1px) !important;
   box-shadow: var(--theme-status-shadow, none) !important;
+  font-size: var(--font-size-xs, 12px);
   font-weight: var(--theme-status-font-weight, 500) !important;
-  padding: var(--theme-status-padding, 0 10px) !important;
+  padding: var(--theme-status-padding, 0 8px) !important;
   background: var(--theme-tag-bg) !important;
   border-color: var(--theme-tag-border) !important;
   color: var(--theme-tag-color) !important;
+}
+
+[data-theme] .el-tag--small {
+  height: max(20px, calc(var(--font-size-base, 14px) + 6px));
+  padding: 0 8px;
+  font-size: var(--font-size-xs, 12px);
+}
+
+[data-theme] .el-tag--large {
+  height: max(26px, calc(var(--font-size-base, 14px) + 12px));
+}
+
+[data-theme] .el-tag.is-round {
+  border-radius: var(--radius-round, 999px) !important;
 }
 
 [data-theme] .el-tag.el-tag--dark {

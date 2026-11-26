@@ -17,10 +17,16 @@ export const userApi = {
     getCustomNav: (config = {}) => api.get('/auth/custom-nav', config),
     saveCustomNav: (navPaths, config = {}) => api.post('/auth/custom-nav', { navPaths }, config),
     resetCustomNav: (config = {}) => api.delete('/auth/custom-nav', config),
+    getUiPreferences: (params, config = {}) => api.get('/auth/ui-preferences', { ...config, params }),
+    saveUiPreference: (data, config = {}) => api.put('/auth/ui-preferences', data, config),
+    resetUiPreference: (scopeKey, config = {}) => api.delete('/auth/ui-preferences', { ...config, params: { scopeKey } }),
     updateTheme: (data, config = {}) => api.post('/auth/theme', data, config),
     getActivities: (params) => api.get('/user-activities', { params }),
     getStatistics: () => api.get('/user-activities/statistics'),
-    exportActivities: (params) => api.get('/user-activities/export', { params }),
+    exportActivities: (params) => api.get('/user-activities/export', {
+        params,
+        ...(params?.format === 'json' ? {} : { responseType: 'blob' })
+    }),
     getOnlineTimeRanking: (params, config = {}) => api.get('/user-activities/online-time-ranking', { ...config, params })
 };
 

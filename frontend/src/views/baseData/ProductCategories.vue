@@ -10,20 +10,20 @@
   <div class="module-page base-data-list-page product-categories-container">
     <PageHeader title="物料类型" subtitle="管理物料类型、物料来源与检验方式">
       <template #actions>
-        <el-dropdown v-if="canCreate" @command="handleDropdownCommand" trigger="click">
+        <el-dropdown v-if="canCreateCategory || canCreateSource || canCreateInspection" @command="handleDropdownCommand" trigger="click">
           <el-button type="primary">
             <el-icon><Plus /></el-icon> 新增
             <el-icon class="el-icon--right"><ArrowDown /></el-icon>
           </el-button>
           <template #dropdown>
             <el-dropdown-menu>
-              <el-dropdown-item command="category">
+              <el-dropdown-item v-if="canCreateCategory" command="category">
                 <el-icon><Plus /></el-icon> 新增物料类型
               </el-dropdown-item>
-              <el-dropdown-item command="source">
+              <el-dropdown-item v-if="canCreateSource" command="source">
                 <el-icon><Plus /></el-icon> 新增物料来源
               </el-dropdown-item>
-              <el-dropdown-item command="inspection">
+              <el-dropdown-item v-if="canCreateInspection" command="inspection">
                 <el-icon><Plus /></el-icon> 新增检验方式
               </el-dropdown-item>
             </el-dropdown-menu>
@@ -123,13 +123,13 @@
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="description" label="描述"></el-table-column>
+        <el-table-column prop="remark" label="描述"></el-table-column>
         <template #actions="scope">
             <TableRowActions
               :row="scope.row"
-              :can-add="canCreate && Number(scope.row.status) !== 1"
-              :can-update="canUpdate"
-              :can-delete="canDelete"
+              :can-add="canCreateCategory && Number(scope.row.status) === 1"
+              :can-update="canUpdateCategory"
+              :can-delete="canDeleteCategory"
               resource-label="该物料类型"
               @add="handleAdd"
               @edit="handleEdit"
@@ -186,8 +186,8 @@
           <template #actions="scope">
               <TableRowActions
                 :row="scope.row"
-                :can-update="canUpdate"
-                :can-delete="canDelete"
+                :can-update="canUpdateSource"
+                :can-delete="canDeleteSource"
                 resource-label="该物料来源"
                 @edit="handleEditSource"
                 @enable="handleToggleSourceStatus"
@@ -234,8 +234,8 @@
           <template #actions="scope">
               <TableRowActions
                 :row="scope.row"
-                :can-update="canUpdate"
-                :can-delete="canDelete"
+                :can-update="canUpdateInspection"
+                :can-delete="canDeleteInspection"
                 resource-label="该检验方式"
                 @edit="handleEditInspection"
                 @enable="handleToggleInspectionStatus"
@@ -303,9 +303,9 @@
             <el-radio :value="0">禁用</el-radio>
           </el-radio-group>
         </el-form-item>
-        <el-form-item label="描述" prop="description">
+        <el-form-item label="描述" prop="remark">
           <el-input
-            v-model="formData.description"
+            v-model="formData.remark"
             type="textarea"
             :rows="3"
             placeholder="请输入描述"
@@ -376,7 +376,6 @@
         </span>
       </template>
         </AppDialog>
-  </div>
 
     <!-- 检验方式新增/编辑对话框 -->
     <AppDialog
@@ -425,6 +424,7 @@
         </span>
       </template>
         </AppDialog>
+  </div>
 </template>
 
 <script setup>
@@ -439,21 +439,15 @@ import { baseDataApi } from '@/api/baseData';
 import TableRowActions from '@/components/common/TableRowActions.vue';
 // 权限store
 const authStore = useAuthStore()
-const canCreate = computed(() =>
-  authStore.hasPermission('basedata:productcategories:create') ||
-  authStore.hasPermission('basedata:materialsources:create') ||
-  authStore.hasPermission('basedata:inspectionmethods:create')
-)
-const canUpdate = computed(() =>
-  authStore.hasPermission('basedata:productcategories:update') ||
-  authStore.hasPermission('basedata:materialsources:update') ||
-  authStore.hasPermission('basedata:inspectionmethods:update')
-)
-const canDelete = computed(() =>
-  authStore.hasPermission('basedata:productcategories:delete') ||
-  authStore.hasPermission('basedata:materialsources:delete') ||
-  authStore.hasPermission('basedata:inspectionmethods:delete')
-)
+const canCreateCategory = computed(() => authStore.hasPermission('basedata:productcategories:create'))
+const canUpdateCategory = computed(() => authStore.hasPermission('basedata:productcategories:update'))
+const canDeleteCategory = computed(() => authStore.hasPermission('basedata:productcategories:delete'))
+const canCreateSource = computed(() => authStore.hasPermission('basedata:materialsources:create'))
+const canUpdateSource = computed(() => authStore.hasPermission('basedata:materialsources:update'))
+const canDeleteSource = computed(() => authStore.hasPermission('basedata:materialsources:delete'))
+const canCreateInspection = computed(() => authStore.hasPermission('basedata:inspectionmethods:create'))
+const canUpdateInspection = computed(() => authStore.hasPermission('basedata:inspectionmethods:update'))
+const canDeleteInspection = computed(() => authStore.hasPermission('basedata:inspectionmethods:delete'))
 
 const sourceTypeMap = {
   internal: { label: '内部', tag: 'success' },
@@ -560,7 +554,7 @@ const formData = reactive({
   code: '',
   sort: 0,
   status: 1,
-  description: ''
+  remark: ''
 });
 
 // 表单引用
@@ -591,7 +585,7 @@ const sourceFormData = reactive({
   type: 'internal',
   sort: 0,
   status: 1,
-  description: ''
+  remark: ''
 });
 
 // 物料来源表单验证规则
@@ -635,7 +629,7 @@ const inspectionFormData = reactive({
   code: '',
   sort: 0,
   status: 1,
-  description: ''
+  remark: ''
 });
 
 const inspectionFormRef = ref(null);
@@ -701,9 +695,10 @@ const loadCategoryOptions = async (force = false) => {
 };
 
 const buildTreeOptions = (data, parentId = 0) => {
+  const targetParent = Number(parentId || 0);
   const tree = [];
   for (const item of data) {
-    if (item.parentId === parentId) {
+    if (Number(item.parentId || 0) === targetParent) {
       const node = {
         id: item.id,
         name: item.name,
@@ -815,7 +810,7 @@ const handleAdd = (parentRow = null) => {
     code: '',
     sort: 0,
     status: 1,
-    description: ''
+    remark: ''
   });
 
   dialogVisible.value = true;
@@ -832,7 +827,7 @@ const handleEdit = (row) => {
     code: row.code,
     sort: row.sort,
     status: row.status,
-    description: row.description || ''
+    remark: row.remark ?? row.description ?? ''
   });
 
   dialogVisible.value = true;
@@ -979,6 +974,7 @@ const handleInspectionSubmit = async () => {
     loadInspectionData();
   } catch (error) {
     console.error('提交失败:', error);
+    ElMessage.error(getApiErrorMessage(error, '保存检验方式失败'));
   } finally {
     inspectionSubmitLoading.value = false;
   }

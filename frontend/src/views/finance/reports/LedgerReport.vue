@@ -2,8 +2,8 @@
   <div class="module-page ledger-report-page">
     <PageHeader :title="title" subtitle="按会计期间查询账簿，核对发生额与结余">
       <template #actions>
-        <el-button :icon="Download" :disabled="!canOutput" :loading="outputMode === 'excel'" @click="outputReport('excel')">导出 Excel</el-button>
-        <el-button :icon="Printer" :disabled="!canOutput" :loading="outputMode === 'print'" @click="outputReport('print')">打印报表</el-button>
+        <el-button v-permission="'finance:reports:view'" :icon="Download" :disabled="!canOutput" :loading="outputMode === 'excel'" @click="outputReport('excel')">导出 Excel</el-button>
+        <el-button v-permission="'finance:reports:view'" :icon="Printer" :disabled="!canOutput" :loading="outputMode === 'print'" @click="outputReport('print')">打印报表</el-button>
       </template>
     </PageHeader>
 
@@ -16,17 +16,17 @@
           <el-date-picker v-model="filters.endMonth" type="month" value-format="YYYY-MM" placeholder="选择月份" :clearable="false" class="month-picker" />
         </el-form-item>
         <el-form-item v-if="type !== 'quantity'" label="会计科目">
-          <el-select v-model="filters.accountId" clearable filterable remote :remote-method="searchAccounts" placeholder="全部适用科目，可输入搜索" class="ledger-selector" :loading="optionsLoading">
+          <el-select v-model="filters.accountId" clearable filterable remote :remote-method="debouncedSearchAccounts" placeholder="全部适用科目，可输入搜索" class="ledger-selector" :loading="optionsLoading">
             <el-option v-for="option in options.accountOptions" :key="option.id" :label="optionLabel(option)" :value="option.id" />
           </el-select>
         </el-form-item>
         <el-form-item v-if="type === 'payable'" label="供应商">
-          <el-select v-model="filters.supplierId" clearable filterable remote :remote-method="searchSuppliers" placeholder="输入供应商名称搜索" class="ledger-selector" :loading="optionsLoading">
+          <el-select v-model="filters.supplierId" clearable filterable remote :remote-method="debouncedSearchSuppliers" placeholder="输入供应商名称搜索" class="ledger-selector" :loading="optionsLoading">
             <el-option v-for="option in options.supplierOptions" :key="option.id" :label="optionLabel(option)" :value="option.id" />
           </el-select>
         </el-form-item>
         <el-form-item v-if="type === 'quantity'" label="物料">
-          <el-select v-model="filters.materialId" clearable filterable remote :remote-method="searchMaterials" placeholder="输入物料编码或名称搜索" class="ledger-selector" :loading="optionsLoading">
+          <el-select v-model="filters.materialId" clearable filterable remote :remote-method="debouncedSearchMaterials" placeholder="输入物料编码或名称搜索" class="ledger-selector" :loading="optionsLoading">
             <el-option v-for="option in options.materialOptions" :key="option.id" :label="optionLabel(option)" :value="option.id" />
           </el-select>
         </el-form-item>
@@ -78,7 +78,8 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, reactive, ref, watch } from 'vue'
+import { createDebouncedRemoteSearch } from '@/utils/debouncedSearch'
 import { useRoute, useRouter } from 'vue-router'
 import { Download, Printer } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
@@ -135,6 +136,9 @@ const openVoucher = row => router.push({ path: '/finance/gl/entries', query: { e
 const searchAccounts = keyword => loadOptions(keyword, 'accountOptions')
 const searchSuppliers = keyword => loadOptions(keyword, 'supplierOptions')
 const searchMaterials = keyword => loadOptions(keyword, 'materialOptions')
+const debouncedSearchAccounts = createDebouncedRemoteSearch(searchAccounts)
+const debouncedSearchSuppliers = createDebouncedRemoteSearch(searchSuppliers)
+const debouncedSearchMaterials = createDebouncedRemoteSearch(searchMaterials)
 
 async function loadOptions(keyword = '', target = 'all') {
   const sequence = ++optionsSequence
@@ -244,7 +248,11 @@ async function outputReport(mode) {
   }
 }
 
-watch(() => [props.type, route.query], () => {
+let isPageActive = true
+let lastRouteSignature = ''
+const getRouteSignature = () => JSON.stringify({ type: props.type, query: route.query })
+const resetLedgerForRoute = () => {
+  lastRouteSignature = getRouteSignature()
   lifecycle++
   requestSequence++
   optionsSequence++
@@ -252,6 +260,19 @@ watch(() => [props.type, route.query], () => {
   options.value = { accountOptions: [], supplierOptions: [], materialOptions: [] }
   outputMode.value = ''
   reset()
+}
+onMounted(() => { isPageActive = true })
+onActivated(() => {
+  isPageActive = true
+  if (getRouteSignature() !== lastRouteSignature) {
+    resetLedgerForRoute()
+  }
+})
+onDeactivated(() => { isPageActive = false })
+
+watch(() => [props.type, route.query], () => {
+  if (!isPageActive) return
+  resetLedgerForRoute()
 }, { immediate: true })
 
 onBeforeUnmount(() => { lifecycle++; requestSequence++; optionsSequence++ })

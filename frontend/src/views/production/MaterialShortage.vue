@@ -325,7 +325,7 @@ onMounted(() => {
         border
         class="w-full journal-table"
         v-loading="loading"
-        :default-sort="{ prop: 'start_date', order: 'ascending' }"
+        :default-sort="{ prop: 'startDate', order: 'ascending' }"
         @selection-change="handleSelectionChange"
       >
         <el-table-column type="selection" width="55" fixed="left"></el-table-column>
@@ -343,7 +343,7 @@ onMounted(() => {
           </template>
         </el-table-column>
 
-        <el-table-column label="计划开始日期" width="120" sortable>
+        <el-table-column prop="startDate" label="计划开始日期" width="120" sortable>
           <template #default="scope">
             {{ formatDate(scope.row.startDate) }}
           </template>

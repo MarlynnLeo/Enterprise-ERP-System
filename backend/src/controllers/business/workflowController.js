@@ -16,7 +16,7 @@ module.exports = {
       ResponseHandler.success(res, data);
     } catch (e) {
       logger.error('获取工作流模板失败:', e);
-      ResponseHandler.error(res, e.message);
+      ResponseHandler.error(res, e.message, e.errorCode || e.code || 'ERROR', e.statusCode || 500, e);
     }
   },
 
@@ -27,7 +27,7 @@ module.exports = {
       ResponseHandler.success(res, data);
     } catch (e) {
       logger.error('获取模板详情失败:', e);
-      ResponseHandler.error(res, e.message);
+      ResponseHandler.error(res, e.message, e.errorCode || e.code || 'ERROR', e.statusCode || 500, e);
     }
   },
 
@@ -38,7 +38,7 @@ module.exports = {
       ResponseHandler.success(res, data, '创建成功');
     } catch (e) {
       logger.error('创建模板失败:', e);
-      ResponseHandler.error(res, e.message);
+      ResponseHandler.error(res, e.message, e.errorCode || e.code || 'ERROR', e.statusCode || 500, e);
     }
   },
 
@@ -53,17 +53,18 @@ module.exports = {
       ResponseHandler.success(res, data, '更新成功');
     } catch (e) {
       logger.error('更新模板失败:', e);
-      ResponseHandler.error(res, e.message);
+      ResponseHandler.error(res, e.message, e.errorCode || e.code || 'ERROR', e.statusCode || 500, e);
     }
   },
 
   async deleteTemplate(req, res) {
     try {
-      await WorkflowService.deleteTemplate(req.params.id);
+      const deleted = await WorkflowService.deleteTemplate(req.params.id);
+      if (!deleted) return ResponseHandler.notFound(res, '模板不存在');
       ResponseHandler.success(res, null, '删除成功');
     } catch (e) {
       logger.error('删除模板失败:', e);
-      ResponseHandler.error(res, e.message);
+      ResponseHandler.error(res, e.message, e.errorCode || e.code || 'ERROR', e.statusCode || 500, e);
     }
   },
 
@@ -76,7 +77,7 @@ module.exports = {
       ResponseHandler.success(res, data);
     } catch (e) {
       logger.error('发起审批失败:', e);
-      ResponseHandler.error(res, e.message);
+      ResponseHandler.error(res, e.message, e.errorCode || e.code || 'ERROR', e.statusCode || 500, e);
     }
   },
 
@@ -105,7 +106,7 @@ module.exports = {
       ResponseHandler.success(res, data, '已撤回');
     } catch (e) {
       logger.error('撤回审批失败:', e);
-      ResponseHandler.error(res, e.message);
+      ResponseHandler.error(res, e.message, e.errorCode || e.code || 'ERROR', e.statusCode || 500, e);
     }
   },
 
@@ -120,7 +121,7 @@ module.exports = {
       ResponseHandler.success(res, data);
     } catch (e) {
       logger.error('获取审批详情失败:', e);
-      ResponseHandler.error(res, e.message);
+      ResponseHandler.error(res, e.message, e.errorCode || e.code || 'ERROR', e.statusCode || 500, e);
     }
   },
 
@@ -131,7 +132,7 @@ module.exports = {
       ResponseHandler.success(res, data);
     } catch (e) {
       logger.error('获取我发起的审批失败:', e);
-      ResponseHandler.error(res, e.message);
+      ResponseHandler.error(res, e.message, e.errorCode || e.code || 'ERROR', e.statusCode || 500, e);
     }
   },
 
@@ -142,7 +143,7 @@ module.exports = {
       ResponseHandler.success(res, data);
     } catch (e) {
       logger.error('获取待审批失败:', e);
-      ResponseHandler.error(res, e.message);
+      ResponseHandler.error(res, e.message, e.errorCode || e.code || 'ERROR', e.statusCode || 500, e);
     }
   },
 
@@ -161,7 +162,7 @@ module.exports = {
       ResponseHandler.success(res, data);
     } catch (e) {
       logger.error('获取业务审批状态失败:', e);
-      ResponseHandler.error(res, e.message);
+      ResponseHandler.error(res, e.message, e.errorCode || e.code || 'ERROR', e.statusCode || 500, e);
     }
   },
 };

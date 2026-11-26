@@ -9,9 +9,28 @@ export const authApi = {
     return api.post('/auth/login', credentials)
   },
 
+  // 用户登出
+  logout() {
+    return api.post('/auth/logout')
+  },
+
   // 获取用户信息
-  getUserProfile() {
-    return api.get('/auth/profile')
+  getUserProfile(config = {}) {
+    return api.get('/auth/profile', config)
+  },
+
+  // 获取用户权限
+  getPermissions(timestamp = Date.now()) {
+    return api.get('/auth/permissions', { params: { _t: timestamp } })
+  },
+
+  // 获取/更新主题配置
+  getTheme(config = {}) {
+    return api.get('/auth/theme', config)
+  },
+
+  updateTheme(data, config = {}) {
+    return api.post('/auth/theme', data, config)
   },
 
   // 更新用户资料

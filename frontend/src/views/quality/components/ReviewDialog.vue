@@ -116,7 +116,7 @@
       </el-row>
 
       <el-form-item label="复检日期" prop="inspectionDate">
-        <el-date-picker v-model="reviewForm.inspectionDate" type="date" placeholder="选择复检日期" />
+        <el-date-picker v-model="reviewForm.inspectionDate" type="date" value-format="YYYY-MM-DD" placeholder="选择复检日期" />
       </el-form-item>
 
       <el-form-item label="复检原因" prop="reviewReason">
@@ -204,7 +204,7 @@ const reviewForm = reactive({
   qualifiedQuantity: '',
   unqualifiedQuantity: '',
   inspectorName: '',
-  inspectionDate: new Date(),
+  inspectionDate: dayjs().format('YYYY-MM-DD'),
   reviewReason: '',
   note: '',
   attachments: []
@@ -262,7 +262,7 @@ watch(() => [props.visible, props.row?.id], async ([visible, id]) => {
         reviewForm.qualifiedQuantity = inspectionData.qualifiedQuantity ?? 0
         reviewForm.unqualifiedQuantity = inspectionData.unqualifiedQuantity ?? 0
         reviewForm.inspectorName = authStore.user?.realName || ''
-        reviewForm.inspectionDate = new Date()
+        reviewForm.inspectionDate = dayjs().format('YYYY-MM-DD')
         reviewForm.reviewReason = ''
         reviewForm.note = inspectionData.note || ''
         reviewForm.attachments = Array.isArray(inspectionData.attachments) ? inspectionData.attachments : []
@@ -276,9 +276,8 @@ watch(() => [props.visible, props.row?.id], async ([visible, id]) => {
             dimensionValue: item.dimensionValue ?? item.dimension_value ?? null,
             toleranceUpper: item.toleranceUpper ?? item.tolerance_upper ?? null,
             toleranceLower: item.toleranceLower ?? item.tolerance_lower ?? null,
-            original_result: item.result,
+            originalResult: item.result,
             actualValue: '',
-            actual_value: '',
             result: '',
             remarks: readItemField(item, 'remarks', 'remark') || ''
           }))

@@ -40,36 +40,39 @@ function normalizeExecResult(execResult) {
  */
 const LEGACY_IS_DELETED_TABLES = new Set(['inventory_inbound']);
 
-async function softDelete(conn, table, pkField, pkValue) {
+async function execSoftDelete(conn, table, pkField, operatorSql, values) {
   const exec = conn.execute || conn.query;
-  let sql;
   if (LEGACY_IS_DELETED_TABLES.has(table)) {
     // 兼容仅有 is_deleted 的旧库：尽量双写 deleted_at
-    sql = `UPDATE \`${table}\`
+    const sql = `UPDATE \`${table}\`
             SET is_deleted = 1,
                 deleted_at = COALESCE(deleted_at, NOW())
-          WHERE \`${pkField}\` = ?
+          WHERE \`${pkField}\` ${operatorSql}
             AND (is_deleted = 0 OR is_deleted IS NULL)
             AND deleted_at IS NULL`;
     try {
-      const result = normalizeExecResult(await exec.call(conn, sql, [pkValue]));
-      logger.debug(`[softDelete] ${table}.${pkField}=${pkValue} → affected=${result.affectedRows}`);
+      const result = normalizeExecResult(await exec.call(conn, sql, values));
+      logger.debug(`[softDelete] ${table}.${pkField} → affected=${result.affectedRows}`);
       return result.affectedRows;
     } catch (error) {
       // deleted_at 列不存在时回退只写 is_deleted
       if (!/Unknown column 'deleted_at'/i.test(error.message || '')) {
         throw error;
       }
-      sql = `UPDATE \`${table}\` SET is_deleted = 1 WHERE \`${pkField}\` = ? AND (is_deleted = 0 OR is_deleted IS NULL)`;
-      const result = normalizeExecResult(await exec.call(conn, sql, [pkValue]));
+      const fallbackSql = `UPDATE \`${table}\` SET is_deleted = 1 WHERE \`${pkField}\` ${operatorSql} AND (is_deleted = 0 OR is_deleted IS NULL)`;
+      const result = normalizeExecResult(await exec.call(conn, fallbackSql, values));
       return result.affectedRows;
     }
   }
 
-  sql = `UPDATE \`${table}\` SET deleted_at = NOW() WHERE \`${pkField}\` = ? AND deleted_at IS NULL`;
-  const result = normalizeExecResult(await exec.call(conn, sql, [pkValue]));
-  logger.debug(`[softDelete] ${table}.${pkField}=${pkValue} → affected=${result.affectedRows}`);
+  const sql = `UPDATE \`${table}\` SET deleted_at = NOW() WHERE \`${pkField}\` ${operatorSql} AND deleted_at IS NULL`;
+  const result = normalizeExecResult(await exec.call(conn, sql, values));
+  logger.debug(`[softDelete] ${table}.${pkField} → affected=${result.affectedRows}`);
   return result.affectedRows;
+}
+
+async function softDelete(conn, table, pkField, pkValue) {
+  return execSoftDelete(conn, table, pkField, '= ?', [pkValue]);
 }
 
 /**
@@ -82,14 +85,8 @@ async function softDelete(conn, table, pkField, pkValue) {
  */
 async function softDeleteBatch(conn, table, pkField, pkValues) {
   if (!Array.isArray(pkValues) || pkValues.length === 0) return 0;
-  const exec = conn.execute || conn.query;
   const placeholders = pkValues.map(() => '?').join(', ');
-  const sql = `UPDATE \`${table}\` SET deleted_at = NOW() WHERE \`${pkField}\` IN (${placeholders}) AND deleted_at IS NULL`;
-  const result = normalizeExecResult(await exec.call(conn, sql, pkValues));
-  logger.debug(
-    `[softDelete] ${table}.${pkField} IN (${pkValues.length} ids) → affected=${result.affectedRows}`
-  );
-  return result.affectedRows;
+  return execSoftDelete(conn, table, pkField, `IN (${placeholders})`, pkValues);
 }
 
 /**

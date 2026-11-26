@@ -52,6 +52,8 @@ const stubs = {
   ElOption: { props: ['value', 'label'], template: '<option :value="value">{{ label }}</option>' },
   ElButton: { props: ['disabled'], emits: ['click'], template: '<button type="button" :disabled="disabled" @click="$emit(\'click\')"><slot /></button>' },
   ElAlert: { props: ['title', 'type'], template: '<aside :data-type="type">{{ title }}</aside>' },
+  ElInput: { props: ['modelValue'], emits: ['update:modelValue'], template: '<input :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />' },
+  ElPagination: { props: ['currentPage', 'pageSize', 'total'], emits: ['update:currentPage', 'update:pageSize'], template: '<div data-pagination :data-total="total" />' },
   ElCard: Slot, ElFormItem: Slot, ElTag: Slot, ElIcon: true, EmptyState: true,
   ElTable: Table, ElTableColumn: Column,
 }
@@ -138,7 +140,7 @@ describe('trial balance response and presentation', () => {
     mocks.getTrialBalance.mockResolvedValue(apiResult([...ordinaryRows(), baseRow({ id: 3,
       accountCode: 'EMPTY', openingBalance: 0, totalDebit: 0, debitBalance: 0 })]))
     await open()
-    expect(mocks.getTrialBalance).toHaveBeenCalledWith({ period_id: 10 })
+    expect(mocks.getTrialBalance).toHaveBeenCalledWith({ period_id: 10, nonZeroOnly: 1 })
     expect(wrapper.get('option').text()).toBe('2026年10月')
     expect(tableRows()).toHaveLength(2)
     expect(tableRows()[0]).toMatchObject({ openingDebitAmount: 100, openingCreditAmount: 0, totalDebit: 30, debitBalance: 130 })
@@ -229,7 +231,7 @@ describe('trial balance Excel export', () => {
     mocks.getTrialBalance.mockRejectedValueOnce(new Error('十一月不可用'))
     await wrapper.get('form').trigger('submit')
     await flushPromises()
-    expect(mocks.getTrialBalance).toHaveBeenLastCalledWith({ period_id: 11 })
+    expect(mocks.getTrialBalance).toHaveBeenLastCalledWith({ period_id: 11, nonZeroOnly: 1 })
     expect(mocks.error).toHaveBeenCalledWith('十一月不可用')
     const sheet = await exportSheet()
     expect(sheet.getCell('A1').value).toBe('试算平衡（2026年10月）')
@@ -299,5 +301,46 @@ describe('trial balance Excel export', () => {
     expect(tableRows()).toHaveLength(0)
     expect(wrapper.find('aside').exists()).toBe(false)
     expect(wrapper.findAll('button').find(button => button.text().trim() === '导出').element.disabled).toBe(true)
+  })
+
+  it('paginates large trial balance lists without losing full-period totals, filtering, or full Excel export', async () => {
+    const manyRows = Array.from({ length: 35 }, (_, idx) => baseRow({
+      id: idx + 1,
+      accountCode: String(1001 + idx),
+      accountName: idx === 34 ? '专项银行存款' : `科目-${idx + 1}`,
+      openingBalance: '10.00',
+      totalDebit: '5.00',
+      debitBalance: '15.00',
+    }))
+    mocks.getTrialBalance.mockResolvedValueOnce(apiResult(manyRows))
+    await open()
+
+    const pagination = wrapper.findComponent(stubs.ElPagination)
+    const defaultSize = pagination.props('pageSize')
+    expect(wrapper.get('[data-pagination]').attributes('data-total')).toBe('35')
+    expect(tableRows()).toHaveLength(defaultSize)
+    expect(summaries()).toMatchObject({
+      accountCode: '合计',
+      openingDebitAmount: '¥350.00',
+      totalDebit: '¥175.00',
+      debitBalance: '¥525.00',
+    })
+
+    await pagination.vm.$emit('update:currentPage', 2)
+    await flushPromises()
+    expect(tableRows()).toHaveLength(35 - defaultSize)
+    expect(tableRows()[0].accountCode).toBe(String(1001 + defaultSize))
+    expect(summaries().debitBalance).toBe('¥525.00')
+
+    const sheet = await exportSheet()
+    expect(sheet.rowCount).toBe(38)
+    expect(sheet.getRow(38).values.slice(1)).toEqual(['合计', '', '', '', 350, 0, 175, 0, 525, 0])
+
+    await wrapper.get('input').setValue('专项银行')
+    await flushPromises()
+    expect(wrapper.get('[data-pagination]').attributes('data-total')).toBe('1')
+    expect(tableRows()).toHaveLength(1)
+    expect(tableRows()[0].accountCode).toBe('1035')
+    expect(summaries().debitBalance).toBe('¥15.00')
   })
 })

@@ -13,7 +13,7 @@ import { handleTableRowView } from '@/utils/tableRowView'
 import { formatLocalDate } from '@/utils/format';
 import dayjs from 'dayjs'
 import { formatDate } from '@/utils/helpers/dateUtils'
-import { computed, ref, onMounted, onBeforeUnmount, reactive, watch } from 'vue'
+import { computed, ref, onMounted, onActivated, onBeforeUnmount, reactive, watch } from 'vue'
 import { useDialogLoadSession } from '@/composables/useDialogLoadSession'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus/es/components/message/index'
@@ -918,7 +918,13 @@ const viewPlanDetail = async (row) => {
 // 事件处理函数
 const handleExport = async () => {
   try {
-    const response = await productionApi.exportProductionData(searchForm.value)
+    const [startDate, endDate] = Array.isArray(searchForm.value.dateRange) ? searchForm.value.dateRange : []
+    const { dateRange: _omit, ...rest } = searchForm.value
+    const response = await productionApi.exportProductionData({
+      ...rest,
+      startDate: startDate || undefined,
+      endDate: endDate || undefined
+    })
     // 处理文件下载
     const url = window.URL.createObjectURL(new Blob([response.data]))
     const link = document.createElement('a')
@@ -1295,7 +1301,7 @@ const updateEndDate = () => {
       : dayjs(formData.value.startDate);
 
     // 设置结束日期为开始日期后的4周
-    formData.value.endDate = startDate.add(4, 'week').toDate();
+    formData.value.endDate = startDate.add(4, 'week').format('YYYY-MM-DD');
   }
 }
 // 禁用开始日期之前的日期
@@ -1344,6 +1350,14 @@ const preloadMaterialSpecs = async () => {
 onMounted(async () => {
   preloadMaterialSpecs();
   departmentOptions.value = await loadDepartmentOptions().catch(() => []);
+  fetchPlanList();
+});
+let planActivatedOnce = false;
+onActivated(() => {
+  if (!planActivatedOnce) {
+    planActivatedOnce = true;
+    return;
+  }
   fetchPlanList();
 });
 // 智能采购申请处理函数
@@ -1538,8 +1552,6 @@ const shouldShowPurchaseButton = (material) => {
 };
 const canPurchasePlanMaterials = computed(() => Boolean(currentPlan.value &&
   currentPlan.value.status !== 'completed' && authStore.hasPermission('purchase:requisitions:create')));
-const hasFormMaterialPurchaseActions = computed(() => canPurchasePlanMaterials.value &&
-  materialList.value.some(shouldShowPurchaseButton));
 const hasDetailMaterialPurchaseActions = computed(() => canPurchasePlanMaterials.value &&
   (currentPlan.value?.materials || []).some(shouldShowPurchaseButton));
 // 获取采购按钮的文本
@@ -1934,6 +1946,7 @@ onBeforeUnmount(() => {
               <el-date-picker
                 v-model="formData.startDate"
                 type="date"
+                value-format="YYYY-MM-DD"
                 placeholder="可选，排程后自动回填"
                 class="w-full"
                 @change="updateEndDate"
@@ -2009,6 +2022,7 @@ onBeforeUnmount(() => {
               <el-date-picker
                 v-model="formData.endDate"
                 type="date"
+                value-format="YYYY-MM-DD"
                 placeholder="可选，排程后自动回填"
                 class="w-full"
                 :disabled-date="disableBeforeStartDate"
@@ -2022,6 +2036,7 @@ onBeforeUnmount(() => {
               <el-date-picker
                 v-model="formData.deliveryDate"
                 type="date"
+                value-format="YYYY-MM-DD"
                 placeholder="必填：客户要求的交货日期"
                 class="w-full"
               />
@@ -2094,20 +2109,6 @@ onBeforeUnmount(() => {
               <span :class="{ 'text-danger': compareQuantities(scope.row.stockQuantity || 0, scope.row.requiredQuantity || 0, '<') }">
                 {{ formatQuantity(scope.row.stockQuantity || 0) }}
               </span>
-            </template>
-          </el-table-column>
-          <el-table-column v-if="hasFormMaterialPurchaseActions" label="操作" min-width="80" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header">
-            <template #default="scope">
-              <el-button
-                v-if="shouldShowPurchaseButton(scope.row) && currentPlan && currentPlan.status !== 'completed'"
-                v-permission="'purchase:requisitions:create'"
-                :type="getMaterialRequestStatus(scope.row) ? 'success' : 'primary'"
-                size="small"
-                :disabled="planDetailBusy || modalLoading || getMaterialRequestStatus(scope.row)"
-                @click="handleCreatePurchaseRequest(scope.row)"
-              >
-                {{ getMaterialRequestStatus(scope.row) ? '已申请' : getPurchaseButtonText(scope.row) }}
-              </el-button>
             </template>
           </el-table-column>
         </el-table>

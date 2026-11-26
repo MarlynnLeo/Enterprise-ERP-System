@@ -11,6 +11,7 @@ const FIFOOutboundService = require('../../../services/business/FIFOOutboundServ
 const InventoryTraceabilityService = require('../../../services/business/InventoryTraceabilityService');
 const ProductSalesTraceabilityService = require('../../../services/business/ProductSalesTraceabilityService');
 const db = require('../../../config/db');
+const { parsePagination } = require('../../../utils/safePagination');
 const ExcelJS = require('exceljs');
 const { getInventoryTransactionTypeText } = require('../../../constants/systemConstants');
 const BusinessTypeService = require('../../../services/BusinessTypeService');
@@ -431,9 +432,10 @@ const batchTraceabilityController = {
              JOIN materials m ON m.code = br.parent_material_code
              LEFT JOIN units u ON m.unit_id = u.id
              WHERE br.child_batch_number = ?
+               AND (br.child_material_code = ? OR br.child_material_code IS NULL)
                AND br.relationship_type = 'consume'
              ORDER BY m.code`,
-            [batchNumber]
+            [batchNumber, materialCode]
           );
 
           if (actualConsumed.length > 0) {
@@ -1078,16 +1080,31 @@ const batchTraceabilityController = {
    */
   async getLatestBatches(req, res) {
     try {
-      const { limit = 10 } = req.query;
+      const { limit = 10, keyword, type, page, pageSize } = req.query;
+      const usePagination = page !== undefined || pageSize !== undefined;
+      const trimmedKeyword = String(keyword || '').trim();
+      const normalizedType = ['product', 'material'].includes(String(type || '').trim())
+        ? String(type).trim()
+        : '';
 
-      const safeLimit = Math.max(1, Math.min(parseInt(limit, 10) || 10, 100));
+      const baseWhere = trimmedKeyword
+        ? 'WHERE (m.code LIKE ? OR b.batch_number LIKE ? OR m.name LIKE ?)'
+        : '';
+      const baseParams = trimmedKeyword
+        ? [`%${trimmedKeyword}%`, `%${trimmedKeyword}%`, `%${trimmedKeyword}%`]
+        : [];
+      const outerWhere = normalizedType ? 'WHERE latest.type = ?' : '';
+      const outerParams = normalizedType ? [normalizedType] : [];
+      const allParams = [...baseParams, ...outerParams];
 
-      // 使用库存台账汇总，避免 v_batch_stock 漏掉当前库存为 0 的已售罄批次
-      const query = `
+      const baseSubquery = `
         SELECT
           m.code as material_code,
+          m.name as material_name,
           b.batch_number,
           b.receipt_date as created_at,
+          b.receipt_date,
+          b.last_transaction_at,
           CASE
             WHEN m.material_type = 'product'
               OR EXISTS(
@@ -1124,11 +1141,45 @@ const batchTraceabilityController = {
           GROUP BY il.material_id, il.batch_number
         ) b
         LEFT JOIN materials m ON b.material_id = m.id
-        ORDER BY b.receipt_date DESC, b.last_transaction_at DESC
+        ${baseWhere}
+      `;
+
+      if (usePagination) {
+        const pagination = parsePagination(page, pageSize ?? limit, {
+          defaultPageSize: 20,
+          maxPageSize: 100,
+        });
+        const countSql = `SELECT COUNT(*) as total FROM (${baseSubquery}) latest ${outerWhere}`;
+        const countRows = toRows(await db.query(countSql, allParams));
+        const total = Number(countRows[0]?.total) || 0;
+        const dataSql = `
+          SELECT latest.material_code, latest.material_name, latest.batch_number, latest.created_at, latest.type
+          FROM (${baseSubquery}) latest
+          ${outerWhere}
+          ORDER BY latest.receipt_date DESC, latest.last_transaction_at DESC
+          LIMIT ${pagination.limit} OFFSET ${pagination.offset}
+        `;
+        const result = await db.query(dataSql, allParams);
+        return ResponseHandler.paginated(
+          res,
+          result.rows || [],
+          total,
+          pagination.page,
+          pagination.pageSize,
+          '获取最新批次成功'
+        );
+      }
+
+      const safeLimit = Math.max(1, Math.min(parseInt(limit, 10) || 10, 100));
+      const query = `
+        SELECT latest.material_code, latest.material_name, latest.batch_number, latest.created_at, latest.type
+        FROM (${baseSubquery}) latest
+        ${outerWhere}
+        ORDER BY latest.receipt_date DESC, latest.last_transaction_at DESC
         LIMIT ${safeLimit}
       `;
 
-      const result = await db.query(query);
+      const result = await db.query(query, allParams);
 
       ResponseHandler.success(res, result.rows || [], '获取最新批次成功');
     } catch (error) {

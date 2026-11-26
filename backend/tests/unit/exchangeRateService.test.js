@@ -19,6 +19,7 @@ jest.mock('../../src/utils/logger', () => ({
 }));
 jest.mock('../../src/utils/dateUtils', () => ({
   currentDateString: () => '2026-07-10',
+  toLocalDateString: (v) => (v instanceof Date ? v.toISOString().slice(0, 10) : String(v || '').slice(0, 10)),
 }));
 jest.mock('../../src/services/external/PublicMarketDataService', () => ({
   fetchExchangeRate: jest.fn(),
@@ -36,7 +37,7 @@ describe('ExchangeRateService', () => {
   describe('getList', () => {
     test('should return paginated results with default pagination', async () => {
       pool.query
-        .mockResolvedValueOnce([[{ total: 2 }]]) // count query
+        .mockResolvedValueOnce([[{ totalCount: 2, currencyCount: 2, apiCount: 0, manualCount: 2 }]]) // count query
         .mockResolvedValueOnce([
           [
             { id: 1, from_currency: 'USD', to_currency: 'CNY', rate: 7.25 },
@@ -54,7 +55,7 @@ describe('ExchangeRateService', () => {
 
     test('should filter by from_currency when provided', async () => {
       pool.query
-        .mockResolvedValueOnce([[{ total: 1 }]])
+        .mockResolvedValueOnce([[{ totalCount: 1, currencyCount: 1, apiCount: 0, manualCount: 1 }]])
         .mockResolvedValueOnce([[{ id: 1, from_currency: 'USD' }]]);
 
       await ExchangeRateService.getList({ from_currency: 'USD' });

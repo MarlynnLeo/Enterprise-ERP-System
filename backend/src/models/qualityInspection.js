@@ -534,6 +534,11 @@ class QualityInspection {
       sqlParams.push(filters.status);
     }
 
+    if (filters.supplierId) {
+      query += ' AND qi.supplier_id = ?';
+      sqlParams.push(filters.supplierId);
+    }
+
     if (filters.startDate && filters.endDate) {
       query += ' AND qi.planned_date BETWEEN ? AND ?';
       sqlParams.push(filters.startDate, filters.endDate);
@@ -578,6 +583,9 @@ class QualityInspection {
     }
     if (filters.status) {
       countQuery += ' AND qi.status = ?';
+    }
+    if (filters.supplierId) {
+      countQuery += ' AND qi.supplier_id = ?';
     }
     if (filters.startDate && filters.endDate) {
       countQuery += ' AND qi.planned_date BETWEEN ? AND ?';
@@ -1830,20 +1838,25 @@ class QualityInspection {
 
       // 获取物料
       if (purchaseOrders.length > 0) {
-        const supplierIds = [...new Set(purchaseOrders.map((po) => po.supplier_id))];
-        const materialsResult = await db.query(
-          `
+        const supplierIds = [...new Set(purchaseOrders.map((po) => po.supplier_id))].filter(
+          (id) => id != null
+        );
+        if (supplierIds.length > 0) {
+          const supplierPlaceholders = supplierIds.map(() => '?').join(',');
+          const materialsResult = await db.query(
+            `
           SELECT m.id, m.name, m.code, m.unit_id, u.name as unit_name, u.name as unit
           FROM materials m
           JOIN supplier_materials sm ON m.id = sm.material_id
           LEFT JOIN units u ON m.unit_id = u.id
-          WHERE sm.supplier_id IN(?)
+          WHERE m.deleted_at IS NULL AND sm.supplier_id IN (${supplierPlaceholders})
         `,
-          [supplierIds]
-        );
-        const materials = materialsResult.rows || [];
+            supplierIds
+          );
+          const materials = materialsResult.rows || [];
 
-        data.materials = materials;
+          data.materials = materials;
+        }
       }
     } else {
       // 获取生产工单（按当前用户的生产任务车间范围过滤）
@@ -1874,15 +1887,16 @@ class QualityInspection {
 
       if (type === 'process' && productionOrders.length > 0) {
         // 获取工序
-
+        const taskIds = productionOrders.map((po) => po.id);
+        const taskPlaceholders = taskIds.map(() => '?').join(',');
         const processesResult = await db.query(
           `
           SELECT pp.id, pp.task_id, pp.process_name, pp.sequence, pp.status
           FROM production_processes pp
-          WHERE pp.task_id IN(?)
+          WHERE pp.task_id IN (${taskPlaceholders})
           ORDER BY pp.sequence
         `,
-          [productionOrders.map((po) => po.id)]
+          taskIds
         );
         const processes = processesResult.rows || [];
 
@@ -1918,13 +1932,14 @@ class QualityInspection {
     // 获取标准项
     if (standards.length > 0) {
       const standardIds = standards.map((s) => s.id);
+      const standardPlaceholders = standardIds.map(() => '?').join(',');
       const itemsResult = await db.query(
         `
       SELECT id, standard_id, item_name, item_standard, method, is_required, sequence, created_at, updated_at FROM quality_standard_items
-        WHERE standard_id IN(?)
+        WHERE standard_id IN (${standardPlaceholders})
         ORDER BY sequence
       `,
-        [standardIds]
+        standardIds
       );
       const items = itemsResult.rows || [];
 

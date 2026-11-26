@@ -94,7 +94,8 @@
 
         <!-- 操作 -->
         <template #actions="{ row }">
-            <el-tag v-if="row.status === 'approved'" type="success">已确认</el-tag>
+            <el-tag v-if="row.status === 'paid'" type="info">已发放</el-tag>
+            <el-tag v-else-if="row.status === 'approved'" type="success">已确认</el-tag>
             <el-button
               v-else-if="row.status === 'draft'"
               size="small"

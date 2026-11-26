@@ -507,6 +507,9 @@ const updateOutboundStatus = async (req, res) => {
           ? 'production_outbound'
           : outboundTransactionTypeMap[referenceType] || 'outbound';
 
+        let totalActualRequested = 0;
+        let totalIssuedQty = 0;
+
         for (const item of items) {
           const materialLabel = materialMap.get(item.material_id)?.code || '所选物料';
           try {
@@ -520,6 +523,10 @@ const updateOutboundStatus = async (req, res) => {
             const plannedQuantity = parseFloat(
               item.planned_quantity ?? item.quantity ?? actualQuantity ?? 0
             );
+
+            if (Number.isFinite(actualQuantity) && actualQuantity > 0) {
+              totalActualRequested += actualQuantity;
+            }
 
             // 只有actual_quantity > 0时才扣减库存
             if (actualQuantity > 0) {
@@ -581,6 +588,7 @@ const updateOutboundStatus = async (req, res) => {
               }
 
               if (issueQty > 0) {
+                totalIssuedQty += issueQty;
                 if (isProductionOutbound) {
                   await issueOutboundItemFromDetail({
                     connection,
@@ -633,6 +641,25 @@ const updateOutboundStatus = async (req, res) => {
             err.code = itemError.code;
             throw err;
           }
+        }
+
+        if (totalActualRequested <= 0) {
+          await connection.rollback();
+          return ResponseHandler.error(
+            res,
+            '出库明细实发数量合计必须大于 0，不能完成零实发出库单',
+            'VALIDATION_ERROR',
+            400
+          );
+        }
+        if (totalIssuedQty <= 0) {
+          await connection.rollback();
+          return ResponseHandler.error(
+            res,
+            '所有出库物料当前可用库存均为 0，实际可发数量为 0，不能完成出库',
+            'INSUFFICIENT_STOCK',
+            400
+          );
         }
       }
 
@@ -987,7 +1014,8 @@ const updateOutboundStatus = async (req, res) => {
 const batchUpdateOutboundStatus = async (req, res) => {
   const connection = await db.pool.getConnection();
   try {
-    const { ids, newStatus } = req.body || {};
+    const { ids } = req.body || {};
+    const newStatus = req.body?.newStatus ?? req.body?.status ?? req.body?.new_status;
 
     // 验证参数
     const normalizedIds = Array.isArray(ids) ? [...new Set(ids.map((id) => Number(id)))] : [];

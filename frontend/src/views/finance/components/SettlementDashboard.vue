@@ -106,15 +106,15 @@
         <el-table-column prop="invoiceDate" label="开票日期" width="110" />
         <el-table-column prop="dueDate" label="到期日期" width="110" />
         <el-table-column prop="totalAmount" label="发票金额" width="120" align="right">
-          <template #default="{ row }">{{ formatCurrency(row.totalAmount) }}</template>
+          <template #default="{ row }">{{ formatSettlementAmount(row.totalAmount, row) }}</template>
         </el-table-column>
         <el-table-column prop="paidAmount" :label="paidLabel" width="120" align="right">
-          <template #default="{ row }">{{ formatCurrency(row.paidAmount) }}</template>
+          <template #default="{ row }">{{ formatSettlementAmount(row.paidAmount, row) }}</template>
         </el-table-column>
         <el-table-column prop="balanceAmount" :label="balanceLabel" width="120" align="right">
           <template #default="{ row }">
             <span :class="{ 'text-danger': row.balanceAmount > 0 }">
-              {{ formatCurrency(row.balanceAmount) }}
+              {{ formatSettlementAmount(row.balanceAmount, row) }}
             </span>
           </template>
         </el-table-column>
@@ -131,7 +131,7 @@
             <el-link
               v-if="row.voucherId"
               type="primary"
-              :underline="false"
+              underline="never"
               @click.stop="openVoucherDetail(row)"
               title="穿透查看关联记账凭证"
             >
@@ -161,10 +161,11 @@
 
 <script setup>
 import { getApiErrorMessage } from '@/utils/errorHandler'
-import { computed, reactive, ref, watch, onMounted } from 'vue'
+import { computed, reactive, ref, watch, onMounted, onActivated } from 'vue'
 import { Refresh } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { formatCurrency } from '@/utils/format'
+import { formatSettlementAmount } from './settlementCurrency'
 import { financeApi } from '@/api/finance'
 import VoucherDetailModal from '../gl/entries/VoucherDetailModal.vue'
 
@@ -361,7 +362,10 @@ function resolveFilterParams() {
   }
 }
 
+let loadRequestSeq = 0
+
 async function load() {
+  const requestSeq = ++loadRequestSeq
   loading.value = true
   try {
     const f = resolveFilterParams()
@@ -378,15 +382,17 @@ async function load() {
       ? financeApi.getARSettlementDashboard
       : financeApi.getAPSettlementDashboard
     const res = await api(params)
+    if (requestSeq !== loadRequestSeq) return
     const data = res?.data || res || {}
     asOf.value = data.asOf || ''
     summary.value = { ...summary.value, ...(data.summary || {}) }
     details.value = Array.isArray(data.details) ? data.details : []
   } catch (error) {
+    if (requestSeq !== loadRequestSeq) return
     ElMessage.error(getApiErrorMessage(error, '加载结算看板失败'))
     details.value = []
   } finally {
-    loading.value = false
+    if (requestSeq === loadRequestSeq) loading.value = false
   }
 }
 
@@ -414,8 +420,13 @@ watch(
   { deep: true }
 )
 
+let activatedOnce = false
 onMounted(() => {
   load()
+  activatedOnce = true
+})
+onActivated(() => {
+  if (activatedOnce) load()
 })
 </script>
 
@@ -463,8 +474,8 @@ onMounted(() => {
 
 .stat-card {
   cursor: pointer;
-  margin-bottom: 12px;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  margin-bottom: 0;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
   border: 1px solid transparent;
 }
 
@@ -474,49 +485,51 @@ onMounted(() => {
 
 .stat-card.active {
   border-color: var(--el-color-primary);
-  box-shadow: 0 0 0 1px var(--el-color-primary-light-7);
+  box-shadow: inset 0 -2px 0 var(--color-primary);
 }
 
 .stat-content {
-  min-height: 72px;
+  min-height: 0;
 }
 
 .stat-label {
-  font-size: 12px;
-  color: var(--el-text-color-secondary);
-  margin-bottom: 4px;
+  font-size: var(--font-size-xs, 12px);
+  color: var(--color-text-secondary, var(--el-text-color-secondary));
+  margin-bottom: 0;
 }
 
 .stat-value {
-  font-size: 22px;
-  font-weight: 700;
-  line-height: 1.2;
-  color: var(--el-text-color-primary);
+  font-size: var(--font-size-xl, 18px);
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--color-text-primary, var(--el-text-color-primary));
 }
 
 .stat-value.success {
-  color: var(--el-color-success);
+  color: var(--color-success-text, var(--el-color-success));
 }
 
 .stat-value.warning {
-  color: var(--el-color-warning);
+  color: var(--color-warning-text, var(--el-color-warning));
 }
 
 .stat-value.danger {
-  color: var(--el-color-danger);
+  color: var(--color-danger-text, var(--el-color-danger));
 }
 
 .stat-amount {
-  margin-top: 4px;
-  font-size: 13px;
+  margin-top: 2px;
+  font-size: var(--font-size-xs, 12px);
   font-weight: 600;
-  color: var(--el-text-color-regular);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-regular, var(--el-text-color-regular));
 }
 
 .stat-hint {
-  margin-top: 2px;
-  font-size: 11px;
-  color: var(--el-text-color-placeholder);
+  margin-top: 0;
+  font-size: var(--font-size-xs, 12px);
+  color: var(--color-text-muted, var(--el-text-color-placeholder));
 }
 
 .detail-card :deep(.el-card__header) {

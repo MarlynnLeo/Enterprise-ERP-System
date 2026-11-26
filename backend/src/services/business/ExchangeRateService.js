@@ -8,9 +8,9 @@
 
 const { pool } = require('../../config/db');
 const { softDelete } = require('../../utils/softDelete');
-const cache = require('../../utils/cacheManager');
+const appCache = require('../../utils/appCache');
 const { parsePagination, appendPaginationSQL } = require('../../utils/safePagination');
-const { currentDateString } = require('../../utils/dateUtils');
+const { currentDateString, toLocalDateString } = require('../../utils/dateUtils');
 const { logger } = require('../../utils/logger');
 
 const RATE_COLUMNS =
@@ -62,17 +62,33 @@ class ExchangeRateService {
       vals.push(normalizedTo);
     }
 
-    const [[{ total }]] = await pool.query(
-      `SELECT COUNT(*) AS total FROM exchange_rates ${where}`,
+    const [[statsRow]] = await pool.query(
+      `SELECT COUNT(*) AS totalCount,
+              COUNT(DISTINCT from_currency) AS currencyCount,
+              SUM(CASE WHEN source = 'api' OR source LIKE 'public:%' THEN 1 ELSE 0 END) AS apiCount,
+              SUM(CASE WHEN source IS NULL OR (source <> 'api' AND source NOT LIKE 'public:%') THEN 1 ELSE 0 END) AS manualCount
+         FROM exchange_rates ${where}`,
       vals
     );
+    const total = Number(statsRow?.totalCount || 0);
     const listSql = appendPaginationSQL(
       `SELECT ${RATE_COLUMNS} FROM exchange_rates ${where} ORDER BY effective_date DESC, from_currency`,
       pagination.limit,
       pagination.offset
     );
     const [rows] = await pool.query(listSql, vals);
-    return { rows, total, page: pagination.page, pageSize: pagination.pageSize };
+    return {
+      rows,
+      total,
+      page: pagination.page,
+      pageSize: pagination.pageSize,
+      stats: {
+        totalCount: total,
+        currencyCount: Number(statsRow?.currencyCount || 0),
+        apiCount: Number(statsRow?.apiCount || 0),
+        manualCount: Number(statsRow?.manualCount || 0),
+      },
+    };
   }
 
   /**
@@ -100,7 +116,7 @@ class ExchangeRateService {
       [fromCode, toCode, parsedRate, effective_date, userId, parsedRate]
     );
     // 失效相关缓存
-    cache.invalidatePrefix('rate:');
+    await appCache.deleteByPrefix('rate:');
   }
 
   /**
@@ -109,7 +125,7 @@ class ExchangeRateService {
    */
   static async delete(id) {
     await softDelete(pool, 'exchange_rates', 'id', id);
-    cache.invalidatePrefix('rate:');
+    await appCache.deleteByPrefix('rate:');
   }
 
   /**
@@ -128,7 +144,7 @@ class ExchangeRateService {
       'to'
     );
     const cacheKey = `rate:${fromCode}:${toCode}`;
-    return cache.getOrSet(
+    return appCache.getOrSet(
       cacheKey,
       async () => {
         const [[row]] = await pool.query(
@@ -137,13 +153,7 @@ class ExchangeRateService {
           [fromCode, toCode]
         );
         const today = currentDateString();
-        const rowDate = row?.effective_date
-          ? String(
-              row.effective_date instanceof Date
-                ? row.effective_date.toISOString().slice(0, 10)
-                : row.effective_date
-            ).slice(0, 10)
-          : '';
+        const rowDate = row?.effective_date ? toLocalDateString(row.effective_date) : '';
         // 无记录，或库内日期已过期：从公开 API 拉当天中间价
         if (!row || rowDate < today) {
           try {
@@ -182,7 +192,7 @@ class ExchangeRateService {
        ON DUPLICATE KEY UPDATE rate = VALUES(rate), source = VALUES(source), effective_date = VALUES(effective_date)`,
       [fromC, toC, rate, effectiveDate, `public:${source}`, userId]
     );
-    cache.invalidatePrefix('rate:');
+    await appCache.deleteByPrefix('rate:');
     logger.info(`[ExchangeRate] synced ${fromC}/${toC}=${rate} via ${source}`);
 
     return {

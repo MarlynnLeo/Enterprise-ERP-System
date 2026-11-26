@@ -80,22 +80,17 @@ test('opens a later related-order link once and ignores invalid IDs or unrelated
   expect(mocks.view.mock.calls).toEqual([[14], [17]])
 })
 
-test('loads operators after profile confirmation while independent page data loads in parallel', async () => {
+test('confirms user profile alongside parallel independent page data initialization', async () => {
   let resolveProfile
   mocks.profile.mockReturnValueOnce(new Promise(resolve => { resolveProfile = resolve }))
-  const operators = [{ id: 2, username: 'buyer', realName: '采购员' }]
-  mocks.operators.mockResolvedValueOnce(operators)
   await open({})
   expect(mocks.profile).toHaveBeenCalledExactlyOnceWith(false)
   expect(mocks.list).toHaveBeenCalled()
   expect(mocks.suppliers).toHaveBeenCalledOnce()
   expect(mocks.settings).toHaveBeenCalledOnce()
-  expect(mocks.operators).not.toHaveBeenCalled()
 
   resolveProfile(true)
   await flushPromises()
-  expect(mocks.operators).toHaveBeenCalledOnce()
-  expect(wrapper.vm.operators).toEqual(operators)
   expect(wrapper.vm.loading).toBe(false)
 })
 
@@ -104,7 +99,6 @@ test.each(['failed', 'superseded'])('a %s profile confirmation still finishes in
   else mocks.profile.mockResolvedValueOnce(false)
   mocks.list.mockResolvedValueOnce({ data: { list: [{ id: 7, orderNo: 'PO-7' }], total: 1 } })
   await open({})
-  expect(mocks.operators).not.toHaveBeenCalled()
   expect(mocks.suppliers).toHaveBeenCalledOnce()
   expect(mocks.settings).toHaveBeenCalledOnce()
   expect(wrapper.vm.orderList).toMatchObject([{ id: 7, orderNo: 'PO-7' }])

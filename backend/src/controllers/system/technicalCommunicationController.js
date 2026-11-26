@@ -17,18 +17,13 @@ const MAX_PAGE_SIZE = 100;
 const ALLOWED_STATUSES = new Set(['draft', 'published', 'archived']);
 const ALLOWED_VISIBILITIES = new Set(['public', 'private']);
 
-function normalizePagination(page, pageSize) {
-  const normalizedPage = Math.max(parseInt(page, 10) || 1, 1);
-  const normalizedPageSize = Math.min(
-    Math.max(parseInt(pageSize, 10) || DEFAULT_PAGE_SIZE, 1),
-    MAX_PAGE_SIZE
-  );
+const { parsePagination } = require('../../utils/safePagination');
 
-  return {
-    page: normalizedPage,
-    pageSize: normalizedPageSize,
-    offset: (normalizedPage - 1) * normalizedPageSize,
-  };
+function normalizePagination(page, pageSize) {
+  return parsePagination(page, pageSize, {
+    defaultPageSize: DEFAULT_PAGE_SIZE,
+    maxPageSize: MAX_PAGE_SIZE,
+  });
 }
 
 function normalizeIdList(value) {
@@ -274,9 +269,9 @@ class TechnicalCommunicationController {
       }
 
       if (keyword) {
-        // 使用全文索引优化搜索性能
-        whereConditions.push('MATCH(title, summary, content) AGAINST(? IN NATURAL LANGUAGE MODE)');
-        params.push(keyword);
+        const kw = `%${String(keyword).trim()}%`;
+        whereConditions.push('(title LIKE ? OR summary LIKE ? OR content LIKE ?)');
+        params.push(kw, kw, kw);
       }
 
       const whereClause =
@@ -293,6 +288,7 @@ class TechnicalCommunicationController {
       const paginatedSQL = appendPaginationSQL(
         `SELECT id, title, category, tags, summary, author_id, author_name,
                 status, published_at, view_count, like_count, favorite_count,
+                (SELECT COUNT(*) FROM technical_communication_comments c WHERE c.communication_id = technical_communications.id) AS comment_count,
                 is_pinned, visibility, recipient_count, read_count,
                 created_at, updated_at
          FROM technical_communications

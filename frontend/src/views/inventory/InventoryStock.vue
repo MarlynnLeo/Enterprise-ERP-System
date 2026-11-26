@@ -506,6 +506,7 @@ import { ref, onMounted, onBeforeUnmount, onDeactivated, reactive, computed, wat
 import { Download, Plus, ArrowDown, Document, Close, Printer, Select, ShoppingCart } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { inventoryApi, baseDataApi } from '@/api'
+import { fetchAllOptionPages } from '@/utils/optionLoaders'
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import InventoryStockAdd from './InventoryStockAdd.vue'
 import { useAuthStore } from '@/stores/auth'
@@ -554,7 +555,10 @@ const {
   getItemKey: stockRecordKey
 })
 const loading = ref(false)
-const stockListRequests = usePageRequestScope({ onLeave: () => { loading.value = false } })
+const stockListRequests = usePageRequestScope({
+  onLeave: () => { loading.value = false },
+  onResume: () => { void fetchData() }
+})
 const tableRef = ref(null) // 表格引用
 const selectedRows = ref([]) // 选中的行
 const batchLoading = ref(false) // 批量操作加载状态
@@ -732,17 +736,15 @@ const updateStatistics = async () => {
 // 获取基础数据
 const fetchBaseData = async () => {
   try {
-    const [locationsRes, categoriesRes] = await Promise.all([
-      inventoryApi.getLocations({ limit: 50 }),
-      baseDataApi.getCategories({ limit: 50 })
+    const [locationsData, categoryData] = await Promise.all([
+      fetchAllOptionPages(inventoryApi.getLocations, {}),
+      fetchAllOptionPages(baseDataApi.getCategories, {})
     ])
 
-    // 使用统一解析器处理数据
-    locations.value = parseListData(locationsRes, { enableLog: false })
-    const categoryData = parseListData(categoriesRes, { enableLog: false })
+    locations.value = Array.isArray(locationsData) ? locationsData : []
 
     // 扁平化树形结构的分类数据（如果有children）
-    const flattenCategories = (categories) => {
+    const flattenCategories = (itemsList) => {
       const result = []
       const flatten = (items) => {
         items.forEach(item => {
@@ -758,11 +760,11 @@ const fetchBaseData = async () => {
           }
         })
       }
-      flatten(categories)
+      flatten(itemsList)
       return result
     }
 
-    categories.value = flattenCategories(categoryData)
+    categories.value = flattenCategories(Array.isArray(categoryData) ? categoryData : [])
 
   } catch (error) {
     console.error('获取基础数据失败:', error)
@@ -790,6 +792,7 @@ const handleReset = () => {
   searchQuery.value = ''
   exactMaterialCode.value = ''
   handleResetAdvanced()
+  pagination.currentPage = 1
   fetchData()
 }
 
@@ -812,6 +815,7 @@ const handleSortChange = ({ prop, order }) => {
     sortField.value = prop
     sortOrder.value = order === 'ascending' ? 'ASC' : 'DESC'
   }
+  pagination.currentPage = 1
   fetchData()
 }
 
@@ -1132,6 +1136,11 @@ const goToTraceability = (batchNumber, materialCode) => {
 
 // 导出命令处理
 const handleExportCommand = (command) => {
+  if (command === 'selected') {
+    handleBatchExport()
+    return
+  }
+
   if (tableData.value.length === 0) {
     ElMessage.warning('暂无数据可导出')
     return
@@ -1192,7 +1201,6 @@ const handleCurrentChange = () => {
 
 // 库存调整成功后的处理
 const handleStockAddSuccess = () => {
-  ElMessage.success('库存调整成功')
   fetchData()
 }
 

@@ -20,6 +20,9 @@ const SELF_SERVICE_ROUTES = new Set([
   'auth.js GET /custom-nav',
   'auth.js POST /custom-nav',
   'auth.js DELETE /custom-nav',
+  'auth.js GET /ui-preferences',
+  'auth.js PUT /ui-preferences',
+  'auth.js DELETE /ui-preferences',
   // Conversation is self-service; each business tool checks its own permission.
   'aiAgentRoutes.js POST /chat',
   // History is account-owned. AIChatHistoryService reloads the real grants and

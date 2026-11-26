@@ -13,6 +13,7 @@ const db = require('../../../config/db');
 const pool = db.pool;
 const { parsePagination, appendPaginationSQL } = require('../../../utils/safePagination');
 const ScopeGuard = require('../../../authorization/ScopeGuard');
+const { toLocalDateString } = require('../../../utils/dateUtils');
 
 const DEFECT_ITEM_RESULT_CONDITION = `(
   LOWER(COALESCE(qii.result, '')) IN ('failed', 'fail', 'ng', 'nok', 'unqualified')
@@ -45,7 +46,7 @@ const getQualityStatistics = async (req, res) => {
       const now = new Date();
       const lastMonth = new Date(now.getFullYear(), now.getMonth() - 1, now.getDate());
       dateFilter = 'AND qi.created_at >= ?';
-      dateParams = [lastMonth.toISOString().split('T')[0]];
+      dateParams = [toLocalDateString(lastMonth)];
     }
 
     const [incomingStats] = await pool.query(

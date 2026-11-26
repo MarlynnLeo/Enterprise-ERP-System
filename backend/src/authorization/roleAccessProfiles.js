@@ -25,6 +25,7 @@ const COMMON_PERMISSIONS = Object.freeze([
   'lookup:read',
   'system:notifications',
   'system:notifications:view',
+  'system:notifications:delete',
   'production:plans:view',
 ]);
 

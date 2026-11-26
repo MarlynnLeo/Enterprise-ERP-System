@@ -62,19 +62,9 @@
 
           <div class="form-section">
             <div class="section-title">
-              <el-icon><Location /></el-icon>
-              其他信息
+              <el-icon><Document /></el-icon>
+              个人简介
             </div>
-            <el-form-item label="所在地区">
-              <el-cascader
-                :model-value="localUserForm.location"
-                :options="locationOptions"
-                placeholder="选择所在地区"
-                class="full-width-control"
-                @update:model-value="updateUserFormField('location', $event)"
-              />
-            </el-form-item>
-
             <el-form-item label="个人简介">
               <el-input
                 :model-value="localUserForm.bio"
@@ -175,13 +165,12 @@
 <script setup>
 import { ref, reactive, watch } from 'vue'
 import {
-  User, Check, Close, Edit, Location,
+  User, Check, Close, Edit, Document,
   Lock, RefreshRight, Message, Phone, Briefcase
 } from '@element-plus/icons-vue'
 const props = defineProps({
   activeTab: String,
   userForm: Object,
-  locationOptions: Array,
   isEditing: Boolean,
   saving: Boolean
 })
@@ -241,7 +230,27 @@ const passwordRules = {
     { required: true, message: '请输入当前密码', trigger: 'blur' }
   ],
   newPassword: [
-    { required: true, message: '请输入新密码', trigger: 'blur' }
+    { required: true, message: '请输入新密码', trigger: 'blur' },
+    {
+      validator: (rule, value, callback) => {
+        if (!value || value.length < 8) {
+          callback(new Error('新密码长度不能少于 8 位'))
+          return
+        }
+        const classes = [
+          /[A-Z]/.test(value),
+          /[a-z]/.test(value),
+          /\d/.test(value),
+          /[^A-Za-z0-9]/.test(value)
+        ].filter(Boolean).length
+        if (classes < 2) {
+          callback(new Error('密码必须至少包含大写字母、小写字母、数字、特殊符号中的两类'))
+          return
+        }
+        callback()
+      },
+      trigger: ['blur', 'change']
+    }
   ],
   confirmPassword: [
     { required: true, message: '请确认新密码', trigger: 'blur' },

@@ -329,7 +329,15 @@ const clearClosedDetail = () => {
 }
 onBeforeUnmount(leaveInspectionPage)
 onDeactivated(leaveInspectionPage)
-onActivated(() => { pageActive = true })
+let incomingActivatedOnce = false
+onActivated(() => {
+  pageActive = true
+  if (!incomingActivatedOnce) {
+    incomingActivatedOnce = true
+    return
+  }
+  void fetchData()
+})
 
 // ===== 统计数据 =====
 const inspectionStats = ref({ total: 0, pending: 0, passed: 0, failed: 0, partial: 0 })
@@ -519,8 +527,8 @@ const fetchReworkStatusForFailedInspections = async () => {
   try {
     const res = await qualityApi.getReworkStatusByInspectionIds(failedItems.map(row => row.id))
     const data = parseResponseData(res, {})
-    failedItems.forEach(row => {
-      reworkStatusMap.value[row.id] = data[row.id] || { allow_reinspection: false }
+      failedItems.forEach(row => {
+      reworkStatusMap.value[row.id] = data[row.id] || { allowReinspection: false }
     })
   } catch (error) {
     failedItems.forEach(row => {
@@ -547,7 +555,7 @@ const getReworkHintText = (inspectionId) => {
 // ===== 搜索/分页操作 =====
 const handleSearch = () => { currentPage.value = 1; fetchData() }
 const handleRefresh = () => { searchKeyword.value = ''; statusFilter.value = ''; dateRange.value = []; currentPage.value = 1; fetchData() }
-const handleSizeChange = (val) => { pageSize.value = val; fetchData() }
+const handleSizeChange = (val) => { currentPage.value = 1; pageSize.value = val; fetchData() }
 const handleCurrentChange = (val) => { currentPage.value = val; fetchData() }
 
 // ===== 弹窗操作 =====

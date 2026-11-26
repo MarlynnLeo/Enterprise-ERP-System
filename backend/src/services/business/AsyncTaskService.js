@@ -146,33 +146,21 @@ class AsyncTaskService {
     }
 
     setImmediate(async () => {
-      let connection;
       try {
         logger.debug(
           `[异步任务] 开始创建追溯记录: 类型=${triggerType}, 单号=${data.outbound_no || data.inspection_no || 'N/A'}`
         );
 
-        connection = await db.pool.getConnection();
-        await connection.beginTransaction();
-
         const Traceability = require('../../models/traceability');
         await Traceability.handleAutoTraceability(triggerType, data);
 
-        await connection.commit();
         logger.debug(`[异步任务] 追溯记录创建成功: 类型=${triggerType}`);
       } catch (error) {
-        if (connection) {
-          await connection.rollback();
-        }
         logger.error(`[异步任务] 追溯记录创建失败: ${error.message}`, {
           triggerType,
           data,
           error: error.stack,
         });
-      } finally {
-        if (connection) {
-          connection.release();
-        }
       }
     });
   }

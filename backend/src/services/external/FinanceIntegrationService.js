@@ -307,7 +307,7 @@ class FinanceIntegrationService {
   static async getCurrentPeriod(connection, date = null) {
     const targetDate = date ? toLocalDateString(date) : currentDateString();
     const [periods] = await connection.execute(
-      'SELECT id FROM gl_periods WHERE is_closed = 0 AND start_date <= ? AND end_date >= ?',
+      'SELECT id FROM gl_periods WHERE is_closed = 0 AND COALESCE(is_locked, 0) = 0 AND start_date <= ? AND end_date >= ?',
       [targetDate, targetDate]
     );
 
@@ -820,7 +820,7 @@ class FinanceIntegrationService {
       const itemRows = await SalesOutboundValuationService.getItems(connection, [outboundId]);
 
       if (!itemRows.length) {
-        await connection.rollback();
+        if (!isExternalConn) await connection.rollback();
         throw new Error(`出库单 ${outboundData.outbound_no || '该出库单'} 无明细，不能生成应收`);
       }
 
@@ -898,7 +898,7 @@ class FinanceIntegrationService {
         if (qty <= 0) continue;
         const unitPrice = Number(row.unit_price) || 0;
         if (unitPrice <= 0) {
-          await connection.rollback();
+          if (!isExternalConn) await connection.rollback();
           throw new Error(
             `出库单 ${outboundData.outbound_no || outboundId} 物料“${row.material_code || '所选物料'}”缺少有效单价`
           );
@@ -919,7 +919,7 @@ class FinanceIntegrationService {
       }
 
       if (!invoiceItems.length) {
-        await connection.rollback();
+        if (!isExternalConn) await connection.rollback();
         throw new Error(`出库单 ${outboundData.outbound_no || '该出库单'} 无可开票数量`);
       }
 
@@ -954,7 +954,7 @@ class FinanceIntegrationService {
           });
         }
         if (!invoiceItems.length) {
-          await connection.rollback();
+          if (!isExternalConn) await connection.rollback();
           throw new Error(
             `出库单 ${outboundData.outbound_no || outboundId} 覆盖明细无效，不能生成应收`
           );
@@ -1400,6 +1400,13 @@ class FinanceIntegrationService {
         };
       }
 
+      await this.releaseStaleInactiveSource(
+        connection,
+        'ar_invoices',
+        'sales_return',
+        salesReturn.id
+      );
+
       // 批量解析科目ID（1次查询替代4次）
       const accountIds = await this.resolveAccountIds(['ACCOUNTS_RECEIVABLE', 'SALES_REVENUE']);
       const receivableAccountId = accountIds.ACCOUNTS_RECEIVABLE;
@@ -1533,6 +1540,16 @@ class FinanceIntegrationService {
    * 生成应付发票
    */
   static async generateAPInvoiceFromPurchaseReceipt(purchaseReceipt, userId = null, options = {}) {
+    if (
+      Number(purchaseReceipt?.total_amount ?? NaN) === 0 &&
+      Number(purchaseReceipt?.total_amount_excluding_tax ?? 0) === 0 &&
+      /Replacement receipt/i.test(String(purchaseReceipt?.remarks || ''))
+    ) {
+      return {
+        skipped: true,
+        message: '不良品换货入库单金额为0，无需生成应付发票',
+      };
+    }
     // 默认关闭自动生成；手工接口传 force:true 可绕过开关
     const autoGenerate =
       options.force === true || (await SystemConfigService.get('auto_generate_ap_invoice', false));
@@ -1659,7 +1676,7 @@ class FinanceIntegrationService {
       );
 
       if (receiptItems.length === 0) {
-        await connection.rollback();
+        if (!isExternalConn) await connection.rollback();
         throw new Error(
           `采购入库单 ${purchaseReceipt.receipt_no || '该采购入库单'} 没有明细，不能生成应付发票`
         );
@@ -1709,7 +1726,7 @@ class FinanceIntegrationService {
       );
       const totalAmount = roundMoney(subtotalAmount + taxAmount);
       if (subtotalAmount <= 0) {
-        await connection.rollback();
+        if (!isExternalConn) await connection.rollback();
         throw new Error(
           `采购入库单 ${purchaseReceipt.receipt_no || '该采购入库单'} 物料金额为0，不能生成应付发票`
         );
@@ -2164,6 +2181,13 @@ class FinanceIntegrationService {
           message: '采购红字发票已存在',
         };
       }
+
+      await this.releaseStaleInactiveSource(
+        connection,
+        'ap_invoices',
+        'purchase_return',
+        purchaseReturn.id
+      );
 
       // 批量解析科目ID（1次查询替代4次）
       const accountIds = await this.resolveAccountIds(['ACCOUNTS_PAYABLE', 'GR_IR']);
@@ -2700,9 +2724,13 @@ class FinanceIntegrationService {
             Math.round(parseFloat(item.qualified_quantity || 0) * resolveUnitPrice(item) * 100),
           0
         ) / 100;
-      // 从财务设置获取税率（前端设置的小数格式，如 0.13 = 13%）
+      // 优先使用采购入库单头税率，无显式税率时回退财务设置默认增值税率
       await this.loadConfigurations();
-      const taxRate = normalizeTaxRate(financeConfig.get('tax.defaultVATRate', 0.13), 0.13);
+      const defaultVatRate = financeConfig.get('tax.defaultVATRate', 0.13);
+      const taxRate =
+        purchaseReceipt.tax_rate != null && purchaseReceipt.tax_rate !== ''
+          ? normalizeTaxRate(purchaseReceipt.tax_rate, defaultVatRate)
+          : normalizeTaxRate(defaultVatRate, 0.13);
       const taxRatePercent = roundMoney(taxRate * 100); // 税务发票表使用百分比制
       const taxAmount = calculateTaxAmount(amountExcludingTax, taxRate);
       const totalAmount = roundMoney(amountExcludingTax + taxAmount);

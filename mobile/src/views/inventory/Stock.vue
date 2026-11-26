@@ -93,7 +93,7 @@
                   </span>
                 </div>
                 <div class="card-meta">
-                  <span class="meta-item" v-if="item.spec">规格: {{ item.spec }}</span>
+                  <span class="meta-item" v-if="item.specification || item.spec">规格: {{ item.specification || item.spec }}</span>
                   <span class="meta-item" v-if="item.locationName">{{ item.locationName }}</span>
                   <span class="meta-item" v-if="item.categoryName">{{ item.categoryName }}</span>
                 </div>
@@ -175,13 +175,13 @@
 
 <script setup>
   defineOptions({ name: 'InventoryStock' })
-  import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
+  import { ref, reactive, computed, onMounted, onActivated, onBeforeUnmount } from 'vue'
   import { useRouter } from 'vue-router'
   import { NavBar, Search, Icon, Empty, PullRefresh, List, Popup, Picker, showToast } from 'vant'
   import SvgIcon from '@/components/icons/index.vue'
   import { inventoryApi } from '@/api'
   import { useAuthStore } from '@/stores/auth'
-  import { extractApiList, extractApiPaginated } from '@/utils/apiHelper'
+  import { collectApiPages, extractApiPaginated } from '@/utils/apiHelper'
   import { getAiBusinessHandoff, getAiBusinessFilterParams, watchAiBusinessHandoff } from '@/utils/aiBusinessHandoff'
   import {
     canViewInventoryValues,
@@ -315,8 +315,10 @@
 
   const getWarehouses = async () => {
     try {
-      const res = await inventoryApi.getLocations({ page: 1, pageSize: 50, status: 1 })
-      const items = extractApiList(res)
+      const items = await collectApiPages(
+        (params) => inventoryApi.getLocations(params),
+        { status: 1 }
+      )
       warehouseColumns.value = [
         { text: '全部仓库', value: '' },
         ...items.map((i) => ({ text: i.name, value: String(i.id) }))
@@ -326,8 +328,17 @@
     }
   }
 
+  let activatedOnce = false
   onMounted(() => {
     getWarehouses()
+  })
+  onActivated(() => {
+    if (!activatedOnce) {
+      activatedOnce = true
+      return
+    }
+    getWarehouses()
+    resetAndLoad()
   })
   watchAiBusinessHandoff(router, next => {
     handoff = next

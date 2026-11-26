@@ -142,7 +142,7 @@
         :total="pagination.total"
         :page-sizes="PAGE_SIZE_OPTIONS"
         layout="total, sizes, prev, pager, next, jumper"
-        @size-change="fetchData"
+        @size-change="(val) => { pagination.current = 1; pagination.pageSize = val; fetchData() }"
         @current-change="fetchData"
         class="pagination"
       />
@@ -177,7 +177,7 @@
       </el-form>
       <template #footer>
         <el-button @click="approveDialogVisible = false">取消</el-button>
-        <el-button v-permission="'quality:scrap:update'" type="primary" @click="submitApprove">提交审批</el-button>
+        <el-button v-permission="'quality:scrap:approve'" type="primary" @click="submitApprove">提交审批</el-button>
       </template>
         </AppDialog>
 

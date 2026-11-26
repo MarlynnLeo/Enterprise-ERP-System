@@ -136,6 +136,11 @@ const fetchVoucherDetail = async () => {
     return;
   }
 
+  if (String(entry.value?.id ?? '') !== String(id)) {
+    entry.value = null;
+    items.value = [];
+  }
+
   loading.value = true;
   error.value = '';
   try {
@@ -166,10 +171,16 @@ const fetchVoucherDetail = async () => {
 
 watch(
   () => [props.modelValue, props.voucherId],
-  ([visible, id]) => {
+  ([visible, id], previous = []) => {
+    const [, prevId] = Array.isArray(previous) ? previous : [];
     detailRequests.start('voucher');
     detailRequests.start('print');
     printLoading.value = false;
+    if (String(id ?? '') !== String(prevId ?? '')) {
+      entry.value = null;
+      items.value = [];
+      error.value = '';
+    }
     if (visible && id) {
       fetchVoucherDetail();
     } else if (!visible) {

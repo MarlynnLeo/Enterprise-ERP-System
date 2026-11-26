@@ -44,6 +44,7 @@
             range-separator="至"
             start-placeholder="开始日期"
             end-placeholder="结束日期"
+            value-format="YYYY-MM-DD"
             @change="handleSearch"
           />
         </el-form-item>
@@ -313,6 +314,7 @@
               <el-date-picker
                 v-model="shippingForm.outbound_date"
                 type="date"
+                value-format="YYYY-MM-DD"
                 placeholder="选择出库日期"
                 :disabled-date="disabledDate"
               />
@@ -361,6 +363,7 @@
             <el-icon><Van /></el-icon> 批量发货
           </el-button>
           <el-button
+            v-permission="'sales:reports:view'"
             @click="handleExport"
           >
             <el-icon><Download /></el-icon> 导出
@@ -381,24 +384,28 @@ import { useDictionaryStore } from '@/stores/dictionary'
 import { useAuthStore } from '@/stores/auth'
 import { parseListData } from '@/utils/responseParser'
 import { getCommonStatusText, getCommonStatusColor } from '@/constants/systemConstants'
-import { computed, ref, reactive, watch, onMounted, onDeactivated, onBeforeUnmount } from 'vue'
+import { computed, ref, reactive, watch, onMounted, onActivated, onDeactivated, onBeforeUnmount } from 'vue'
+import dayjs from 'dayjs'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { Download, Van, Select, Close } from '@element-plus/icons-vue'
 import { salesApi } from '@/api'
-import { useRoute } from 'vue-router'
+import { useRouter, useRoute } from 'vue-router'
+import { usePageRequestScope } from '@/composables/usePageRequestScope'
 import { formatDate } from '@/utils/helpers/dateUtils'
 import { getApiErrorMessage } from '@/utils/errorHandler'
 
 const dictStore = useDictionaryStore()
 const authStore = useAuthStore()
 const canCreateOutbound = computed(() => authStore.hasPermission('sales:outbound:create'))
+const router = useRouter()
 const route = useRoute()
 // 常量定义
 const DEFAULT_PAGE_SIZE = 10
 const _TABLE_HEIGHT = 'calc(100vh - 280px)' // 与销售出库页面保持一致
 // 数据定义
 const loading = ref(false)
+const listRequests = usePageRequestScope({ onLeave: () => { loading.value = false } })
 const tableData = ref([])
 const deliveryRecordKey = row => row.orderItemId ?? `${row.orderId}:${row.materialId}`
 const total = ref(0)
@@ -445,13 +452,15 @@ const isBatchShipping = ref(false)
 const shippingItems = ref([])
 const shippingLoading = ref(false)
 const shippingForm = reactive({
-  outbound_date: new Date(),
+  outbound_date: dayjs().format('YYYY-MM-DD'),
   remark: ''
 })
 // 正在处理的订单项集合（用于防止重复提交）
 const processingItems = ref(new Set())
 // 获取发货统计数据
 const fetchDeliveryStats = async () => {
+  const isCurrent = listRequests.start('list')
+  if (!isCurrent()) return
   loading.value = true
   try {
     const params = {
@@ -472,6 +481,7 @@ const fetchDeliveryStats = async () => {
       params.orderId = route.query.orderId
     }
     const response = await salesApi.getDeliveryStats(params)
+    if (!isCurrent()) return
     // 使用统一解析器
     tableData.value = parseListData(response, { enableLog: false })
     total.value = Number(response.data?.total) || tableData.value.length
@@ -482,6 +492,7 @@ const fetchDeliveryStats = async () => {
       unshipped: 0
     }
   } catch (error) {
+    if (!isCurrent()) return
     console.error('获取发货统计数据失败:', error)
     ElMessage.error('获取数据失败: ' + (getApiErrorMessage(error, '网络错误')))
     // 设置默认值，避免页面出错
@@ -494,7 +505,7 @@ const fetchDeliveryStats = async () => {
       unshipped: 0
     }
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 // 搜索处理
@@ -503,11 +514,16 @@ const handleSearch = () => {
   fetchDeliveryStats()
 }
 // 重置搜索
-const handleReset = () => {
+const handleReset = async () => {
   searchForm.search = ''
   searchForm.status = ''
   searchForm.dateRange = null
   currentPage.value = 1
+  if (route.query.orderId) {
+    const restQuery = { ...route.query }
+    delete restQuery.orderId
+    await router.replace({ query: restQuery })
+  }
   fetchDeliveryStats()
 }
 // 分页处理
@@ -522,8 +538,8 @@ const handlePageChange = (page) => {
 }
 // 查看订单详情
 const viewOrderDetails = (orderId) => {
-  // 跳转到订单详情页面
-  window.open(`/sales/orders?orderId=${orderId}`, '_blank')
+  if (!orderId) return
+  router.push({ path: '/sales/orders', query: { orderId: String(orderId) } })
 }
 // 查看发货明细
 const viewDeliveryDetails = async (record) => {
@@ -636,7 +652,11 @@ const clearSelection = () => {
 }
 // 检查行是否可选择
 const checkSelectable = (row) => {
-  return canShip(row)
+  if (!canShip(row)) return false
+  if (selectedRows.value.length > 0 && selectedRows.value[0]?.customerId != null && row?.customerId != null) {
+    return String(selectedRows.value[0].customerId) === String(row.customerId)
+  }
+  return true
 }
 // 检查是否可以发货
 const canShip = (row) => {
@@ -673,7 +693,7 @@ const handleSingleShipping = (row) => {
     ...row,
     shippingQuantity: Math.min(row.unshippedQuantity, row.stockQuantity || 0)
   }]
-  shippingForm.outbound_date = new Date()
+  shippingForm.outbound_date = dayjs().format('YYYY-MM-DD')
   shippingForm.remark = ''
   shippingDialogVisible.value = true
 }
@@ -691,13 +711,19 @@ const handleBatchShipping = () => {
     return
   }
 
+  const customerIds = [...new Set(selectedRows.value.map(r => r.customerId).filter(id => id !== null && id !== undefined))]
+  if (customerIds.length > 1) {
+    ElMessage.warning('同一出库单只能包含同一客户的订单项，请先取消不同客户的勾选')
+    return
+  }
+
   detailDialogVisible.value = false
   isBatchShipping.value = true
   shippingItems.value = selectedRows.value.map(row => ({
     ...row,
     shippingQuantity: Math.min(row.unshippedQuantity, row.stockQuantity || 0)
   }))
-  shippingForm.outbound_date = new Date()
+  shippingForm.outbound_date = dayjs().format('YYYY-MM-DD')
   shippingForm.remark = ''
   shippingDialogVisible.value = true
 }
@@ -818,11 +844,19 @@ const disabledDate = (time) => {
   return time.getTime() > Date.now()
 }
 // 页面加载时获取数据
+let statsActivatedOnce = false
 onMounted(() => {
   // 如果URL中有订单号，自动填充到搜索框
   if (route.query.orderNo) {
     searchForm.search = route.query.orderNo
     ElMessage.info(`已自动筛选订单: ${route.query.orderNo}`)
+  }
+  fetchDeliveryStats()
+})
+onActivated(() => {
+  if (!statsActivatedOnce) {
+    statsActivatedOnce = true
+    return
   }
   fetchDeliveryStats()
 })

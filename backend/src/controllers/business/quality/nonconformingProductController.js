@@ -20,7 +20,7 @@ const getList = async (req, res) => {
       severity: req.query.severity,
       material_id: req.query.materialId || req.query.material_id,
       inspection_id: req.query.inspectionId || req.query.inspection_id,
-      keyword: req.query.keyword,
+      keyword: req.query.keyword || req.query.ncpNo || req.query.ncp_no || req.query.search,
       startDate: req.query.startDate || req.query.start_date,
       endDate: req.query.endDate || req.query.end_date,
     };
@@ -70,7 +70,13 @@ const create = async (req, res) => {
     return ResponseHandler.success(res, result, '不合格品单创建成功');
   } catch (error) {
     logger.error('Failed to create NCP:', error);
-    return ResponseHandler.error(res, '创建不合格品单失败', 'OPERATION_ERROR', 500, error);
+    return ResponseHandler.error(
+      res,
+      error.message || '创建不合格品单失败',
+      error.code || error.errorCode || 'OPERATION_ERROR',
+      error.statusCode || error.httpStatus || 500,
+      error
+    );
   }
 };
 
@@ -133,8 +139,8 @@ const completeHandling = async (req, res) => {
     return ResponseHandler.error(
       res,
       error.message || '完成不合格品处理失败',
-      'OPERATION_ERROR',
-      500,
+      error.code || error.errorCode || 'OPERATION_ERROR',
+      error.statusCode || error.httpStatus || 500,
       error
     );
   }
@@ -150,7 +156,13 @@ const deleteNcp = async (req, res) => {
     return ResponseHandler.success(res, null, '不合格品单删除成功');
   } catch (error) {
     logger.error('Failed to delete NCP:', error);
-    return ResponseHandler.error(res, '删除不合格品单失败', 'OPERATION_ERROR', 500, error);
+    return ResponseHandler.error(
+      res,
+      error.message || '删除不合格品单失败',
+      error.code || error.errorCode || 'OPERATION_ERROR',
+      error.statusCode || error.httpStatus || 500,
+      error
+    );
   }
 };
 
@@ -241,8 +253,8 @@ const applyConcession = async (req, res) => {
     return ResponseHandler.error(
       res,
       error.message || '特采申请失败',
-      'OPERATION_ERROR',
-      500,
+      error.code || error.errorCode || 'OPERATION_ERROR',
+      error.statusCode || error.httpStatus || 500,
       error
     );
   }

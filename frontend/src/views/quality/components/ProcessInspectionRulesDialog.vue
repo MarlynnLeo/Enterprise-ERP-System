@@ -64,7 +64,7 @@
     width="500px"
   >
     <el-form ref="ruleFormRef" :model="ruleForm" :rules="ruleFormRules" label-width="100px">
-      <el-form-item label="工序">
+      <el-form-item label="工序" prop="processId">
         <el-select v-model="ruleForm.processId" placeholder="全部工序" filterable clearable class="w-full">
           <el-option v-for="p in processOptions" :key="p.id" :label="p.name" :value="p.id" />
         </el-select>
@@ -101,7 +101,7 @@
         </el-select>
       </el-form-item>
       <el-form-item label="启用状态">
-        <el-switch v-model="ruleForm.is_enabled" />
+        <el-switch v-model="ruleForm.isEnabled" />
       </el-form-item>
       <el-form-item label="备注">
         <el-input v-model="ruleForm.note" type="textarea" placeholder="请输入备注" />
@@ -155,13 +155,13 @@ const ruleFormRef = ref(null)
 
 // 默认表单值
 const getDefaultRuleForm = () => ({
-  process_id: null,
-  product_id: null,
-  inspection_interval: DEFAULT_INTERVAL,
-  sample_rate: DEFAULT_SAMPLE_RATE,
-  punch_interval: DEFAULT_PUNCH_INTERVAL,
-  template_id: null,
-  is_enabled: true,
+  processId: null,
+  productId: null,
+  inspectionInterval: DEFAULT_INTERVAL,
+  sampleRate: DEFAULT_SAMPLE_RATE,
+  punchInterval: DEFAULT_PUNCH_INTERVAL,
+  templateId: null,
+  isEnabled: true,
   note: ''
 })
 
@@ -172,8 +172,9 @@ const openAddRule = () => {
   showAddRule.value = true
 }
 const ruleFormRules = {
-  inspection_interval: [{ required: true, message: '请输入检验间隔', trigger: 'blur' }],
-  sample_rate: [{ required: true, message: '请输入抽检比例', trigger: 'blur' }]
+  processId: [{ required: true, message: '请选择工序', trigger: 'change' }],
+  inspectionInterval: [{ required: true, message: '请输入检验间隔', trigger: 'blur' }],
+  sampleRate: [{ required: true, message: '请输入抽检比例', trigger: 'blur' }]
 }
 
 const fetchRules = async () => {
@@ -194,7 +195,7 @@ const fetchRules = async () => {
 const fetchProcesses = async () => {
   const session = loadSession
   try {
-    const processes = await loadProductionProcessOptions({ pageSize: 50 })
+    const processes = await loadProductionProcessOptions({ pageSize: 200 })
     if (session !== loadSession || !props.visible) return
     processOptions.value = processes.map(process => ({
       ...process,
@@ -251,7 +252,7 @@ const debouncedSearchProducts = (query) => {
 const fetchTemplates = async () => {
   const session = loadSession
   try {
-    const templates = await loadQualityTemplateOptions({ inspection_type: 'process', pageSize: 50 })
+    const templates = await loadQualityTemplateOptions({ inspection_type: 'process', pageSize: 200 })
     if (session === loadSession && props.visible) templateOptions.value = templates
   } catch (error) {
     console.error('获取模板列表失败:', error)
@@ -260,7 +261,22 @@ const fetchTemplates = async () => {
 
 const handleEdit = (row) => {
   editingRule.value = row
-  ruleForm.value = { ...row }
+  if (row.productId && !productOptions.value.some(p => Number(p.id) === Number(row.productId))) {
+    productOptions.value = [
+      { id: row.productId, code: row.productCode || '', name: row.productName || `产品 #${row.productId}` },
+      ...productOptions.value
+    ]
+  }
+  ruleForm.value = {
+    processId: row.processId ?? null,
+    productId: row.productId ?? null,
+    inspectionInterval: row.inspectionInterval ?? DEFAULT_INTERVAL,
+    sampleRate: row.sampleRate ?? DEFAULT_SAMPLE_RATE,
+    punchInterval: row.punchInterval ?? DEFAULT_PUNCH_INTERVAL,
+    templateId: row.templateId ?? null,
+    isEnabled: row.isEnabled !== undefined ? Boolean(row.isEnabled) : true,
+    note: row.note ?? ''
+  }
   showAddRule.value = true
 }
 

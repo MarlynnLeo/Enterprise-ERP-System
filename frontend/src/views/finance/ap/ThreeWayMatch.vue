@@ -226,7 +226,8 @@
           v-model:page-size="pageSize"
           :total="total"
           background
-          layout="total, prev, pager, next"
+          layout="total, sizes, prev, pager, next"
+          @size-change="handleSizeChange"
           @current-change="loadList"
         />
       </div>
@@ -248,7 +249,7 @@
             filterable
             remote
             clearable
-            :remote-method="searchReceipts"
+            :remote-method="debouncedSearchReceipts"
             :loading="receiptLoading"
             placeholder="搜索入库单号 / 供应商"
             class="w-full"
@@ -256,7 +257,7 @@
             <el-option
               v-for="r in receiptOptions"
               :key="r.id"
-              :label="`${r.receiptNo} · ${r.supplierName || ''} · ¥${r.totalAmount ?? 0}`"
+              :label="`${r.receiptNo} · ${r.supplierName || ''} · ${formatSettlementAmount(r.totalAmount ?? 0, r)}`"
               :value="r.id"
             />
           </el-select>
@@ -387,13 +388,15 @@ import { createFinanceBatchActions } from '@/views/finance/composables/financeBa
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { getApiErrorMessage } from '@/utils/errorHandler'
-import { ref, reactive, computed, onMounted, watch } from 'vue'
+import { ref, reactive, computed, onMounted, onActivated, watch } from 'vue'
+import { createDebouncedRemoteSearch } from '@/utils/debouncedSearch'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { Refresh, View, Edit, Check, Close, Plus } from '@element-plus/icons-vue'
 import { financeApi } from '@/api/finance'
 import { purchaseApi } from '@/api/purchase'
 import { formatCurrency } from '@/utils/format'
+import { formatSettlementAmount } from '../components/settlementCurrency'
 import { parsePaginatedData, parseListData } from '@/utils/responseParser'
 import { useListDetailNavigation } from '@/composables/useListDetailNavigation'
 import { usePageRequestScope } from '@/composables/usePageRequestScope'
@@ -503,7 +506,10 @@ function statusType(s) {
   )
 }
 
+let listRequestSeq = 0
+
 async function loadList() {
+  const requestSeq = ++listRequestSeq
   loading.value = true
   try {
     const res = await financeApi.listThreeWayMatches({
@@ -511,6 +517,7 @@ async function loadList() {
       pageSize: pageSize.value,
       status: filter.status || undefined,
     })
+    if (requestSeq !== listRequestSeq) return
     const parsed = parsePaginatedData(res, { enableLog: false })
     list.value = parsed.list
     total.value = parsed.total
@@ -518,10 +525,17 @@ async function loadList() {
       selectedMatch.value = list.value.find((r) => r.id === selectedMatch.value.id) || null
     }
   } catch (e) {
+    if (requestSeq !== listRequestSeq) return
     ElMessage.error(getApiErrorMessage(e, '加载失败'))
   } finally {
-    loading.value = false
+    if (requestSeq === listRequestSeq) loading.value = false
   }
+}
+
+function handleSizeChange(val) {
+  pageSize.value = val
+  page.value = 1
+  loadList()
 }
 
 function resetFilter() {
@@ -547,6 +561,8 @@ async function searchReceipts(keyword = '') {
     receiptLoading.value = false
   }
 }
+
+const debouncedSearchReceipts = createDebouncedRemoteSearch(searchReceipts)
 
 function openCreate() {
   if (creating.value) return
@@ -636,14 +652,16 @@ async function openEdit(row) {
 
 async function saveLines() {
   if (!detail.value?.id || savingLines.value) return
+  const targetId = detail.value.id
   if (editLines.value.some(line => !Number.isFinite(line.invoiceQty) || line.invoiceQty < 0 ||
     !Number.isFinite(line.invoicePrice) || line.invoicePrice < 0)) {
     ElMessage.warning('请填写有效的发票数量和单价')
     return
   }
+  const isCurrent = detailRequests.start('save')
   savingLines.value = true
   try {
-    const res = await financeApi.updateThreeWayMatchLines(detail.value.id, {
+    const res = await financeApi.updateThreeWayMatchLines(targetId, {
       lines: editLines.value.map((l) => ({
         id: l.id,
         material_id: l.materialId,
@@ -651,14 +669,16 @@ async function saveLines() {
         invoice_price: l.invoicePrice,
       })),
     })
+    if (!isCurrent() || !detailVisible.value || detail.value?.id !== targetId) return
     detail.value = res?.data || res
     editMode.value = false
     ElMessage.success('发票量价已更新，容差已重算')
     loadList()
   } catch (e) {
+    if (!isCurrent()) return
     ElMessage.error(getApiErrorMessage(e, '保存失败'))
   } finally {
-    savingLines.value = false
+    if (isCurrent()) savingLines.value = false
   }
 }
 
@@ -707,7 +727,14 @@ async function cancelMatch(row) {
   }
 }
 
-onMounted(loadList)
+let activatedOnce = false
+onMounted(() => {
+  loadList()
+  activatedOnce = true
+})
+onActivated(() => {
+  if (activatedOnce) loadList()
+})
 
 const { checkedRows, batchBusy, onBatchSelectionChange, onBatchBusyChange, handleBatchComplete } = useFinanceBatchSelection(list, matchTableRef)
 const batchActions = createFinanceBatchActions('threeWayMatch', financeApi)

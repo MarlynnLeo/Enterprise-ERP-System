@@ -46,8 +46,16 @@ export const financeApi = {
     return api.delete(`/finance/entries/${id}`)
   },
 
+  getEntryItems(id) {
+    return api.get(`/finance/entries/${id}/items`)
+  },
+
   // 过账（后端实际为 post 操作，非 approve）
   approveEntry(id) {
+    return api.patch(`/finance/entries/${id}/post`)
+  },
+
+  postEntry(id) {
     return api.patch(`/finance/entries/${id}/post`)
   },
 

@@ -9,17 +9,19 @@ const { ResponseHandler } = require('../../../utils/responseHandler');
 const { logger } = require('../../../utils/logger');
 const { parsePagination } = require('../../../utils/safePagination');
 const ScopeGuard = require('../../../authorization/ScopeGuard');
+const { buildDateRangeSql } = require('../../../middleware/dataYearScope');
 
 const { getConnection, pool } = require('../../../config/db');
 
-// 按 (order_id, material_id) 精确汇总已发货数量：
+// 按 (order_id, material_id) 精确汇总净已发货数量（出库扣减已完成退货）：
 // 1. 不与未聚合的 sales_order_items 内连接，消除同订单同物料多行明细造成的 JOIN 翻倍；
-// 2. related_orders 仅使用严格 JSON_CONTAINS 精确匹配订单ID，彻底消除 LIKE '%1%' 误匹配 10/11/21。
+// 2. related_orders 仅使用严格 JSON_CONTAINS 精确匹配订单ID，彻底消除 LIKE '%1%' 误匹配 10/11/21；
+// 3. 扣减同一订单同一物料已完成的销售退货数量。
 const SHIPPED_SUMMARY_SUBQUERY = `
   SELECT
     matched.order_id,
     matched.material_id,
-    SUM(matched.quantity) as shipped_quantity
+    GREATEST(0, SUM(matched.quantity)) as shipped_quantity
   FROM (
     SELECT
       CASE
@@ -45,6 +47,15 @@ const SHIPPED_SUMMARY_SUBQUERY = `
      )
     WHERE sob.deleted_at IS NULL
       AND sob.status IN ('completed', 'processing')
+    UNION ALL
+    SELECT
+      sr.order_id,
+      sri.product_id as material_id,
+      -sri.quantity as quantity
+    FROM sales_return_items sri
+    INNER JOIN sales_returns sr ON sr.id = sri.return_id
+    WHERE sr.deleted_at IS NULL
+      AND sr.status = 'completed'
   ) matched
   WHERE matched.order_id IS NOT NULL
   GROUP BY matched.order_id, matched.material_id
@@ -108,11 +119,10 @@ exports.getDeliveryStats = async (req, res) => {
       params.push(orderId);
     }
 
-    // 日期范围筛选
-    if (startDate && endDate) {
-      whereClause += ' AND so.created_at BETWEEN ? AND ?';
-      params.push(startDate, endDate);
-    }
+    // 日期范围筛选（支持单边与闭合区间，保持索引友好）
+    const dateRange = buildDateRangeSql('so.created_at', startDate, endDate, { isDateTime: true });
+    whereClause += dateRange.sql;
+    params.push(...dateRange.params);
 
     whereClause += scopeClause.where;
     params.push(...scopeClause.params);

@@ -14,7 +14,7 @@
   >
     <el-descriptions :column="3" border class="mb-20">
       <el-descriptions-item label="检验单号">{{ inspection?.inspectionNo }}</el-descriptions-item>
-      <el-descriptions-item label="生产任务">{{ inspection?.task_code }}</el-descriptions-item>
+      <el-descriptions-item label="生产任务">{{ inspection?.taskCode }}</el-descriptions-item>
       <el-descriptions-item label="产品名称">{{ inspection?.productName }}</el-descriptions-item>
       <el-descriptions-item label="批次号">{{ inspection?.batchNo }}</el-descriptions-item>
       <el-descriptions-item label="检验数量">{{ inspection?.quantity }} {{ inspection?.unit }}</el-descriptions-item>

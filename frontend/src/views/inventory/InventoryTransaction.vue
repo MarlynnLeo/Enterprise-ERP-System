@@ -14,7 +14,7 @@
   <div class="module-page inventory-transaction-container" v-else>
     <PageHeader title="库存流水报表" subtitle="查看库存出入库流水记录">
       <template #actions>
-<el-button type="primary" @click="handleExport">
+        <el-button v-if="canExportTransactions" type="primary" @click="handleExport">
           <el-icon><Download /></el-icon> 导出报表
         </el-button>
       </template>
@@ -251,7 +251,7 @@ import { inventoryApi } from '@/api/inventory';
 import { loadLocationOptions } from '@/utils/optionLoaders';
 import { formatCurrency, formatNumber } from '@/utils/format'
 import { formatDateTime } from '@/utils/helpers/dateUtils'
-import { ref, onMounted, onUnmounted, nextTick, reactive, computed } from 'vue'
+import { ref, onMounted, onActivated, onDeactivated, onUnmounted, nextTick, reactive, computed } from 'vue'
 import { debounce } from 'lodash-es'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { Download, TrendCharts, PieChart, Histogram } from '@element-plus/icons-vue'
@@ -259,9 +259,22 @@ import { echarts } from '@/utils/echartsCore'
 import { getInventoryTransactionTypeText, getInventoryTransactionTypeColor } from '@/constants/systemConstants'
 import { getCssTokenValue } from '@/utils/designTokens'
 import { useListDetailNavigation } from '@/composables/useListDetailNavigation'
+import { usePageRequestScope } from '@/composables/usePageRequestScope'
 import { useDictionaryStore } from '@/stores/dictionary'
+import { useAuthStore } from '@/stores/auth'
+import { canExportMaterialPrices } from '@/utils/priceVisibility'
 import dayjs from 'dayjs'
 const dictionaryStore = useDictionaryStore()
+const authStore = useAuthStore()
+const canExportTransactions = computed(() =>
+  authStore.hasPermission('inventory:transactions:export') && canExportMaterialPrices(authStore.hasPermission)
+)
+const pageRequests = usePageRequestScope({
+  onLeave: () => {
+    debouncedFetchTransactionList.cancel?.()
+    loading.value = false
+  }
+})
 // 页面数据
 const loading = ref(false)
 const transactionTableRef = ref(null)
@@ -395,6 +408,8 @@ const handleSearch = () => {
 }
 // 获取交易列表
 const fetchTransactionList = async () => {
+  const isCurrent = pageRequests.start('list')
+  if (!isCurrent()) return
   try {
     loading.value = true
     // 安全检查：确保 pagination 对象存在
@@ -412,6 +427,7 @@ const fetchTransactionList = async () => {
       locationId: searchForm.value.locationId || ''
     }
     const response = await inventoryApi.getTransactions(params)
+    if (!isCurrent()) return
     // 拦截器已解包，response.data 就是业务数据
     const responseData = response.data
     // 处理统计数据 - 确保所有字段都有默认值
@@ -436,6 +452,7 @@ const fetchTransactionList = async () => {
       pagination.total = Number(responseData.total) || 0
     }
   } catch (error) {
+    if (!isCurrent()) return
     console.error('获取库存流水数据失败:', error)
     ElMessage.error('获取库存流水数据失败')
     // 确保即使出错也有默认值
@@ -443,7 +460,7 @@ const fetchTransactionList = async () => {
       pagination.total = 0
     }
   } finally {
-    loading.value = false
+    if (isCurrent()) loading.value = false
   }
 }
 // 性能优化：防抖搜索
@@ -549,18 +566,22 @@ const calculateBeforeAfterQuantity = () => {
 }
 // 获取统计数据
 const fetchStatsData = async () => {
+  const isCurrent = pageRequests.start('stats')
+  if (!isCurrent()) return null
   try {
     const params = {
-      startDate: searchForm.value.dateRange[0],
-      endDate: searchForm.value.dateRange[1],
+      startDate: searchForm.value.dateRange?.[0] || '',
+      endDate: searchForm.value.dateRange?.[1] || '',
       materialName: searchForm.value.materialName,
       transactionType: searchForm.value.transactionType,
       locationId: searchForm.value.locationId
     }
 
     const response = await inventoryApi.getTransactionStats(params)
+    if (!isCurrent()) return null
     return response.data
   } catch (error) {
+    if (!isCurrent()) return null
     console.error('获取统计数据失败:', error)
     ElMessage.error('获取统计数据失败')
     return null
@@ -779,8 +800,8 @@ const handleExport = async () => {
   try {
 
     const params = {
-      startDate: searchForm.value.dateRange[0],
-      endDate: searchForm.value.dateRange[1],
+      startDate: searchForm.value.dateRange?.[0] || '',
+      endDate: searchForm.value.dateRange?.[1] || '',
       materialName: searchForm.value.materialName,
       transactionType: searchForm.value.transactionType,
       locationId: searchForm.value.locationId
@@ -919,6 +940,7 @@ const transactionViewNavigation = computed(() => ({
 const handleSizeChange = (val) => {
   if (pagination) {
     pagination.pageSize = val
+    pagination.currentPage = 1
     fetchTransactionList()
   }
 }
@@ -964,16 +986,34 @@ const initializeData = () => {
   activeTab.value = 'list'
 }
 // 初始化
+let activatedOnce = false
 onMounted(() => {
   // 初始化所有数据
   initializeData()
   fetchBaseData()
   fetchTransactionList()
+  activatedOnce = true
   // 监听窗口大小变化
   window.addEventListener('resize', handleResize)
 })
+onActivated(() => {
+  if (!activatedOnce) {
+    activatedOnce = true
+    return
+  }
+  fetchTransactionList()
+  if (activeTab.value === 'stats') {
+    nextTick(() => {
+      initCharts()
+    })
+  }
+})
+onDeactivated(() => {
+  debouncedFetchTransactionList.cancel?.()
+})
 // 组件销毁时清理
 onUnmounted(() => {
+  debouncedFetchTransactionList.cancel?.()
   // 移除窗口大小变化监听器
   window.removeEventListener('resize', handleResize)
   // 清理图表实例

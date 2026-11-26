@@ -409,7 +409,7 @@ import { handleTableRowView } from '@/utils/tableRowView'
 import { formatLocalDate } from '@/utils/format';
 import { buildPurchaseReturnItems, purchaseReturnLineAmount, purchaseReturnTotal } from '@/utils/purchaseReturns';
 import { parseListData, parsePaginatedData } from '@/utils/responseParser';
-import { ref, reactive, computed, onMounted, watch, onBeforeUnmount, onDeactivated } from 'vue';
+import { ref, reactive, computed, onMounted, onActivated, watch, onBeforeUnmount, onDeactivated } from 'vue';
 const returnTableRef = ref(null);
 import { ElMessage } from 'element-plus/es/components/message/index';
 import { Plus, Edit, Delete, Check, Close, Finished } from '@element-plus/icons-vue';
@@ -560,6 +560,14 @@ onMounted(async () => {
     console.error('退货单初始化加载异常:', error);
   }
 });
+let returnsActivatedOnce = false;
+onActivated(() => {
+  if (!returnsActivatedOnce) {
+    returnsActivatedOnce = true;
+    return;
+  }
+  void Promise.allSettled([loadReturns(), loadCompletedReceipts()]);
+});
 // 方法：加载退货单列表
 async function loadReturns() {
   loading.value = true;
@@ -629,7 +637,7 @@ async function loadCompletedReceipts() {
     const response = await purchaseApi.getReceipts({
       status: 'completed',
       limit: 50
-    });
+    }, { headers: { 'X-Data-Year': 'all' } });
     // 使用统一解析器
     const receiptsData = parseListData(response, { enableLog: false });
     // 确保所有属性都有有效值并映射到组件需要的格式
@@ -1036,6 +1044,7 @@ function searchReturns() {
 }
 // 方法：处理页面大小变化
 function handleSizeChange(size) {
+  pagination.value.current = 1;
   pagination.value.size = size;
   loadReturns();
 }

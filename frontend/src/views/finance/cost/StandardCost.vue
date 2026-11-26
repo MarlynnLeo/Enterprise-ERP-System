@@ -228,7 +228,7 @@
           :page-sizes="PAGE_SIZE_OPTIONS"
           :total="pagination.total"
           layout="total, sizes, prev, pager, next, jumper"
-          @size-change="loadStandardCosts"
+          @size-change="handleSizeChange"
           @current-change="loadStandardCosts"
         />
       </div>
@@ -464,7 +464,7 @@
           <el-input-number v-model="overheadForm.rate" :min="0" :precision="4" :step="1" class="w-full"></el-input-number>
         </el-form-item>
         <el-form-item label="生效日期" required>
-          <el-date-picker v-model="overheadForm.effective_date" type="date" value-format="YYYY-MM-DD" class="w-full"></el-date-picker>
+          <el-date-picker v-model="overheadForm.effectiveDate" type="date" value-format="YYYY-MM-DD" class="w-full"></el-date-picker>
         </el-form-item>
       </el-form>
       <template #footer>
@@ -484,7 +484,7 @@ import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import { formatLocalDate } from '@/utils/format'
-import { ref, reactive, computed, onMounted, watch } from 'vue'
+import { ref, reactive, computed, onMounted, onActivated, watch } from 'vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { Plus, View, Setting, RefreshLeft, Delete, Refresh } from '@element-plus/icons-vue'
@@ -573,7 +573,7 @@ const globalOverheadTemplates = ref([])
 const overheadForm = reactive({
   templateId: null,
   rate: 0,
-  effective_date: formatLocalDate(new Date())
+  effectiveDate: formatLocalDate(new Date())
 })
 
 const allocationBases = [
@@ -628,7 +628,16 @@ function handleRowDblClick(row) {
 }
 
 // 加载标准成本列表
+let stdCostListRequestSeq = 0
+let activatedOnce = false
+
+const handleSizeChange = () => {
+  pagination.page = 1
+  loadStandardCosts()
+}
+
 const loadStandardCosts = async () => {
+  const requestSeq = ++stdCostListRequestSeq
   loading.value = true
   try {
     const response = await financeApi.cost.getStandardCostList({
@@ -637,6 +646,7 @@ const loadStandardCosts = async () => {
       productName: searchForm.productName || undefined,
       productCode: searchForm.productCode || undefined
     })
+    if (requestSeq !== stdCostListRequestSeq) return
 
     const data = response.data
     costList.value = (data.items || data.list || []).map(row => ({ ...row, isActive: row.isActive === true || row.isActive === 1 || row.isActive === '1' }))
@@ -645,10 +655,13 @@ const loadStandardCosts = async () => {
       selectedCost.value = costList.value.find(c => c.productId === selectedCost.value.productId) || null
     }
   } catch (error) {
+    if (requestSeq !== stdCostListRequestSeq) return
     console.error('加载标准成本失败:', error)
     ElMessage.error('加载标准成本失败')
   } finally {
-    loading.value = false
+    if (requestSeq === stdCostListRequestSeq) {
+      loading.value = false
+    }
   }
 }
 
@@ -819,7 +832,7 @@ const openAddOverheadForm = async () => {
   await fetchGlobalOverheadTemplates()
   overheadForm.templateId = null
   overheadForm.rate = 0
-  overheadForm.effective_date = formatLocalDate(new Date())
+  overheadForm.effectiveDate = formatLocalDate(new Date())
   addOverheadFormVisible.value = true
 }
 
@@ -845,7 +858,7 @@ const saveProductOverhead = async () => {
     ElMessage.warning('单品专属价格必须为非负数')
     return
   }
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(overheadForm.effective_date || '')) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(overheadForm.effectiveDate || '')) {
     ElMessage.warning('请选择生效日期')
     return
   }
@@ -855,14 +868,14 @@ const saveProductOverhead = async () => {
   try {
     const payload = {
       name: template.name,
-      allocation_base: template.allocationBase ?? template.allocation_base,
+      allocationBase: template.allocationBase,
       rate: overheadForm.rate,
-      product_id: productId,
-      product_category: null,
-      cost_center_id: template.costCenterId || null,
+      productId,
+      productCategory: null,
+      costCenterId: template.costCenterId || null,
       priority: 99,
-      effective_date: overheadForm.effective_date,
-      is_active: true
+      effectiveDate: overheadForm.effectiveDate,
+      isActive: true
     }
 
     await financeApi.cost.saveAllocationRule(payload)
@@ -914,6 +927,14 @@ const refreshAfterOverheadChange = async (productId, successMessage) => {
 
 // 页面加载时初始化
 onMounted(() => {
+  loadStandardCosts()
+})
+
+onActivated(() => {
+  if (!activatedOnce) {
+    activatedOnce = true
+    return
+  }
   loadStandardCosts()
 })
 

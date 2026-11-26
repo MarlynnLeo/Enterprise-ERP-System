@@ -11,14 +11,15 @@ const unitService = {
       const queryParams = [];
 
       // 添加过滤条件
-      const keyword = filters.unit_name || filters.unitName || filters.search || filters.keyword;
+      const keyword =
+        filters.unit_name || filters.unitName || filters.name || filters.search || filters.keyword;
       if (keyword) {
         query += ' AND (name LIKE ? OR code LIKE ?)';
         queryParams.push(`%${keyword}%`, `%${keyword}%`);
       }
-      if (filters.status !== undefined) {
+      if (filters.status !== undefined && filters.status !== null && filters.status !== '') {
         query += ' AND status = ?';
-        queryParams.push(filters.status);
+        queryParams.push(Number(filters.status));
       }
 
       // 获取总数 — 使用子查询包裹，避免依赖 SELECT * 替换

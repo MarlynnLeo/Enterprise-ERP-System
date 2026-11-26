@@ -138,4 +138,23 @@ describe('request optimizer mutation consistency', () => {
       .filter((event) => event.type === 'erp:api-mutated')
     expect(mutationEvents[0].detail).toEqual({ url: '/user-activities/online-time' })
   })
+
+  test('preserves Date instances during fast plain-clone and supports readonlyCache opt-in', async () => {
+    const createdAt = new Date('2026-10-01T00:00:00Z')
+    const payload = Object.assign(Object.create(null), { rows: [{ id: 1, createdAt }] })
+    const adapter = vi.fn(async (config) => responseFor(config, payload))
+    const client = createClient(adapter)
+
+    const mutableHit1 = await client.get('/accounts/tree')
+    mutableHit1.data.rows[0].id = 999
+    const mutableHit2 = await client.get('/accounts/tree')
+    expect(mutableHit2.data.rows[0].id).toBe(1)
+    expect(mutableHit2.data.rows[0].createdAt).toBeInstanceOf(Date)
+    expect(mutableHit2.data.rows[0].createdAt.getTime()).toBe(createdAt.getTime())
+
+    const readonly1 = await client.get('/accounts/readonly', { readonlyCache: true })
+    const readonly2 = await client.get('/accounts/readonly', { readonlyCache: true })
+    expect(readonly1.data).toBe(readonly2.data)
+    expect(adapter).toHaveBeenCalledTimes(2)
+  })
 })

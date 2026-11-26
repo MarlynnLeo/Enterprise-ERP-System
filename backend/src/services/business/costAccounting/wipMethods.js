@@ -17,7 +17,7 @@ const {
 
 const WIP_TASK_DATE_FILTER = `DATE(pt.created_at) <= ?
   AND pt.deleted_at IS NULL AND pt.status <> 'cancelled'
-  AND (pt.status NOT IN ('completed', 'warehoused')
+  AND (pt.status NOT IN ('completed', 'warehoused', 'warehousing')
        OR COALESCE(pt.completed_at, pt.actual_end_date) > ?)`;
 
 module.exports = {
@@ -46,7 +46,9 @@ module.exports = {
           LEFT JOIN categories c ON m.category_id = c.id
           LEFT JOIN categories pc ON m.product_category_id = pc.id
           WHERE pt.created_at <= ?
-            AND (pt.status NOT IN ('completed', 'cancelled') OR pt.actual_end_date > ?)
+            AND pt.deleted_at IS NULL
+            AND pt.status <> 'cancelled'
+            AND (pt.status NOT IN ('completed', 'warehoused', 'warehousing') OR COALESCE(pt.completed_at, pt.actual_end_date) > ?)
         `,
         [`${endDateStr} 23:59:59`, endDateStr]
       );
@@ -82,14 +84,19 @@ module.exports = {
         // 获取成本配置（只查一次，移到循环外）
         const settings = await this.getCostSettings();
         const OverheadAllocationService = require('../OverheadAllocationService');
+        const overheadConfigs =
+          typeof OverheadAllocationService.loadActiveConfigsForDate === 'function'
+            ? await OverheadAllocationService.loadActiveConfigsForDate(endDateStr, connection)
+            : [];
 
         for (const task of wipTasks) {
           const taskMaterialCost = matCostMap.get(task.id) || 0;
           const totalHours = laborMap.get(task.id) || 0;
           const taskLaborCost = Precision.round2(Precision.mul(totalHours, settings.laborRate));
 
-          // 制造费用：统一通过分摊规则引擎计算
-          const ohResult = await OverheadAllocationService.calculateOverhead({
+          // 制造费用：优先使用预加载规则匹配计算（消除逐任务查库 N+1）；
+          // 无预加载规则（如未配置或测试 stub calculateOverhead）时回退标准服务方法
+          const ohParams = {
             productId: task.product_id,
             costCenterId: task.cost_center_id,
             laborCost: taskLaborCost,
@@ -97,7 +104,12 @@ module.exports = {
             quantity: task.planned_quantity,
             materialCost: taskMaterialCost,
             date: endDateStr,
-          });
+          };
+          const ohResult =
+            overheadConfigs.length > 0 &&
+            typeof OverheadAllocationService.calculateOverheadFromConfigs === 'function'
+              ? OverheadAllocationService.calculateOverheadFromConfigs(overheadConfigs, ohParams)
+              : await OverheadAllocationService.calculateOverhead(ohParams);
           const taskOverheadCost = Precision.round2(ohResult.overhead);
 
           const taskTotalCost = taskMaterialCost + taskLaborCost + taskOverheadCost;
@@ -409,6 +421,10 @@ module.exports = {
         // 获取成本配置（只查一次，移到循环外）
         const settings = await this.getCostSettings();
         const OverheadAllocationService = require('../OverheadAllocationService');
+        const overheadConfigs =
+          typeof OverheadAllocationService.loadActiveConfigsForDate === 'function'
+            ? await OverheadAllocationService.loadActiveConfigsForDate(snapDate, connection)
+            : [];
 
         for (const task of wipTasks) {
           const materialCost = matCostMap.get(task.task_id) || 0;
@@ -432,8 +448,9 @@ module.exports = {
           const actualHours = laborMap.get(task.task_id) || 0;
           const laborCost = Precision.round2(Precision.mul(actualHours, settings.laborRate));
 
-          // 制造费用：统一通过分摊规则引擎计算
-          const ohResult = await OverheadAllocationService.calculateOverhead({
+          // 制造费用：优先使用预加载规则匹配计算（消除逐任务查库 N+1）；
+          // 无预加载规则（如未配置或测试 stub calculateOverhead）时回退标准服务方法
+          const ohParams = {
             productId: task.product_id,
             costCenterId: task.cost_center_id,
             laborCost: laborCost,
@@ -441,7 +458,12 @@ module.exports = {
             quantity: task.planned_quantity,
             materialCost: materialCost,
             date: snapDate,
-          });
+          };
+          const ohResult =
+            overheadConfigs.length > 0 &&
+            typeof OverheadAllocationService.calculateOverheadFromConfigs === 'function'
+              ? OverheadAllocationService.calculateOverheadFromConfigs(overheadConfigs, ohParams)
+              : await OverheadAllocationService.calculateOverhead(ohParams);
           const overheadCost = Precision.round2(ohResult.overhead);
 
           const totalCost = Precision.sumRound2(materialCost, laborCost, overheadCost);

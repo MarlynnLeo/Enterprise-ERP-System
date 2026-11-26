@@ -23,32 +23,54 @@
 
   const pageConfig = computed(() => ({
     title: '检验模板',
+    showDataYear: false,
     searchPlaceholder: '搜索模板名称或编码',
+    filterField: 'inspectionType',
+    filterParam: 'inspectionType',
     filterTabs: [
       { label: '全部', value: 'all' },
-      { label: 'IQC', value: 'IQC' },
-      { label: 'IPQC', value: 'IPQC' },
-      { label: 'FQC', value: 'FQC' }
+      { label: '来料检验', value: 'incoming' },
+      { label: '过程检验', value: 'process' },
+      { label: '成品检验', value: 'final' },
+      { label: '首件检验', value: 'first_article' }
     ],
     fields: {
       id: 'id',
-      title: 'name',
-      subtitle: 'code',
+      title: 'templateName',
+      subtitle: 'templateCode',
       icon: 'description',
       details: [
-        { label: '模板编码', field: 'code' },
-        { label: '检验类型', field: 'inspection_type' },
-        { label: '检验项数', field: 'item_count', suffix: '项' },
+        { label: '模板编码', field: 'templateCode' },
+        {
+          label: '检验类型',
+          field: (item) =>
+            ({
+              incoming: '来料检验',
+              process: '过程检验',
+              final: '成品检验',
+              first_article: '首件检验'
+            }[item.inspectionType] || item.inspectionType || '—')
+        },
+        {
+          label: '检验项数',
+          field: (item) =>
+            (Array.isArray(item.inspectionItems)
+              ? item.inspectionItems
+              : item.InspectionItems || []
+            ).length,
+          suffix: '项'
+        },
         { label: '更新时间', field: 'updatedAt', type: 'date' }
       ],
       tags: [
         {
-          field: 'inspection_type',
+          field: 'inspectionType',
           type: 'status',
           map: {
-            IQC: { text: '来料检验', color: 'primary' },
-            IPQC: { text: '过程检验', color: 'warning' },
-            FQC: { text: '成品检验', color: 'success' }
+            incoming: { text: '来料检验', color: 'primary' },
+            process: { text: '过程检验', color: 'warning' },
+            final: { text: '成品检验', color: 'success' },
+            first_article: { text: '首件检验', color: 'default' }
           }
         },
         {

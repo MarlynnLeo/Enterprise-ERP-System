@@ -22,10 +22,10 @@
 
       <CellGroup inset title="退货信息">
         <Cell title="客户名称" :value="detail.customerName || '--'" />
-        <Cell title="关联订单" :value="detail.orderCode || '--'" />
+        <Cell title="关联订单" :value="detail.orderNo || '--'" />
         <Cell title="退货日期" :value="formatDate(detail.returnDate || detail.createdAt)" />
         <Cell title="退货金额" :value="displayAmount(detail.totalAmount)" />
-        <Cell title="退货原因" :value="detail.reason || '--'" />
+        <Cell title="退货原因" :value="detail.returnReason || '--'" />
       </CellGroup>
 
       <CellGroup inset title="退货明细" v-if="detail.items && detail.items.length > 0">
@@ -33,8 +33,8 @@
           v-for="(item, index) in detail.items"
           :key="index"
           :title="item.materialName || item.productName || item.materialCode || item.productCode || '未命名物料'"
-          :value="`${item.quantity} ${item.unit || '件'}`"
-          :label="`退货原因: ${item.reason || '--'}`"
+          :value="`${item.quantity} ${item.unitName || item.unit || '件'}`"
+          :label="`退货原因: ${item.reason || detail.returnReason || '--'}`"
         />
       </CellGroup>
 

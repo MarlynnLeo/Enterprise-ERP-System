@@ -23,12 +23,25 @@ export const MATERIAL_PRICE_UPDATE_PERMISSIONS = [
   'inventory:value:update',
 ]
 
+export const MATERIAL_PRICE_EXPORT_PERMISSIONS = [
+  'finance:price:export',
+  'finance:pricing:export',
+  'finance:cost:export',
+  'purchase:price:export',
+  'sales:price:export',
+  'inventory:value:export',
+]
+
 export function canViewMaterialPrices(hasPermission) {
   return MATERIAL_PRICE_VIEW_PERMISSIONS.some((code) => hasPermission(code))
 }
 
 export function canMaintainMaterialPrices(hasPermission) {
   return MATERIAL_PRICE_UPDATE_PERMISSIONS.some((code) => hasPermission(code))
+}
+
+export function canExportMaterialPrices(hasPermission) {
+  return MATERIAL_PRICE_EXPORT_PERMISSIONS.some((code) => hasPermission(code))
 }
 
 export function formatMaskedPrice(value, canView, formatCurrency) {

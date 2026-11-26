@@ -1,145 +1,30 @@
 /*
- * Shared statistic card skin.
+ * Shared statistic card skin (Classic Compact Horizontal Summary Strip).
  *
- * ProductionDataView owns the reference visual language. This file adapts the
- * older el-card based stat blocks to the same rounded icon-card style without
- * touching each page's data flow.
+ * All enabled themes (workspace / kacon / dark) and presets share the same
+ * compact horizontal summary-strip card layout:
+ * - Outer row forms a single 1px-bordered rounded container with 1px cell dividers
+ * - Decorative icons are hidden (--stat-card-icon-size: 0px)
+ * - Label sits on the left (order: 1) and tabular mono number on the right (order: 2)
+ * - Secondary metrics / hints wrap cleanly underneath (order: 3)
+ * - Semantic number colors use contrast-safe theme tokens (--color-*-text)
  */
 
 :root {
   --stat-card-bg: var(--color-bg-base);
   --stat-card-hover-bg: var(--color-bg-light, var(--color-bg-hover));
   --stat-card-border: var(--color-border-base);
+  --stat-card-divider: var(--color-border-light, var(--color-border-base));
   --stat-card-radius: var(--radius-lg, 12px);
-  --stat-card-icon-size: 40px;
+  --stat-card-icon-size: 0px;
   --stat-card-accent: var(--color-text-secondary);
   --stat-card-icon-color: var(--color-text-secondary);
   --stat-card-purple: var(--color-primary);
 }
 
-.statistics-row,
-.stats-cards,
-.stats-row {
-  gap: var(--module-section-gap, 16px) !important;
-  margin-bottom: var(--module-section-gap, 16px) !important;
-  align-items: stretch;
-}
-
-/* el-row 自带 gutter 间距，禁用 gap 避免双重间隙导致换行 */
-.statistics-row.el-row,
-.stats-cards.el-row,
-.stats-row.el-row {
-  gap: 0 !important;
-}
-
-.statistics-row {
-  display: flex;
-  flex-wrap: wrap;
-}
-
-.statistics-row > .stat-card,
-.stats-cards > .stat-card,
-.stats-row > .stat-card {
-  flex: 1 1 180px !important;
-  min-width: 160px;
-}
-
-.statistics-row > .stat-card:nth-child(1),
-.stats-row > .stat-card:nth-child(1),
-.stats-cards > .stat-card:nth-child(1),
-.stats-cards > .el-col:nth-child(1) .stat-card {
-  --stat-card-accent: var(--color-primary);
-  --stat-card-icon-color: var(--color-on-primary);
-}
-
-.statistics-row > .stat-card:nth-child(2),
-.stats-row > .stat-card:nth-child(2),
-.stats-cards > .stat-card:nth-child(2),
-.stats-cards > .el-col:nth-child(2) .stat-card {
-  --stat-card-accent: var(--color-success);
-  --stat-card-icon-color: var(--color-on-success, var(--color-on-primary));
-}
-
-.statistics-row > .stat-card:nth-child(3),
-.stats-row > .stat-card:nth-child(3),
-.stats-cards > .stat-card:nth-child(3),
-.stats-cards > .el-col:nth-child(3) .stat-card {
-  --stat-card-accent: var(--color-warning);
-  --stat-card-icon-color: var(--color-on-warning, var(--color-on-primary));
-}
-
-.statistics-row > .stat-card:nth-child(4),
-.stats-row > .stat-card:nth-child(4),
-.stats-cards > .stat-card:nth-child(4),
-.stats-cards > .el-col:nth-child(4) .stat-card {
-  --stat-card-accent: var(--color-danger);
-  --stat-card-icon-color: var(--color-on-danger, var(--color-on-primary));
-}
-
-.statistics-row > .stat-card:nth-child(5),
-.stats-row > .stat-card:nth-child(5),
-.stats-cards > .stat-card:nth-child(5),
-.stats-cards > .el-col:nth-child(5) .stat-card {
-  --stat-card-accent: var(--color-info, var(--color-text-secondary));
-  --stat-card-icon-color: var(--color-on-info, var(--color-on-primary));
-}
-
-.statistics-row > .stat-card:nth-child(6),
-.stats-row > .stat-card:nth-child(6),
-.stats-cards > .stat-card:nth-child(6),
-.stats-cards > .el-col:nth-child(6) .stat-card {
-  --stat-card-accent: var(--stat-card-purple);
-}
-
-.theme-blue { --stat-card-accent: var(--color-primary); }
-.stat-card.primary-card,
-.stat-card.online,
-.stat-icon--primary {
-  --stat-card-accent: var(--color-primary);
-  --stat-card-icon-color: var(--color-on-primary);
-}
-.theme-green,
-.stat-card.success-card,
-.stat-card.normal,
-.stat-card.completed,
-.stat-card.approved,
-.stat-icon--success {
-  --stat-card-accent: var(--color-success);
-  --stat-card-icon-color: var(--color-on-success, var(--color-on-primary));
-}
-.theme-orange,
-.stat-card.warning-card,
-.stat-card.pending,
-.stat-card.in-progress,
-.stat-card.maintenance,
-.stat-card.warning,
-.stat-icon.pending,
-.stat-icon.warning,
-.stat-icon--warning {
-  --stat-card-accent: var(--color-warning);
-  --stat-card-icon-color: var(--color-on-warning, var(--color-on-primary));
-}
-.stat-card.info-card,
-.stat-card.partial,
-.stat-icon.info,
-.stat-icon.total,
-.stat-icon--info {
-  --stat-card-accent: var(--color-info, var(--color-text-secondary));
-  --stat-card-icon-color: var(--color-on-info, var(--color-on-primary));
-}
-.theme-purple {
-  --stat-card-accent: var(--stat-card-purple);
-}
-.stat-card.repair,
-.stat-card.scrapped,
-.stat-card.danger,
-.stat-card.overdue,
-.stat-card.offline,
-.stat-card.alarm {
-  --stat-card-accent: var(--color-danger);
-  --stat-card-icon-color: var(--color-on-danger, var(--color-on-primary));
-}
-
+/* ============================================================
+ * 基础兜底（独立于 .module-page 之外的零散 .stat-card，如性能策略与单测夹具）
+ * ============================================================ */
 .stat-card {
   border-radius: var(--stat-card-radius) !important;
 }
@@ -148,59 +33,23 @@
   background: var(--stat-card-bg) !important;
   border: 1px solid var(--stat-card-border) !important;
   box-shadow: none;
-  padding: 16px !important;
+  padding: 12px 16px !important;
   display: flex !important;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 12px;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
   text-align: left !important;
   overflow: hidden;
   transition: border-color 0.2s ease, background-color 0.2s ease;
 }
 
-.stat-card:not(.el-card).stat-card--auto-icon {
-  display: grid !important;
-  grid-template-columns: var(--stat-card-icon-size) minmax(0, 1fr);
-  grid-template-rows: auto auto;
-  align-content: center;
-  column-gap: 12px;
-  row-gap: 2px;
-  min-height: 82px;
-}
-
-.stat-card:not(.el-card):hover {
+.stat-card:not(.el-card):hover,
+.el-card.stat-card:hover {
   border-color: color-mix(in srgb, var(--stat-card-accent) 30%, var(--stat-card-border)) !important;
   background: var(--stat-card-hover-bg) !important;
   box-shadow: none;
   transform: none !important;
-}
-
-.stat-card:not(.el-card) .stat-card__icon,
-.stat-card:not(.el-card) .stat-card-auto-icon,
-.stat-card:not(.el-card) .stat-icon,
-.stat-card:not(.el-card) .icon-container {
-  width: var(--stat-card-icon-size) !important;
-  height: var(--stat-card-icon-size) !important;
-  min-width: var(--stat-card-icon-size) !important;
-  border-radius: var(--radius-md, 8px) !important;
-  background: var(--color-bg-section) !important;
-  border: 1px solid var(--color-border-light) !important;
-  color: var(--color-text-secondary) !important;
-  display: inline-flex !important;
-  align-items: center !important;
-  justify-content: center !important;
-  box-shadow: none;
-}
-
-.stat-card:not(.el-card).stat-card--auto-icon .stat-card-auto-icon {
-  grid-column: 1;
-  grid-row: 1 / span 2;
-}
-
-.stat-card:not(.el-card) .stat-content,
-.stat-card:not(.el-card) .stat-info {
-  flex: 1;
-  min-width: 0;
 }
 
 .el-card.stat-card {
@@ -211,23 +60,19 @@
   transition: border-color 0.2s ease, background-color 0.2s ease;
 }
 
-.el-card.stat-card:hover {
-  border-color: color-mix(in srgb, var(--stat-card-accent) 30%, var(--stat-card-border)) !important;
-  background: var(--stat-card-hover-bg) !important;
-  box-shadow: none;
-  transform: none !important;
-}
-
 .el-card.stat-card > .el-card__body {
   position: relative;
-  min-height: 82px;
-  overflow: hidden;
-  padding: 16px 16px 16px 76px !important;
+  min-height: 48px;
+  overflow: visible;
+  padding: 12px 16px !important;
   display: flex !important;
-  flex-direction: column;
-  align-items: flex-start !important;
-  justify-content: center;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: baseline !important;
+  justify-content: space-between;
+  gap: 4px 12px;
   text-align: left !important;
+  box-sizing: border-box;
 }
 
 .el-card.stat-card > .el-card__body::before,
@@ -235,370 +80,342 @@
   display: none !important;
 }
 
-.el-card.stat-card .stat-card-auto-icon,
-.el-card.stat-card .stat-icon,
-.el-card.stat-card .icon-container {
-  position: absolute !important;
-  left: 16px;
-  top: 50%;
+.stat-card .stat-card__icon,
+.stat-card .stat-card-auto-icon,
+.stat-card .stat-icon,
+.stat-card .icon-container {
   width: var(--stat-card-icon-size) !important;
   height: var(--stat-card-icon-size) !important;
   min-width: var(--stat-card-icon-size) !important;
-  border-radius: var(--radius-md, 8px) !important;
-  background: var(--color-bg-section) !important;
-  border: 1px solid var(--color-border-light) !important;
-  color: var(--color-text-secondary) !important;
-  display: inline-flex !important;
-  align-items: center !important;
-  justify-content: center !important;
-  transform: translateY(-50%);
+  display: none !important;
   box-shadow: none;
 }
 
-.el-card.stat-card .stat-card-auto-icon > .el-icon,
-.el-card.stat-card .stat-icon > .el-icon,
-.el-card.stat-card .icon-container > .el-icon,
-.stat-card:not(.el-card) .stat-card-auto-icon > .el-icon,
-.stat-card:not(.el-card) .stat-icon > .el-icon,
-.stat-card:not(.el-card) .icon-container > .el-icon {
-  color: inherit !important;
-  font-size: 24px !important;
-}
-
-.el-card.stat-card .stat-icon.success {
-  --stat-card-accent: var(--color-success);
-}
-
-.el-card.stat-card .stat-content,
-.el-card.stat-card .stat-info {
-  width: 100%;
-  min-width: 0;
-}
-
-.stat-card__icon {
-  width: var(--stat-card-icon-size) !important;
-  height: var(--stat-card-icon-size) !important;
-  border-radius: 50% !important;
-  background: var(--stat-card-accent) !important;
-  color: var(--stat-card-icon-color, var(--color-on-primary)) !important;
-  flex: 0 0 var(--stat-card-icon-size);
-}
-
-.theme-blue .stat-card__icon,
-.theme-green .stat-card__icon,
-.theme-purple .stat-card__icon,
-.theme-orange .stat-card__icon {
-  background: var(--stat-card-accent) !important;
-}
-
-.stat-card__value,
-.stat-card .stat-value,
-.stat-card:not(.el-card) > strong,
-.stat-card .number,
-.stat-card .animated-number {
-  font-size: 22px !important;
-  font-weight: 700 !important;
-  line-height: 1.2 !important;
-  color: var(--color-text-primary);
-  margin: 0 0 2px !important;
-  font-variant-numeric: tabular-nums;
-  letter-spacing: -0.02em;
-}
-
-.stat-card:not(.el-card).stat-card--auto-icon > strong {
-  grid-column: 2;
-  grid-row: 2;
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-.stat-card__label,
-.stat-card .stat-label,
-.stat-card .stat-title,
-.stat-card:not(.el-card) > span,
-.stat-card .text {
-  font-size: 13px !important;
-  line-height: 1.35 !important;
-  color: var(--color-text-regular) !important;
-  margin: 0 !important;
-}
-
-.stat-card:not(.el-card).stat-card--auto-icon > span {
-  grid-column: 2;
-  grid-row: 1;
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-.stat-card:not(.el-card).stat-card--auto-icon > .el-tag {
-  grid-column: 2;
-  grid-row: 2;
-  justify-self: start;
-  align-self: start;
-}
-
-.stat-card .stat-secondary,
-.stat-card .stat-sub,
-.stat-card .card-footer {
-  margin-top: 8px;
-  font-size: 12px;
-  color: var(--color-text-secondary);
-}
-
-.stat-card .card-footer {
-  width: 100%;
-  border-top: 1px solid var(--stat-card-border);
-  padding-top: 8px;
-}
-
-.stat-card__content {
-  flex: 1;
-  min-width: 0;
-}
-
-.stat-card__footer {
-  width: 100%;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  border-top: 1px solid var(--stat-card-border);
-  padding-top: 8px;
-  margin-top: 4px;
-}
-
-.stat-card__sub {
-  font-size: 12px;
-  color: var(--color-text-secondary);
-}
-
 /* ============================================================
- * 数据概览统计卡 — 对齐 /production/plan 风格
- * 布局：主数字在上 → 标签在下 → 副指标底栏；自动图标在右侧
+ * 全主题统一：经典紧凑横向数字摘要条（workspace / kacon / dark 全一致）
  * ============================================================ */
-.overview-page .stats-row.el-row,
-.module-page.overview-page > .el-row.stats-row,
-.overview-page .stats-row {
+:root[data-theme] .module-page:not(.dashboard-page) :is(.statistics-row, .stats-row, .stats-cards, .stat-cards, .stats-grid),
+:root[data-theme] .settlement-dashboard :is(.statistics-row, .stats-row, .stats-cards, .stat-cards, .stats-grid),
+:root[data-theme] .overview-page .stats-row.el-row,
+:root[data-theme] .module-page.overview-page > .el-row.stats-row,
+:root[data-theme] .overview-page .stats-row {
   display: flex !important;
   flex-wrap: wrap !important;
   align-items: stretch !important;
-  margin-bottom: 16px !important;
+  gap: 0 !important;
+  margin: 0 0 var(--module-section-gap, 12px) !important;
+  padding: 0 !important;
+  border: 1px solid var(--color-border-base);
+  border-radius: var(--radius-lg, 12px) !important;
+  background: var(--color-bg-base);
+  box-shadow: var(--shadow-card, none);
+  overflow: hidden;
 }
 
-.overview-page .stats-row > .el-col {
+:root[data-theme] .module-page:not(.dashboard-page) :is(.statistics-row, .stats-row, .stats-cards, .stat-cards, .stats-grid) > :is(.stat-card, .el-col),
+:root[data-theme] .settlement-dashboard :is(.statistics-row, .stats-row, .stats-cards, .stat-cards, .stats-grid) > :is(.stat-card, .el-col),
+:root[data-theme] .overview-page .stats-row > .el-col {
   display: flex !important;
   flex-direction: column !important;
-  margin-bottom: 0 !important;
+  flex: 1 1 152px !important;
+  width: auto !important;
+  min-width: 0 !important;
+  max-width: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
 }
 
-.overview-page .stats-row > .el-col > .el-card.stat-card {
+:root[data-theme] .module-page:not(.dashboard-page) .stat-card,
+:root[data-theme] .settlement-dashboard .stat-card,
+:root[data-theme] .overview-page .stats-row > .el-col > .el-card.stat-card {
   width: 100% !important;
-  height: 120px !important;
-  min-height: 120px !important;
-  max-height: 120px !important;
-  display: flex !important;
-  flex-direction: column !important;
+  height: auto !important;
+  min-height: 52px !important;
+  max-height: none !important;
+  margin: 0 !important;
+  border: 0 !important;
+  border-right: 1px solid var(--color-border-light, var(--color-border-base)) !important;
+  border-radius: 0 !important;
+  background: var(--color-bg-base) !important;
+  box-shadow: none !important;
+  transform: none !important;
   box-sizing: border-box !important;
+  transition: background-color var(--transition-fast, 0.15s), border-color var(--transition-fast, 0.15s);
 }
 
-.overview-page .el-card.stat-card.primary-card {
-  --stat-card-accent: var(--color-primary);
-}
-.overview-page .el-card.stat-card.success-card {
-  --stat-card-accent: var(--color-success);
-}
-.overview-page .el-card.stat-card.info-card {
-  --stat-card-accent: var(--color-info, var(--color-primary-light-3));
-}
-.overview-page .el-card.stat-card.warning-card {
-  --stat-card-accent: var(--color-warning);
-}
-.overview-page .el-card.stat-card.danger-card {
-  --stat-card-accent: var(--color-danger);
+:root[data-theme] .module-page:not(.dashboard-page) .stat-card:hover,
+:root[data-theme] .settlement-dashboard .stat-card:hover,
+:root[data-theme] .overview-page .stats-row > .el-col > .el-card.stat-card:hover {
+  height: auto !important;
+  min-height: 52px !important;
+  max-height: none !important;
+  border: 0 !important;
+  border-right: 1px solid var(--color-border-light, var(--color-border-base)) !important;
+  border-radius: 0 !important;
+  background: var(--color-bg-light, var(--color-bg-hover)) !important;
+  box-shadow: none !important;
+  transform: none !important;
 }
 
-.overview-page .el-card.stat-card > .el-card__body {
+:root[data-theme] .module-page:not(.dashboard-page) :is(.statistics-row, .stats-row, .stats-cards, .stat-cards, .stats-grid) > .stat-card:last-child,
+:root[data-theme] .module-page:not(.dashboard-page) :is(.statistics-row, .stats-row, .stats-cards, .stat-cards, .stats-grid) > .el-col:last-child > .stat-card,
+:root[data-theme] .settlement-dashboard :is(.statistics-row, .stats-row, .stats-cards, .stat-cards, .stats-grid) > .stat-card:last-child,
+:root[data-theme] .settlement-dashboard :is(.statistics-row, .stats-row, .stats-cards, .stat-cards, .stats-grid) > .el-col:last-child > .stat-card,
+:root[data-theme] .overview-page .stats-row > .el-col:last-child > .el-card.stat-card {
+  border-right: 0 !important;
+}
+
+:root[data-theme] .module-page:not(.dashboard-page) .stat-card:not(.el-card),
+:root[data-theme] .module-page:not(.dashboard-page) .stat-card:not(.el-card).stat-card--auto-icon,
+:root[data-theme] .module-page:not(.dashboard-page) .el-card.stat-card > .el-card__body,
+:root[data-theme] .settlement-dashboard .el-card.stat-card > .el-card__body,
+:root[data-theme] .overview-page .el-card.stat-card > .el-card__body,
+:root[data-theme] .overview-page .el-card.stat-card:has(.stat-card-auto-icon, .stat-icon, .icon-container) > .el-card__body {
   position: relative !important;
   flex: 1 1 auto !important;
-  height: 120px !important;
-  min-height: 120px !important;
-  max-height: 120px !important;
-  padding: 14px 18px 12px !important;
   display: flex !important;
-  flex-direction: column !important;
-  align-items: flex-start !important;
+  flex-direction: row !important;
+  flex-wrap: wrap !important;
+  align-items: baseline !important;
   justify-content: space-between !important;
+  gap: 4px 12px !important;
+  height: auto !important;
+  min-height: 48px !important;
+  max-height: none !important;
+  padding: 12px 16px !important;
+  overflow: visible !important;
   text-align: left !important;
   box-sizing: border-box !important;
-  overflow: hidden !important;
-  gap: 0 !important;
 }
 
-/* 兼容带图标的卡片 */
-.overview-page .el-card.stat-card:has(.stat-card-auto-icon, .stat-icon, .icon-container) > .el-card__body {
-  padding-right: 68px !important;
-}
-
-/* 自动图标靠右垂直居中 */
-.overview-page .el-card.stat-card .stat-card-auto-icon,
-.overview-page .el-card.stat-card .stat-icon,
-.overview-page .el-card.stat-card .icon-container {
-  position: absolute !important;
-  left: auto !important;
-  right: 16px !important;
-  top: 50% !important;
-  transform: translateY(-50%) !important;
-  width: var(--stat-card-icon-size) !important;
-  height: var(--stat-card-icon-size) !important;
-  min-width: var(--stat-card-icon-size) !important;
-  z-index: 1;
-  pointer-events: none;
-}
-
-/* 兼容旧 DOM（stat-content 包裹）与新 DOM（value/label 直出） */
-.overview-page .el-card.stat-card .stat-content {
-  position: relative;
-  z-index: 2;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  width: 100%;
-  min-width: 0;
-  padding: 0 !important;
-  margin: 0 !important;
-  gap: 2px;
-}
-
-.overview-page .el-card.stat-card .stat-info,
-.overview-page .el-card.stat-card .stat-main {
-  display: contents;
-}
-
-.overview-page .el-card.stat-card .stat-title {
+:root[data-theme] .module-page:not(.dashboard-page) .stat-card .stat-card__icon,
+:root[data-theme] .module-page:not(.dashboard-page) .stat-card .stat-card-auto-icon,
+:root[data-theme] .module-page:not(.dashboard-page) .stat-card .stat-icon,
+:root[data-theme] .module-page:not(.dashboard-page) .stat-card .icon-container,
+:root[data-theme] .settlement-dashboard .stat-card .stat-card-auto-icon,
+:root[data-theme] .settlement-dashboard .stat-card .stat-icon,
+:root[data-theme] .overview-page .el-card.stat-card .stat-card-auto-icon,
+:root[data-theme] .overview-page .el-card.stat-card .stat-icon,
+:root[data-theme] .overview-page .el-card.stat-card .icon-container,
+:root[data-theme] .module-page:not(.dashboard-page) .stat-card::before,
+:root[data-theme] .module-page:not(.dashboard-page) .stat-card::after {
   display: none !important;
 }
 
-.overview-page .el-card.stat-card .stat-value {
-  order: 1;
-  position: relative;
-  z-index: 2;
-  font-size: 22px !important;
-  font-weight: 700 !important;
-  line-height: 1.2 !important;
-  height: 28px !important;
+:root[data-theme] .module-page:not(.dashboard-page) .stat-card :is(.stat-content, .stat-info, .stat-main, .stat-card__content),
+:root[data-theme] .settlement-dashboard .stat-card :is(.stat-content, .stat-info),
+:root[data-theme] .overview-page .el-card.stat-card :is(.stat-content, .stat-info, .stat-main) {
   display: flex !important;
-  align-items: center !important;
-  color: var(--color-text-primary) !important;
+  flex: 1 1 auto !important;
+  flex-direction: row !important;
+  flex-wrap: wrap !important;
+  align-items: baseline !important;
+  justify-content: space-between !important;
+  width: auto !important;
+  min-width: 0;
+  gap: 4px 12px !important;
   margin: 0 !important;
-  white-space: nowrap !important;
-  overflow: hidden !important;
-  text-overflow: ellipsis !important;
-  max-width: 100%;
+  padding: 0 !important;
 }
 
-.overview-page .el-card.stat-card .stat-label {
+/* 概览卡同时存在 stat-title 与 stat-label 时隐藏重复标题 */
+:root[data-theme] .overview-page .el-card.stat-card:has(.stat-label) .stat-title {
+  display: none !important;
+}
+
+:root[data-theme] .module-page:not(.dashboard-page) .stat-card :is(.stat-value, .stat-number, .stat-card__value, .number, .animated-number),
+:root[data-theme] .module-page:not(.dashboard-page) .stat-card:not(.el-card) > strong,
+:root[data-theme] .settlement-dashboard .stat-card .stat-value,
+:root[data-theme] .overview-page .el-card.stat-card .stat-value {
   order: 2;
-  position: relative;
-  z-index: 2;
-  font-size: 13px !important;
-  font-weight: 500 !important;
-  line-height: 1.2 !important;
-  height: 18px !important;
-  display: flex !important;
-  align-items: center !important;
-  color: var(--color-text-secondary) !important;
-  margin: 2px 0 0 !important;
-  white-space: nowrap !important;
-}
-
-/* 副指标：主信息下方横排，自动贴底对齐 */
-.overview-page .el-card.stat-card .stat-secondary {
-  order: 3;
-  position: relative;
-  z-index: 2;
-  height: 28px !important;
-  width: 100% !important;
-  max-width: 100%;
-  margin-top: auto !important;
-  padding-top: 6px !important;
-  border-top: 1px solid var(--stat-card-border, var(--color-border-lighter));
-  display: flex !important;
-  flex-wrap: nowrap;
-  align-items: center !important;
-  justify-content: flex-start !important;
-  gap: 4px 6px;
-  text-align: left !important;
-  white-space: nowrap !important;
-  overflow: hidden !important;
-  text-overflow: ellipsis !important;
-  box-sizing: border-box !important;
-}
-
-.overview-page .el-card.stat-card .stat-secondary-value {
-  display: inline !important;
-  font-size: 13px !important;
+  display: inline-flex !important;
+  height: auto !important;
+  margin: 0 !important;
+  font-size: var(--font-size-xl, 18px) !important;
   font-weight: 600 !important;
-  line-height: 1.2 !important;
+  line-height: 1.4 !important;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums lining-nums;
+  letter-spacing: -0.01em;
+  color: var(--color-text-primary);
+  white-space: nowrap !important;
+  overflow: visible !important;
+}
+
+:root[data-theme] .module-page:not(.dashboard-page) .stat-card:not(.el-card) > strong,
+:root[data-theme] .module-page:not(.dashboard-page) .stat-card:not(.el-card) > span {
+  flex: 0 1 auto !important;
+}
+
+:root[data-theme] .module-page:not(.dashboard-page) .stat-card :is(.stat-label, .stat-title, .stat-card__label, .text),
+:root[data-theme] .module-page:not(.dashboard-page) .stat-card:not(.el-card) > span,
+:root[data-theme] .settlement-dashboard .stat-card .stat-label,
+:root[data-theme] .overview-page .el-card.stat-card .stat-label {
+  order: 1;
+  height: auto !important;
+  margin: 0 !important;
+  font-size: var(--font-size-xs, 12px) !important;
+  font-weight: 400 !important;
+  line-height: 1.5 !important;
+  color: var(--color-text-secondary) !important;
+}
+
+:root[data-theme] .module-page:not(.dashboard-page) .stat-card :is(.stat-secondary, .stat-sub, .card-footer, .stat-card__footer, .stat-amount, .stat-hint),
+:root[data-theme] .settlement-dashboard .stat-card :is(.stat-amount, .stat-hint),
+:root[data-theme] .overview-page .el-card.stat-card .stat-secondary {
+  order: 3;
+  display: flex !important;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  width: 100% !important;
+  height: auto !important;
+  min-height: 0;
+  margin: 2px 0 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  font-size: var(--font-size-xs, 12px);
+  line-height: 1.5 !important;
+  color: var(--color-text-muted, var(--color-text-secondary));
+  white-space: normal !important;
+  overflow: visible !important;
+}
+
+:root[data-theme] .overview-page .el-card.stat-card .stat-secondary-value {
+  display: inline !important;
+  font-size: var(--font-size-xs, 12px) !important;
+  font-weight: 600 !important;
+  line-height: 1.4 !important;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   color: var(--color-text-primary) !important;
   margin: 0 !important;
-  white-space: nowrap !important;
 }
 
-.overview-page .el-card.stat-card .stat-secondary-label {
+:root[data-theme] .overview-page .el-card.stat-card .stat-secondary-label {
   display: inline !important;
-  font-size: 12px !important;
+  font-size: var(--font-size-xs, 12px) !important;
   font-weight: 400 !important;
-  line-height: 1.2 !important;
+  line-height: 1.4 !important;
   color: var(--color-text-secondary) !important;
   margin: 0 !important;
-  white-space: nowrap !important;
 }
 
-.overview-page .el-card.stat-card .stat-secondary-value::after {
-  content: '';
-}
-
-/* 副指标：值 + 空格 + 标签同一行 */
-.overview-page .el-card.stat-card .stat-secondary-value + .stat-secondary-label {
+:root[data-theme] .overview-page .el-card.stat-card .stat-secondary-value + .stat-secondary-label {
   margin-left: 2px !important;
 }
 
-.overview-page .last-updated {
-  font-size: 12px;
+.stat-card__sub {
+  font-size: var(--font-size-xs, 12px);
   color: var(--color-text-secondary);
-  white-space: nowrap;
+}
+
+.stat-card__sub em {
+  font-style: normal;
+  font-weight: 600;
+  margin-right: 2px;
+}
+
+/* 可点击筛选卡片激活态与焦点态 */
+:root[data-theme] .module-page:not(.dashboard-page) .stat-card:is(.active, .is-active, .selected),
+:root[data-theme] .settlement-dashboard .stat-card:is(.active, .is-active, .selected) {
+  background: var(--color-primary-light-9) !important;
+  box-shadow: inset 0 -2px 0 var(--color-primary) !important;
+}
+
+:root[data-theme] .module-page:not(.dashboard-page) .stat-card[role="button"],
+:root[data-theme] .settlement-dashboard .stat-card[role="button"] {
+  cursor: pointer;
+}
+
+:root[data-theme] .module-page:not(.dashboard-page) .stat-card[role="button"]:hover,
+:root[data-theme] .settlement-dashboard .stat-card[role="button"]:hover {
+  background: var(--color-bg-hover) !important;
+}
+
+:root[data-theme] .module-page:not(.dashboard-page) .stat-card[role="button"]:focus-visible,
+:root[data-theme] .settlement-dashboard .stat-card[role="button"]:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: -2px;
+}
+
+/* 财务摘要和嵌套统计采用相同紧凑横向摘要条密度 */
+:root[data-theme] .module-page:not(.dashboard-page) .summary-row:has(.stat-card),
+:root[data-theme] .module-page:not(.dashboard-page) .el-row.mb-md:has(> .el-col > .stat-card),
+:root[data-theme] .module-page:not(.dashboard-page) .row-mt-20:has(.stat-card) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 !important;
+  margin: 0 0 var(--module-section-gap, 12px) !important;
+  border: 1px solid var(--color-border-base);
+  border-radius: var(--radius-lg, 12px);
+  background: var(--color-bg-base);
+  box-shadow: var(--shadow-card, none);
+  overflow: hidden;
+}
+
+:root[data-theme] .module-page:not(.dashboard-page) :is(.summary-row, .el-row.mb-md, .row-mt-20):has(.stat-card) > .el-col {
+  flex: 1 1 160px;
+  max-width: none;
+  padding: 0 !important;
+}
+
+:root[data-theme] .module-page:not(.dashboard-page) .summary-row .el-card.stat-card {
+  padding: 0 !important;
+}
+
+:root[data-theme] .module-page:not(.dashboard-page) .row-mt-20 .el-card:has(.stat-card) {
+  border: 0 !important;
+}
+
+:root[data-theme] .module-page:not(.dashboard-page) .row-mt-20 .el-card:has(.stat-card) > .el-card__body {
+  padding: 0 !important;
+}
+
+:root[data-theme] .budget-execution-page .summary-card--progress .el-progress-circle {
+  width: 44px !important;
+  height: 44px !important;
+}
+
+:root[data-theme] .budget-execution-page .summary-card--progress .el-progress {
+  order: 2;
+  line-height: 1;
+}
+
+:root[data-theme] .budget-execution-page .summary-card--progress .percentage-value {
+  font-size: var(--font-size-xs, 12px);
+  font-weight: 600;
+  font-family: var(--font-mono);
+}
+
+:root[data-theme] .budget-execution-page .stats-row > .el-col > .stat-card,
+:root[data-theme] .budget-execution-page .stats-row .stat-card > .el-card__body {
+  height: 100% !important;
 }
 
 /* ============================================================
  * 数据概览全站栅格行间距与图表卡片统一基准
  * ============================================================ */
+.overview-page .last-updated {
+  font-size: var(--font-size-xs, 12px);
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+}
+
 .overview-page > .header-card,
 .overview-page > .page-header-card,
-.overview-page .header-card {
-  margin-top: 0 !important;
-  margin-bottom: 16px !important;
-}
-
-.overview-page .stats-row {
-  margin-top: 0 !important;
-  margin-bottom: 16px !important;
-}
-
+.overview-page .header-card,
 .overview-page .charts-row,
-.overview-page .mt-md {
-  margin-top: 0 !important;
-  margin-bottom: 16px !important;
-}
-
+.overview-page .mt-md,
 .overview-page .tables-row,
 .overview-page .mt-lg,
 .overview-page .mt-20 {
   margin-top: 0 !important;
-  margin-bottom: 16px !important;
+  margin-bottom: var(--module-section-gap, 12px) !important;
 }
 
-/* 彻底消除子卡片自身的 margin-bottom / margin-top 干扰 */
 .overview-page > .el-row:not(.stats-row) {
-  row-gap: 16px;
+  row-gap: var(--module-section-gap, 12px);
 }
 
 .overview-page .stats-row .el-card,
@@ -622,7 +439,7 @@
   min-height: 380px !important;
   max-height: 380px !important;
   box-sizing: border-box !important;
-  border-radius: var(--radius-md, 12px) !important;
+  border-radius: var(--radius-lg, 12px) !important;
   display: flex !important;
   flex-direction: column !important;
   overflow: hidden !important;
@@ -631,7 +448,7 @@
 .overview-page .dashboard-card > .el-card__header,
 .overview-page .chart-card > .el-card__header {
   height: auto !important;
-  min-height: 52px !important;
+  min-height: 44px !important;
   max-height: none !important;
   padding: 10px 16px !important;
   display: flex !important;
@@ -717,7 +534,7 @@
 
 .overview-page .card-header span,
 .overview-page .card-header-with-search > span {
-  font-size: 15px;
+  font-size: var(--font-size-base, 14px);
   font-weight: 600;
   color: var(--color-text-primary);
 }
@@ -736,93 +553,50 @@
   gap: 12px;
 }
 
+/* ============================================================
+ * 数字语义色（基于主题对比度安全语义文本 Token，兼顾浅色与深色表面）
+ * ============================================================ */
+[data-theme] .stat-card :is(.stat-value, .stat-number, .stat-card__value, .number, .animated-number):is(.primary, .text-primary),
+[data-theme] .stat-card .text-primary,
+[data-theme] .stat-card.primary :is(.stat-value, .stat-number, .stat-card__value, .number, .animated-number) {
+  color: var(--color-primary-text, var(--color-primary)) !important;
+}
+
+[data-theme] .stat-card :is(.stat-value, .stat-number, .stat-card__value, .number, .animated-number):is(.success, .passed, .value-text, .positive, .text-success, .text-green, .text-stock-ok),
+[data-theme] .stat-card :is(.positive, .text-success, .text-green, .text-stock-ok),
+[data-theme] .stat-card:is(.success, .normal, .completed, .approved) :is(.stat-value, .stat-number, .stat-card__value, .number, .animated-number) {
+  color: var(--color-success-text, var(--color-success)) !important;
+}
+
+[data-theme] .stat-card :is(.stat-value, .stat-number, .stat-card__value, .number, .animated-number):is(.warning, .conditional, .pending, .text-warning),
+[data-theme] .stat-card .text-warning,
+[data-theme] .stat-card:is(.warning, .maintenance, .pending) :is(.stat-value, .stat-number, .stat-card__value, .number, .animated-number) {
+  color: var(--color-warning-text, var(--color-warning)) !important;
+}
+
+[data-theme] .stat-card :is(.stat-value, .stat-number, .stat-card__value, .number, .animated-number):is(.danger, .failed, .negative, .text-danger, .text-red, .text-stock-low),
+[data-theme] .stat-card :is(.negative, .text-danger, .text-red, .text-stock-low),
+[data-theme] .stat-card:is(.danger, .repair, .overdue, .alarm) :is(.stat-value, .stat-number, .stat-card__value, .number, .animated-number) {
+  color: var(--color-danger-text, var(--color-danger)) !important;
+}
+
+[data-theme] .stat-card :is(.stat-value, .stat-number, .stat-card__value, .number, .animated-number).info,
+[data-theme] .stat-card.info :is(.stat-value, .stat-number, .stat-card__value, .number, .animated-number) {
+  color: var(--color-info-text, var(--color-info)) !important;
+}
+
+[data-theme] .stat-card .text-muted {
+  color: var(--color-text-muted, var(--color-text-secondary)) !important;
+}
+
 @media (max-width: 768px) {
-  .overview-page .el-card.stat-card > .el-card__body {
-    min-height: 88px !important;
-    padding: 14px 60px 12px 14px !important;
-  }
-
-  .overview-page .el-card.stat-card .stat-card-auto-icon,
-  .overview-page .el-card.stat-card .stat-icon,
-  .overview-page .el-card.stat-card .icon-container {
-    right: 12px !important;
-    left: auto !important;
-    width: 40px !important;
-    height: 40px !important;
-    min-width: 40px !important;
-  }
-
-  .overview-page .el-card.stat-card .stat-value {
-    font-size: 20px !important;
+  :root[data-theme] .module-page:not(.dashboard-page) :is(.statistics-row, .stats-row, .stats-cards, .stat-cards, .stats-grid) > :is(.stat-card, .el-col),
+  :root[data-theme] .settlement-dashboard :is(.statistics-row, .stats-row, .stats-cards, .stat-cards, .stats-grid) > :is(.stat-card, .el-col),
+  :root[data-theme] .overview-page .stats-row > .el-col {
+    flex-basis: 130px !important;
   }
 
   .overview-page .search-input {
     max-width: 140px;
   }
-}
-
-.stat-card__sub em {
-  font-style: normal;
-  font-weight: 600;
-  margin-right: 2px;
-}
-
-@media (max-width: 768px) {
-  .statistics-row > .stat-card,
-  .stats-row > .stat-card,
-  .stats-cards > .stat-card {
-    flex-basis: calc(50% - 8px) !important;
-    min-width: 0;
-  }
-
-  .el-card.stat-card > .el-card__body {
-    min-height: 76px;
-    padding: 14px 12px 14px 68px !important;
-  }
-
-  .el-card.stat-card > .el-card__body::before {
-    display: none !important;
-  }
-
-  .el-card.stat-card > .el-card__body::after {
-    display: none !important;
-  }
-
-  .el-card.stat-card .stat-card-auto-icon,
-  .el-card.stat-card .stat-icon,
-  .el-card.stat-card .icon-container {
-    left: 12px;
-    width: 44px !important;
-    height: 44px !important;
-    min-width: 44px !important;
-  }
-
-  .stat-card__value,
-  .stat-card .stat-value,
-  .stat-card .number,
-  .stat-card .animated-number {
-    font-size: 18px !important;
-  }
-}
-
-/* Semantic values remain readable in every palette, including bright fills. */
-[data-theme] .stat-card :is(.stat-value, .stat-number, .stat-card__value, .number, .animated-number).primary,
-[data-theme] .stat-card.primary :is(.stat-value, .stat-number, .stat-card__value, .number, .animated-number) {
-  color: var(--color-primary-text) !important;
-}
-[data-theme] .stat-card :is(.stat-value, .stat-number, .stat-card__value, .number, .animated-number):is(.success, .passed, .value-text),
-[data-theme] .stat-card:is(.success, .normal, .completed, .approved) :is(.stat-value, .stat-number, .stat-card__value, .number, .animated-number) {
-  color: var(--color-success-text) !important;
-}
-[data-theme] .stat-card :is(.stat-value, .stat-number, .stat-card__value, .number, .animated-number):is(.warning, .conditional, .pending),
-[data-theme] .stat-card:is(.warning, .maintenance, .pending) :is(.stat-value, .stat-number, .stat-card__value, .number, .animated-number) {
-  color: var(--color-warning-text) !important;
-}
-[data-theme] .stat-card :is(.stat-value, .stat-number, .stat-card__value, .number, .animated-number):is(.danger, .failed),
-[data-theme] .stat-card:is(.danger, .repair, .overdue, .alarm) :is(.stat-value, .stat-number, .stat-card__value, .number, .animated-number) {
-  color: var(--color-danger-text) !important;
-}
-[data-theme] .stat-card :is(.stat-value, .stat-number, .stat-card__value, .number, .animated-number).info,
-[data-theme] .stat-card.info :is(.stat-value, .stat-number, .stat-card__value, .number, .animated-number) {
-  color: var(--color-info-text) !important;
 }

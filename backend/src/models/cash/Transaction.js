@@ -619,6 +619,66 @@ class BankTransactionModel {
       throw error;
     }
   }
+
+  /**
+   * 汇总银企对账统计指标（SQL 直接聚合，避免拉取全量明细到 JS）
+   */
+  static async getReconciliationSummary(filters = {}, executor = db.pool) {
+    const scopeClause = filters.scopeClause || { join: '', where: '', params: [] };
+    let whereClause = 'WHERE 1=1';
+    const params = [];
+
+    const bankAccountId = filters.bank_account_id || filters.accountId;
+    if (bankAccountId) {
+      whereClause += ' AND t.bank_account_id = ?';
+      params.push(parseInt(bankAccountId, 10));
+    }
+
+    const startDate = filters.startDate || filters.start_date;
+    const endDate = filters.endDate || filters.end_date;
+    if (startDate && endDate) {
+      whereClause += ' AND t.transaction_date BETWEEN ? AND ?';
+      params.push(startDate, endDate);
+    } else if (startDate) {
+      whereClause += ' AND t.transaction_date >= ?';
+      params.push(startDate);
+    } else if (endDate) {
+      whereClause += ' AND t.transaction_date <= ?';
+      params.push(endDate);
+    }
+
+    if (filters.status) {
+      whereClause += ' AND t.status = ?';
+      params.push(filters.status);
+    }
+
+    if (scopeClause.where) {
+      whereClause += scopeClause.where;
+      params.push(...(scopeClause.params || []));
+    }
+
+    const inflowPlaceholders = inflowTypes.map(() => '?').join(', ');
+    const [rows] = await executor.execute(
+      `SELECT
+         COALESCE(SUM(CASE WHEN COALESCE(t.is_reconciled, 0) = 0 THEN 1 ELSE 0 END), 0) AS unreconciledItems,
+         COALESCE(SUM(CASE WHEN COALESCE(t.is_reconciled, 0) = 1 THEN 1 ELSE 0 END), 0) AS reconciledItems,
+         COALESCE(SUM(CASE
+           WHEN COALESCE(t.is_reconciled, 0) = 0 THEN
+             CASE WHEN t.transaction_type IN (${inflowPlaceholders}) THEN COALESCE(t.amount, 0) ELSE -COALESCE(t.amount, 0) END
+           ELSE 0
+         END), 0) AS unreconciledNet
+       FROM bank_transactions t
+       ${scopeClause.join || ''}
+       ${whereClause}`,
+      [...inflowTypes, ...params]
+    );
+    const row = rows[0] || {};
+    return {
+      unreconciledItems: parseInt(row.unreconciledItems, 10) || 0,
+      reconciledItems: parseInt(row.reconciledItems, 10) || 0,
+      unreconciledNet: Number(row.unreconciledNet || 0),
+    };
+  }
   /**
    * 更新银行交易
    * 注意：会自动回滚旧金额对余额的影响，应用新金额

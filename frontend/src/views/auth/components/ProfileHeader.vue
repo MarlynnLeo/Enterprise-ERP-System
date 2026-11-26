@@ -105,20 +105,15 @@ const motivation = computed(() => {
   display: flex;
   align-items: center;
   gap: 16px;
-  background: var(--color-bg-hover);
+  background: var(--color-bg-section);
   padding: 12px 18px;
   border-radius: var(--radius-md);
-  border: 1px solid var(--color-border-lighter);
+  border: 1px solid var(--color-border-base);
   transition: border-color var(--transition-base), background-color var(--transition-base);
 }
-/* 深色模式适配 */
-:global(html.dark[data-theme="dark"]) .motivation-section {
-  background: color-mix(in srgb, var(--color-text-primary) 20%, transparent);
-  border-color: color-mix(in srgb, var(--color-on-primary) 10%, transparent);
-}
 .motivation-section:hover {
-  border-color: var(--color-primary-light-6);
-  background: var(--color-bg-base);
+  border-color: var(--color-primary-light-5, var(--color-primary));
+  background: var(--color-bg-hover);
 }
 .motivation-icon-wrapper {
   position: relative;
@@ -129,7 +124,7 @@ const motivation = computed(() => {
   justify-content: center;
   flex: 0 0 42px;
   border-radius: 50%;
-  color: var(--color-on-primary);
+  color: var(--color-on-warning, var(--color-on-primary));
   background: var(--color-warning);
 }
 .motivation-icon {
@@ -146,11 +141,11 @@ const motivation = computed(() => {
   color: var(--color-text-primary);
 }
 .highlight-name {
-  color: var(--color-primary);
+  color: var(--color-primary-text, var(--color-primary));
   font-size: 16px;
 }
 .highlight-days {
-  color: var(--color-warning);
+  color: var(--color-warning-text, var(--color-warning));
   font-size: 18px;
   font-weight: 800;
   margin: 0 4px;

@@ -17,6 +17,7 @@ const DBManager = require('../../../utils/dbManager');
 const { getCurrentUserName } = require('../../../utils/userHelper');
 const { SALES_OUTBOUND_TRANSITIONS } = require('../../../constants/statusRegistry');
 const { getAuthenticatedUserId } = require('../../../utils/authContext');
+const { currentDateString, toLocalDateString } = require('../../../utils/dateUtils');
 const { parsePagination, appendPaginationSQL } = require('../../../utils/safePagination');
 const { lineAmount, resolveLineUnitPrice } = require('../../../utils/money');
 const { lockSalesOrders } = require('../../../utils/sales/salesOrderLocks');
@@ -128,7 +129,7 @@ const assertSalesOutboundQuantities = async (
       throw createValidationError(`销售订单中不存在物料“${materialLabel}”`);
     }
 
-    const params = [materialId, sourceOrderId];
+    const params = [sourceOrderId, materialId, materialId, sourceOrderId];
     let excludeClause = '';
     if (outboundId) {
       excludeClause = ' AND sob.id <> ?';
@@ -136,7 +137,18 @@ const assertSalesOutboundQuantities = async (
     }
 
     const [shippedRows] = await connection.query(
-      `SELECT COALESCE(SUM(sobi.quantity), 0) AS shipped_qty
+      `SELECT GREATEST(
+                0,
+                COALESCE(SUM(sobi.quantity), 0) - COALESCE((
+                  SELECT SUM(sri.quantity)
+                    FROM sales_return_items sri
+                    JOIN sales_returns sr ON sr.id = sri.return_id
+                   WHERE sr.order_id = ?
+                     AND sr.deleted_at IS NULL
+                     AND sr.status = 'completed'
+                     AND sri.product_id = ?
+                ), 0)
+              ) AS shipped_qty
        FROM sales_outbound_items sobi
        JOIN sales_outbound sob ON sob.id = sobi.outbound_id
        WHERE sob.deleted_at IS NULL
@@ -161,8 +173,21 @@ const assertSalesOutboundQuantities = async (
 
 exports.getSalesOutbound = async (req, res) => {
   try {
-    const { page = 1, pageSize = 50, search, startDate, endDate, status } = req.query;
-    const pagination = parsePagination(page, pageSize, { maxPageSize: 100, defaultPageSize: 50 });
+    const {
+      page = 1,
+      pageSize,
+      limit,
+      search: rawSearch,
+      keyword,
+      startDate,
+      endDate,
+      status,
+    } = req.query;
+    const search = rawSearch || keyword;
+    const pagination = parsePagination(page, pageSize ?? limit ?? 50, {
+      maxPageSize: 100,
+      defaultPageSize: 50,
+    });
 
     const connection = await db.pool.getConnection();
 
@@ -278,13 +303,14 @@ exports.getSalesOutbound = async (req, res) => {
 
       // 统计不同状态的数量
       const statusQuery = `
-        SELECT status, COUNT(*) as count
-        FROM sales_outbound
-        WHERE deleted_at IS NULL
-        GROUP BY status
+        SELECT so.status, COUNT(*) as count
+        FROM sales_outbound so
+        ${scopeClause.join}
+        WHERE so.deleted_at IS NULL${scopeClause.where}
+        GROUP BY so.status
       `;
 
-      const [statusCounts] = await connection.query(statusQuery);
+      const [statusCounts] = await connection.query(statusQuery, scopeClause.params);
 
       const statusStats = {
         total: total,
@@ -712,9 +738,9 @@ const createSalesOutboundRecord = async (req) => {
     let formattedDeliveryDate;
     try {
       if (delivery_date) {
-        formattedDeliveryDate = new Date(delivery_date).toISOString().split('T')[0];
+        formattedDeliveryDate = toLocalDateString(delivery_date);
       } else {
-        formattedDeliveryDate = new Date().toISOString().split('T')[0];
+        formattedDeliveryDate = currentDateString();
       }
     } catch (error) {
       logger.error('日期格式转换错误:', error);
@@ -723,37 +749,6 @@ const createSalesOutboundRecord = async (req) => {
 
     connection = await DBManager.getConnection();
     await connection.beginTransaction();
-
-    const duplicateCheckQuery = `
-      SELECT id, outbound_no, status, created_at
-      FROM sales_outbound
-      WHERE order_id = ?
-        AND status = 'draft'
-        AND deleted_at IS NULL
-      ORDER BY created_at DESC
-      LIMIT 1
-    `;
-    const [recentDrafts] = await connection.query(duplicateCheckQuery, [order_id]);
-
-    if (recentDrafts.length > 0) {
-      logger.warn('业务检查：检测到已存在草稿出库单，拒绝创建', {
-        order_id,
-        existing_outbound: recentDrafts[0].outbound_no,
-        existing_status: recentDrafts[0].status,
-        created_at: recentDrafts[0].created_at,
-        request_user: created_by,
-        reason: '已存在草稿出库单',
-      });
-
-      throw Object.assign(
-        new Error(
-          `该订单已存在草稿状态的出库单 ${recentDrafts[0].outbound_no}。请先完成或取消现有出库单，再创建新的出库单。`
-        ),
-        { code: 'CONFLICT', statusCode: 409 }
-      );
-    }
-
-    logger.info('幂等性检查通过，开始创建出库单', { order_id, created_by });
 
     if (is_multi_order) {
       if (!related_orders || related_orders.length === 0) {
@@ -783,10 +778,77 @@ const createSalesOutboundRecord = async (req) => {
         );
 
         if (orderCheck.length === 0) {
-          throw createValidationError('关联的订单不存在');
+          throw createValidationError('关联的销售订单不存在');
         }
       }
     }
+
+    const orderIdsToCheck = [
+      ...new Set(
+        [
+          ...(is_multi_order ? related_orders || [] : order_id ? [order_id] : []),
+          ...(Array.isArray(items)
+            ? items.map((item) => item?.source_order_id ?? item?.sourceOrderId)
+            : []),
+        ]
+          .map((idVal) => Number(idVal))
+          .filter((idVal) => Number.isInteger(idVal) && idVal > 0)
+      ),
+    ];
+
+    if (orderIdsToCheck.length > 0) {
+      const orderIdPlaceholders = orderIdsToCheck.map(() => '?').join(',');
+      const jsonConds = orderIdsToCheck
+        .map(
+          () =>
+            '(JSON_VALID(sob.related_orders) AND (JSON_CONTAINS(sob.related_orders, CAST(? AS JSON)) OR JSON_CONTAINS(sob.related_orders, JSON_QUOTE(CAST(? AS CHAR)))))'
+        )
+        .join(' OR ');
+      const duplicateCheckQuery = `
+        SELECT sob.id, sob.outbound_no, sob.status, sob.created_at
+        FROM sales_outbound sob
+        WHERE sob.status = 'draft'
+          AND sob.deleted_at IS NULL
+          AND (
+            sob.order_id IN (${orderIdPlaceholders})
+            OR EXISTS (
+              SELECT 1
+              FROM sales_outbound_items sobi
+              WHERE sobi.outbound_id = sob.id
+                AND sobi.source_order_id IN (${orderIdPlaceholders})
+            )
+            OR (${jsonConds})
+          )
+        ORDER BY sob.created_at DESC
+        LIMIT 1
+      `;
+      const duplicateCheckParams = [
+        ...orderIdsToCheck,
+        ...orderIdsToCheck,
+        ...orderIdsToCheck.flatMap((idVal) => [idVal, String(idVal)]),
+      ];
+      const [recentDrafts] = await connection.query(duplicateCheckQuery, duplicateCheckParams);
+
+      if (recentDrafts.length > 0) {
+        logger.warn('业务检查：检测到已存在草稿出库单，拒绝创建', {
+          orderIdsToCheck,
+          existing_outbound: recentDrafts[0].outbound_no,
+          existing_status: recentDrafts[0].status,
+          created_at: recentDrafts[0].created_at,
+          request_user: created_by,
+          reason: '已存在草稿出库单',
+        });
+
+        throw Object.assign(
+          new Error(
+            `关联订单已存在草稿状态的出库单 ${recentDrafts[0].outbound_no}。请先完成或取消现有出库单，再创建新的出库单。`
+          ),
+          { code: 'CONFLICT', statusCode: 409 }
+        );
+      }
+    }
+
+    logger.info('幂等性检查通过，开始创建出库单', { order_id, orderIdsToCheck, created_by });
 
     // Inventory accounting locks materials before allocating its voucher number.
     // Use the same order here so the FK insert cannot wait on materials while
@@ -1040,8 +1102,8 @@ exports.updateSalesOutbound = async (req, res) => {
 
     // 转换日期格式为YYYY-MM-DD
     let formattedDeliveryDate = delivery_date
-      ? new Date(delivery_date).toISOString().split('T')[0]
-      : new Date().toISOString().split('T')[0];
+      ? toLocalDateString(delivery_date)
+      : currentDateString();
 
     connection = await getConnection();
 

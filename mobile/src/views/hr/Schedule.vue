@@ -30,7 +30,7 @@
   import { useAuthStore } from '@/stores/auth'
 
   const authStore = useAuthStore()
-  const canEmployees = computed(() => authStore.hasPermission('hr:employees:view'))
+  const canEmployees = computed(() => authStore.hasPermission('hr:employees'))
   const rulesLoading = ref(false)
   const rulesError = ref(false)
   const rules = ref([])

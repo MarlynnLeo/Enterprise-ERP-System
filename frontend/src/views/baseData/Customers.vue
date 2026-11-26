@@ -227,12 +227,16 @@ import { baseDataApi } from '@/api/baseData';
 import { Plus, Edit, Delete, Download, Switch } from '@element-plus/icons-vue';
 import { useAuthStore } from '@/stores/auth';
 import { getApiErrorMessage } from '@/utils/errorHandler'
+import { canMaintainMaterialPrices } from '@/utils/priceVisibility';
 // 权限store
 const authStore = useAuthStore();
 const canCreate = computed(() => authStore.hasPermission('basedata:customers:create'));
 const canUpdate = computed(() => authStore.hasPermission('basedata:customers:update'));
 const canDelete = computed(() => authStore.hasPermission('basedata:customers:delete'));
-const canExport = computed(() => authStore.hasPermission('basedata:customers:export'));
+const canExport = computed(() =>
+  authStore.hasPermission('basedata:customers:export') &&
+  canMaintainMaterialPrices((code) => authStore.hasPermission(code))
+);
 
 // 权限计算属性
 
@@ -292,6 +296,8 @@ const handleExport = async () => {
     const response = await baseDataApi.exportCustomers({
       code: searchForm.code,
       name: searchForm.name,
+      customer_type: searchForm.customer_type,
+      customerType: searchForm.customer_type,
       status: searchForm.status
     });
     // 处理文件下载
@@ -302,6 +308,7 @@ const handleExport = async () => {
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    window.URL.revokeObjectURL(url);
     ElMessage.success('导出成功');
   } catch {
     ElMessage.error('导出失败');
@@ -320,7 +327,12 @@ const fetchStats = async () => {
     stats.total = Number(data.total) || 0;
     stats.active = Number(data.active) || 0;
     stats.inactive = Number(data.inactive) || 0;
-    stats.totalCredit = parseFloat(data.totalCredit || 0).toFixed(2);
+    if (data.totalCredit === '***') {
+      stats.totalCredit = '***';
+    } else {
+      const creditVal = Number(data.totalCredit || 0);
+      stats.totalCredit = Number.isFinite(creditVal) ? creditVal.toFixed(2) : '0.00';
+    }
     statsAvailable.value = true;
   } catch (error) {
     if (!isCurrent()) return;
@@ -330,6 +342,8 @@ const fetchStats = async () => {
 
 // 获取客户列表
 const fetchData = async () => {
+  const isCurrent = pageRequests.start('list');
+  if (!isCurrent()) return;
   loading.value = true;
   try {
     const params = {
@@ -346,6 +360,7 @@ const fetchData = async () => {
     });
 
     const response = await baseDataApi.getCustomers(params);
+    if (!isCurrent()) return;
 
     // 使用统一解析器
     const { list, total: totalCount } = parsePaginatedData(response, { enableLog: false });
@@ -359,12 +374,13 @@ const fetchData = async () => {
 
     // 注意：统计数据由 fetchStats() 独立获取全量数据计算，不再使用当前页数据
   } catch (error) {
+    if (!isCurrent()) return;
     console.error('获取客户列表失败:', error);
     ElMessage.error('获取客户列表失败');
     tableData.value = [];
     total.value = 0;
   } finally {
-    loading.value = false;
+    if (isCurrent()) loading.value = false;
   }
 };
 

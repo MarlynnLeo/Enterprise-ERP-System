@@ -41,7 +41,7 @@ import { apApprovalContextResponse } from './helpers/apPaymentApprovalFixture'
 const state = vi.hoisted(() => ({ route: null, auth: null, leave: vi.fn(), update: vi.fn(), rawGet: vi.fn(),
   router: { back: vi.fn(), go: vi.fn(), push: vi.fn(), replace: vi.fn() },
   api: Object.fromEntries([
-    'getAccounts', 'getAccount', 'createAccount', 'updateAccount', 'getEntries', 'getEntry', 'approveEntry',
+    'getAccounts', 'getAccount', 'createAccount', 'updateAccount', 'getEntries', 'getEntry', 'getEntryItems', 'approveEntry',
     'getARInvoices', 'getAPInvoices', 'getARInvoiceById', 'getAPInvoiceById', 'updateARInvoiceStatus', 'updateAPInvoiceStatus',
     'getARReceipts', 'getAPPayments', 'getARReceiptById', 'getAPPaymentById', 'voidARReceipt', 'voidAPPayment',
     'getARUnpaidInvoices', 'getAPUnpaidInvoices', 'getARReceiptAccounts', 'getAPPaymentAccounts', 'createARReceipt', 'createAPPayment',
@@ -91,6 +91,7 @@ beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => {})
   state.api.getAccounts.mockResolvedValue(page([account()]))
   state.api.getAccount.mockImplementation(async id => ({ data: { account: account(id) } }))
+  state.api.getEntryItems.mockResolvedValue({ data: [] })
   for (const kind of ['AR', 'AP']) {
     state.api[`get${kind}InvoiceById`].mockImplementation(async id => ({ data: invoice(id) }))
     state.api[`get${kind}Invoices`].mockResolvedValue(page([invoice()]))

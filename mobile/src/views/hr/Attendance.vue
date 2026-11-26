@@ -20,6 +20,7 @@
   const pageConfig = computed(() => ({
     title: '考勤记录',
     searchPlaceholder: '搜索员工、工号或部门',
+  showDataYear: false,
 
     filterTabs: [
       { label: '全部', value: 'all' },

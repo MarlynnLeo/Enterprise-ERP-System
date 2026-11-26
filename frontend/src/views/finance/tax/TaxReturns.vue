@@ -575,7 +575,7 @@ import TableInteractionHelp from '@/components/common/TableInteractionHelp.vue'
 import { useFinanceBatchSelection } from '@/views/finance/composables/useFinanceBatchSelection'
 import { createFinanceBatchActions } from '@/views/finance/composables/financeBatchActions'
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
-import { ref, reactive, onMounted, computed, nextTick, watch } from 'vue';
+import { ref, reactive, onMounted, onActivated, computed, nextTick, watch } from 'vue';
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index';
 import { getApiErrorMessage } from '@/utils/errorHandler'
@@ -814,9 +814,11 @@ const handleTypeChange = () => {
 };
 
 // 加载数据
+let taxReturnsRequestSeq = 0;
 const loadData = async () => {
-  await financeStore.loadSettings(); // 确保税率配置已加载
+  const requestSeq = ++taxReturnsRequestSeq;
   loading.value = true;
+  void financeStore.loadSettings(); // 与申报列表并行拉取配置，消除首屏串行等待
 
   try {
     const params = {
@@ -835,6 +837,7 @@ const loadData = async () => {
     });
 
     const response = await financeApi.tax.getReturns(params);
+    if (requestSeq !== taxReturnsRequestSeq) return;
 
     // axiosInstance 已经解包了 ResponseHandler 响应
     const data = response.data;
@@ -855,10 +858,13 @@ const loadData = async () => {
       selectedReturn.value = found || null;
     }
   } catch (error) {
+    if (requestSeq !== taxReturnsRequestSeq) return;
     console.error('加载纳税申报列表失败:', error);
     ElMessage.error(getApiErrorMessage(error, '加载数据失败'));
   } finally {
-    loading.value = false;
+    if (requestSeq === taxReturnsRequestSeq) {
+      loading.value = false;
+    }
   }
 };
 
@@ -1140,6 +1146,10 @@ const handleDelete = async (row) => {
 
     await financeApi.tax.deleteReturn(row.id);
     ElMessage.success('删除成功');
+    if (viewDialogVisible.value && String(viewData.value?.id) === String(row.id)) {
+      viewDialogVisible.value = false;
+      viewData.value = {};
+    }
     loadData();
   } catch (error) {
     if (error !== 'cancel' && error !== 'close') {
@@ -1164,8 +1174,16 @@ const handlePageChange = (page) => {
 };
 
 // 初始化
+let activatedOnce = false;
 onMounted(() => {
   loadData();
+  activatedOnce = true;
+});
+
+onActivated(() => {
+  if (activatedOnce) {
+    loadData();
+  }
 });
 
 const { checkedRows, batchBusy, onBatchSelectionChange, onBatchBusyChange, handleBatchComplete } = useFinanceBatchSelection(tableData, taxReturnTableRef)

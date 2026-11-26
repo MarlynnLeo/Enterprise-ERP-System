@@ -230,7 +230,7 @@
   </el-container>
 </template>
 <script setup>
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, getCurrentInstance, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '../stores/auth'
@@ -258,6 +258,8 @@ import { useWorkspaceMenus } from '../composables/useWorkspaceMenus'
 import { resolveMenuNavigationState } from '../utils/menuTree'
 import { DEFAULT_AVATAR_FRAME, getAvatarFrameConfig } from '../utils/avatarFrames'
 import { resetDataYearToCurrent } from '../utils/dataYear'
+import { registerShellComponents } from '../utils/shellComponents'
+registerShellComponents(getCurrentInstance()?.appContext?.app)
 import {
   KOPILOT_TOGGLE_EVENT,
   PET_CATALOG,

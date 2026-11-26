@@ -18,6 +18,9 @@
   import { useRouter } from 'vue-router'
   import UniversalListPage from '@/components/common/UniversalListPage.vue'
   import { financeApi } from '@/api'
+  import { financeCurrency, formatFinanceMoney } from '@/utils/financeCurrency'
+
+  defineOptions({ name: 'FinanceBankTransactions' })
 
   const router = useRouter()
 
@@ -41,7 +44,7 @@
       subtitle: (item) => `${item.transactionNumber || ''} · ${item.accountName || ''}`,
       icon: 'exchange',
       details: [
-        { label: '交易金额', field: 'amount', format: 'money', prefix: '¥' },
+        { label: '交易金额', field: item => formatFinanceMoney(item.amount, financeCurrency(item)) },
         { label: '交易日期', field: 'transactionDate', format: 'date' },
         { label: '交易类型', field: 'transactionType' }
       ],

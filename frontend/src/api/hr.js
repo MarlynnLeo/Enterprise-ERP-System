@@ -19,8 +19,11 @@ export const hrApi = {
   },
 
   // --------- Attendance ---------
-  getAttendance(period, params = {}) {
-    return api.get('/hr/attendance', { params: { ...params, period } })
+  getAttendance(periodOrParams, params = {}) {
+    if (periodOrParams && typeof periodOrParams === 'object') {
+      return api.get('/hr/attendance', { params: periodOrParams })
+    }
+    return api.get('/hr/attendance', { params: { ...params, period: periodOrParams } })
   },
   batchSaveAttendance(period, records) {
     return api.post('/hr/attendance/batch', { period, records })
@@ -44,8 +47,15 @@ export const hrApi = {
   },
 
   // --------- Salary ---------
-  getSalaryRecords(period) {
-    return api.get('/hr/salary', { params: { period } })
+  getSalaryRecords(periodOrParams) {
+    const params =
+      periodOrParams && typeof periodOrParams === 'object'
+        ? periodOrParams
+        : { period: periodOrParams }
+    return api.get('/hr/salary', { params })
+  },
+  getSalary(periodOrParams) {
+    return this.getSalaryRecords(periodOrParams)
   },
   calculateSalary(period) {
     return api.post('/hr/salary/calculate', { period })

@@ -93,14 +93,8 @@
           @reset="resetFilters"
         >
           <template #basic>
-          <el-form-item label="设备类型">
-            <el-select  v-model="filters.equipment_type" placeholder="全部类型" clearable>
-              <el-option label="生产设备" value="production" />
-              <el-option label="检测设备" value="testing" />
-              <el-option label="包装设备" value="packaging" />
-              <el-option label="运输设备" value="transport" />
-              <el-option label="辅助设备" value="auxiliary" />
-            </el-select>
+          <el-form-item label="设备搜索">
+            <el-input v-model="filters.keyword" placeholder="搜索设备编号、名称或型号" clearable />
           </el-form-item>
           </template>
           <template #advanced>
@@ -128,14 +122,10 @@
         border
         class="table-row-click cursor-pointer"
         @row-open="(row, column, event) => handleTableRowView(row, column, event, () => viewDetail(row))">
-        <el-table-column prop="equipmentCode" label="设备编码" width="120" />
-        <el-table-column prop="equipmentName" label="设备名称" min-width="150" />
-        <el-table-column prop="equipmentType" label="设备类型" width="100">
-          <template #default="{ row }">
-            <el-tag :type="getEquipmentTypeTagType(row.equipmentType)">
-              {{ getEquipmentTypeText(row.equipmentType) }}
-            </el-tag>
-          </template>
+        <el-table-column prop="code" label="设备编码" width="120" />
+        <el-table-column prop="name" label="设备名称" min-width="150" />
+        <el-table-column prop="model" label="设备型号" width="120">
+          <template #default="{ row }">{{ row.model || '-' }}</template>
         </el-table-column>
         <el-table-column prop="status" label="状态" width="100">
           <template #default="{ row }">
@@ -144,9 +134,13 @@
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="model" label="型号" width="120" />
-        <el-table-column prop="manufacturer" label="制造商" width="120" />
-        <el-table-column prop="ipAddress" label="IP地址" width="120" />
+        <el-table-column prop="manufacturer" label="制造商" width="130" show-overflow-tooltip />
+        <el-table-column prop="location" label="安装位置" width="120" show-overflow-tooltip>
+          <template #default="{ row }">{{ row.location || '-' }}</template>
+        </el-table-column>
+        <el-table-column prop="responsiblePerson" label="责任人" width="100">
+          <template #default="{ row }">{{ row.responsiblePerson || '-' }}</template>
+        </el-table-column>
         <el-table-column prop="updatedAt" label="最后更新" width="160">
           <template #default="{ row }">
             {{ formatDateTime(row.updatedAt) }}
@@ -366,6 +360,7 @@ const handleSearch = () => {
 }
 
 const resetFilters = () => {
+  filters.keyword = ''
   filters.equipment_type = ''
   filters.status = ''
   pagination.page = 1
@@ -430,7 +425,7 @@ const handleStatusChange = async (equipment, newStatus) => {
   statusChanging.value = true
   try {
     const { value: reason } = await ElMessageBox.prompt(
-      `确定要将设备 ${equipment.equipmentName} 状态改为 ${getStatusText(newStatus)} 吗？`,
+      `确定要将设备 ${equipment.name || equipment.equipmentName || ''} 状态改为 ${getStatusText(newStatus)} 吗？`,
       '状态变更',
       {
         inputPlaceholder: '请输入变更原因（可选）',
@@ -453,7 +448,7 @@ const handleStatusChange = async (equipment, newStatus) => {
   } finally { statusChanging.value = false }
 }
 
-import { getEquipmentStatusText, getEquipmentStatusColor, getAssetTypeText } from '@/constants/systemConstants'
+import { getEquipmentStatusText, getEquipmentStatusColor } from '@/constants/systemConstants'
 
 // 工具方法
 const getStatusText = (status) => {
@@ -462,19 +457,6 @@ const getStatusText = (status) => {
 
 const getStatusTagType = (status) => {
   return getEquipmentStatusColor(status)
-}
-
-const getEquipmentTypeText = (type) => getAssetTypeText(type) || type
-
-const getEquipmentTypeTagType = (type) => {
-  const typeMap = {
-    production: 'success',
-    testing: 'warning',
-    packaging: 'info',
-    transport: '',
-    auxiliary: 'info'
-  }
-  return typeMap[type] || ''
 }
 
 useVisibilityInterval(refreshData, 30000, { pauseOnDeactivate: true, runOnVisible: true })

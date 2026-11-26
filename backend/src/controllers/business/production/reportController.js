@@ -26,6 +26,8 @@ const ProductionReportQuantityService = require('../../../services/business/Prod
 const {
   assertTaskQualityReleased,
 } = require('../../../services/business/ProductionQualityHoldService');
+const FinalInspectionService = require('../../../services/business/FinalInspectionService');
+const DomainEventService = require('../../../services/business/DomainEventService');
 
 const appendReportTimeRangeConditions = (conditions, params, startDate, endDate) => {
   if (startDate) {
@@ -216,7 +218,7 @@ exports.getReportDetail = async (req, res) => {
     );
 
     const query = `
-      SELECT pr.*, pt.code as task_code, m.code as product_code, m.name as product_name, u.name as unit
+      SELECT pr.*, pt.code as task_code, pt.quantity as planned_quantity, m.code as product_code, m.name as product_name, u.name as unit
       FROM production_reports pr
       JOIN production_tasks pt ON pr.task_id = pt.id AND pt.deleted_at IS NULL
       LEFT JOIN materials m ON pt.product_id = m.id
@@ -252,7 +254,7 @@ exports.getReportDetail = async (req, res) => {
  */
 exports.exportReport = async (req, res) => {
   try {
-    const { taskId, startDate, endDate } = req.query;
+    const { taskId, startDate, endDate, operator, keyword } = req.query;
 
     const conditions = [];
     const params = [];
@@ -267,6 +269,21 @@ exports.exportReport = async (req, res) => {
       }
       conditions.push('pr.task_id = ?');
       params.push(taskId);
+    }
+
+    if (operator) {
+      conditions.push('pr.operator_name LIKE ?');
+      params.push(`%${String(operator).trim()}%`);
+    }
+
+    const search = String(keyword || '')
+      .trim()
+      .slice(0, 200);
+    if (search) {
+      conditions.push(
+        '(pr.report_no LIKE ? OR pt.code LIKE ? OR m.code LIKE ? OR m.name LIKE ? OR pr.operator_name LIKE ?)'
+      );
+      params.push(...Array(5).fill(`%${search}%`));
     }
 
     appendReportTimeRangeConditions(conditions, params, startDate, endDate);
@@ -474,8 +491,28 @@ exports.createReport = async (req, res) => {
     const syncResult = await syncProgressAndStatus(connection, task_id, process_id);
     const totalReported = syncResult?.totalReported || 0;
     const newStatus = syncResult?.apiStatus || task.status;
+    let completionEventId = null;
+    if (syncResult?.promotedToInspection) {
+      completionEventId = await DomainEventService.enqueue(
+        'PRODUCTION_TASK_COMPLETED',
+        {
+          taskId: Number(task_id),
+          taskCode: task.code || null,
+          isFullComplete: true,
+        },
+        {
+          connection,
+          aggregateType: 'production_task',
+          aggregateId: task_id,
+          dedupKey: `PRODUCTION_TASK_COMPLETED:${task_id}:full`,
+        }
+      );
+    }
 
     await connection.commit();
+    if (completionEventId) {
+      DomainEventService.dispatchSoon(completionEventId);
+    }
 
     ResponseHandler.success(
       res,
@@ -618,9 +655,29 @@ exports.updateReport = async (req, res) => {
     if (old_process_id && old_process_id !== process_id) {
       await syncProgressAndStatus(connection, task_id, old_process_id);
     }
-    await syncProgressAndStatus(connection, task_id, process_id);
+    const syncResult = await syncProgressAndStatus(connection, task_id, process_id);
+    let completionEventId = null;
+    if (syncResult?.promotedToInspection) {
+      completionEventId = await DomainEventService.enqueue(
+        'PRODUCTION_TASK_COMPLETED',
+        {
+          taskId: Number(task_id),
+          taskCode: null,
+          isFullComplete: true,
+        },
+        {
+          connection,
+          aggregateType: 'production_task',
+          aggregateId: task_id,
+          dedupKey: `PRODUCTION_TASK_COMPLETED:${task_id}:full`,
+        }
+      );
+    }
 
     await connection.commit();
+    if (completionEventId) {
+      DomainEventService.dispatchSoon(completionEventId);
+    }
 
     return ResponseHandler.success(res, null, '报工记录更新成功');
   } catch (error) {
@@ -978,6 +1035,7 @@ async function syncProgressAndStatus(connection, task_id, process_id) {
 
   // 3. 状态推进：仅通过生命周期服务
   let apiStatus = null;
+  let promotedToInspection = false;
   const [processes] = await connection.query(
     'SELECT id, status FROM production_processes WHERE task_id = ? FOR UPDATE',
     [task_id]
@@ -1005,7 +1063,7 @@ async function syncProgressAndStatus(connection, task_id, process_id) {
       apiStatus = TASK_STATUS.IN_PROGRESS;
     }
 
-    // 报工满产且工序全完（或无工序）→ 进入待检；首检/过程检未关闭时不推进
+    // 报工满产且工序全完（或无工序）→ 进入待检；首检/过程检未关闭时不推进，并补齐终检单
     if (
       (allProcessesCompleted || (!hasProcesses && fullyReported)) &&
       (task.status === TASK_STATUS.IN_PROGRESS || apiStatus === TASK_STATUS.IN_PROGRESS)
@@ -1016,6 +1074,10 @@ async function syncProgressAndStatus(connection, task_id, process_id) {
       });
       if (result.promoted || result.status === 'inspection') {
         apiStatus = TASK_STATUS.INSPECTION;
+        promotedToInspection = Boolean(result.promoted);
+        await FinalInspectionService.ensureForTask(connection, task_id, {
+          note: '报工满产推进待检自动创建终检单',
+        });
       }
     }
   } catch (lifecycleError) {
@@ -1029,5 +1091,5 @@ async function syncProgressAndStatus(connection, task_id, process_id) {
     }
   }
 
-  return { totalReported, apiStatus };
+  return { totalReported, apiStatus, promotedToInspection };
 }

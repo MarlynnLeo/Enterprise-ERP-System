@@ -26,6 +26,7 @@
 
   const pageConfig = computed(() => ({
     title: '库位管理',
+    showDataYear: false,
     searchPlaceholder: '搜索库位名称或编码',
     fields: {
       id: 'id',

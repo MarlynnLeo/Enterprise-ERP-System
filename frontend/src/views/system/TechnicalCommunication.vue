@@ -328,7 +328,7 @@
           <div class="comment-list">
             <div v-for="comment in comments" :key="comment.id" class="comment-item">
               <div class="comment-header">
-                <span class="comment-author">{{ comment.user_name }}</span>
+                <span class="comment-author">{{ comment.userName || '-' }}</span>
                 <span class="comment-time">{{ formatDate(comment.createdAt) }}</span>
               </div>
               <div class="comment-content">{{ comment.content }}</div>
@@ -353,7 +353,7 @@ import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { NOTIFICATION_PERMISSIONS } from '@/constants/notification'
 import { useAuthStore } from '@/stores/auth'
 import { useDictionaryStore } from '@/stores/dictionary'
-import { ref, reactive, computed, onMounted, onBeforeUnmount, onDeactivated, watch } from 'vue'
+import { ref, reactive, computed, onMounted, onActivated, onBeforeUnmount, onDeactivated, watch } from 'vue'
 import { formatDateTime } from '@/utils/helpers/dateUtils'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus/es/components/message/index'
@@ -468,7 +468,10 @@ watch(selectedRecipients, (val) => {
 
 
 // 方法
+let listRequestSeq = 0
+
 const loadCommunications = async () => {
+  const reqSeq = ++listRequestSeq
   try {
     loading.value = true
     const params = {
@@ -477,13 +480,15 @@ const loadCommunications = async () => {
       ...filterForm
     }
     const res = await technicalCommunicationApi.getCommunications(params)
+    if (reqSeq !== listRequestSeq) return
     const responseData = parseResponseData(res)
     communicationList.value = responseData.list || []
     total.value = Number(responseData.total) || 0
   } catch {
+    if (reqSeq !== listRequestSeq) return
     ElMessage.error('加载失败')
   } finally {
-    loading.value = false
+    if (reqSeq === listRequestSeq) loading.value = false
   }
 }
 
@@ -500,6 +505,7 @@ const handleReset = () => {
 }
 
 const handleSizeChange = () => {
+  pagination.page = 1
   loadCommunications()
 }
 
@@ -873,15 +879,41 @@ const getStatusText = (status) => {
 const formatDate = (date) => formatDateTime(date)
 
 // 生命周期
+let lastAutoOpenedQueryId = null
+let mountedReady = false
+
+const openRouteCommunication = async () => {
+  const rawId = route.query?.id
+  if (!rawId) {
+    lastAutoOpenedQueryId = null
+    return
+  }
+  const id = Number.parseInt(rawId, 10)
+  if (!Number.isInteger(id) || id <= 0 || id === lastAutoOpenedQueryId) return
+  lastAutoOpenedQueryId = id
+  const item = communicationList.value.find(c => c.id === id)
+  await handleView(item || { id })
+}
+
+watch(dialogVisible, (visible) => {
+  if (!visible && !route.query?.id) lastAutoOpenedQueryId = null
+})
+
+watch(() => route.query?.id, async () => {
+  if (!mountedReady || route.path !== '/system/technical-communication') return
+  await openRouteCommunication()
+})
+
 onMounted(async () => {
   await loadCommunications()
+  mountedReady = true
+  await openRouteCommunication()
+})
 
-  // 检查URL参数，如果有id参数，自动打开对应的通讯详情
-  if (route.query?.id) {
-    const id = parseInt(route.query.id)
-    const item = communicationList.value.find(c => c.id === id)
-    await handleView(item || { id })
-  }
+onActivated(async () => {
+  if (!mountedReady) return
+  await loadCommunications()
+  await openRouteCommunication()
 })
 const batchActions = [
   { key: 'delete', label: '删除', type: 'danger', permission: 'system:tech-comm:delete', execute: row => technicalCommunicationApi.deleteCommunication(row.id) }

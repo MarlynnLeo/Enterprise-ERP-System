@@ -24,6 +24,8 @@
   import { financeCurrency, formatFinanceMoney } from '@/utils/financeCurrency'
   import { apApprovalReadPermissions } from '@/utils/apPaymentApproval'
 
+  defineOptions({ name: 'FinanceAPPayments' })
+
   const router = useRouter()
   const auth = useAuthStore()
   const openCreate = () => {

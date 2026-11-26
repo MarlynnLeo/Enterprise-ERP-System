@@ -11,6 +11,34 @@ const { validateRequiredFields, validateEnum } = require('../../../utils/validat
 const { handleError } = require('./shared/errorHandler');
 const { softDelete } = require('../../../utils/softDelete');
 const { mapKeysToSnake } = require('../../../utils/fieldMap');
+const { toLocalDateString } = require('../../../utils/dateUtils');
+
+const parseOptionalEquipmentDate = (value, label) => {
+  if (value === undefined || value === null) return null;
+  if (typeof value === 'string' && !value.trim()) return null;
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+      return toLocalDateString(trimmed);
+    }
+    const parsed = new Date(trimmed);
+    if (Number.isNaN(parsed.getTime())) {
+      const err = new Error(`${label}日期格式无效`);
+      err.errorCode = 'VALIDATION_ERROR';
+      err.httpStatus = 400;
+      throw err;
+    }
+    return toLocalDateString(parsed);
+  }
+  const parsed = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(parsed.getTime())) {
+    const err = new Error(`${label}日期格式无效`);
+    err.errorCode = 'VALIDATION_ERROR';
+    err.httpStatus = 400;
+    throw err;
+  }
+  return toLocalDateString(parsed);
+};
 const {
   EQUIPMENT_STATUSES,
   normalizeEquipmentStatus,
@@ -23,26 +51,18 @@ const EquipmentRecordLifecycleService = require('../../../services/business/Equi
 
 const handleDatabaseError = (error, res) => handleError(res, error);
 
-const parsePagination = (query) => {
-  const page = Math.max(Number.parseInt(query.page, 10) || 1, 1);
-  const requestedSize = query.pageSize ?? query.limit ?? 10;
-  const pageSize = Math.min(Math.max(Number.parseInt(requestedSize, 10) || 10, 1), 100);
-  return {
-    page,
-    pageSize,
-    offset: (page - 1) * pageSize,
-  };
-};
+const { parsePagination: safeParsePagination } = require('../../../utils/safePagination');
+
+const parsePagination = (query = {}) =>
+  safeParsePagination(query.page, query.pageSize ?? query.limit, {
+    defaultPageSize: 10,
+    maxPageSize: 100,
+  });
 
 const normalizeListStatus = (status) => (status && status !== 'all' ? status : '');
 
 const sendPagedEquipmentRecords = (res, rows, total, page, pageSize) => {
-  return ResponseHandler.success(res, {
-    list: rows,
-    total,
-    page,
-    pageSize,
-  });
+  return ResponseHandler.paginated(res, rows, total, page, pageSize);
 };
 
 const normalizeEquipmentTypeStatus = (status) => (status && status !== 'all' ? status : '');
@@ -75,7 +95,7 @@ exports.updateFailureRecord = updateEquipmentRecord('failure');
 exports.getEquipmentTypes = async (req, res) => {
   try {
     const { page, pageSize, offset } = parsePagination(req.query);
-    const { search = '' } = req.query;
+    const search = req.query.search || req.query.keyword || '';
     const status = normalizeEquipmentTypeStatus(req.query.status);
     const conditions = [];
     const params = [];
@@ -215,7 +235,8 @@ exports.getEquipmentList = async (req, res) => {
 exports.getMaintenanceRecords = async (req, res) => {
   try {
     const { page, pageSize, offset } = parsePagination(req.query);
-    const { search = '', equipment_id = '' } = req.query;
+    const search = req.query.search || req.query.keyword || '';
+    const equipment_id = req.query.equipment_id ?? req.query.equipmentId ?? '';
     const requestedStatus = normalizeListStatus(req.query.status);
     const status = requestedStatus === 'planned' ? 'pending' : requestedStatus;
     const conditions = [];
@@ -233,10 +254,10 @@ exports.getMaintenanceRecords = async (req, res) => {
 
     if (search) {
       conditions.push(
-        '(e.name LIKE ? OR e.code LIKE ? OR em.maintenance_type LIKE ? OR em.maintenance_staff LIKE ?)'
+        '(e.name LIKE ? OR e.code LIKE ? OR em.maintenance_type LIKE ? OR em.maintenance_staff LIKE ? OR em.description LIKE ? OR em.parts_replaced LIKE ? OR em.remarks LIKE ?)'
       );
       const keyword = `%${search}%`;
-      params.push(keyword, keyword, keyword, keyword);
+      params.push(keyword, keyword, keyword, keyword, keyword, keyword, keyword);
     }
 
     const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
@@ -266,7 +287,8 @@ exports.getMaintenanceRecords = async (req, res) => {
 exports.getFailureRecords = async (req, res) => {
   try {
     const { page, pageSize, offset } = parsePagination(req.query);
-    const { search = '', equipment_id = '' } = req.query;
+    const search = req.query.search || req.query.keyword || '';
+    const equipment_id = req.query.equipment_id ?? req.query.equipmentId ?? '';
     const status = normalizeListStatus(req.query.status);
     const conditions = [];
     const params = [];
@@ -316,7 +338,8 @@ exports.getFailureRecords = async (req, res) => {
 exports.getInspectionRecords = async (req, res) => {
   try {
     const { page, pageSize, offset } = parsePagination(req.query);
-    const { search = '', equipment_id = '' } = req.query;
+    const search = req.query.search || req.query.keyword || '';
+    const equipment_id = req.query.equipment_id ?? req.query.equipmentId ?? '';
     const status = normalizeInspectionResult(normalizeListStatus(req.query.status));
     const conditions = [];
     const params = [];
@@ -332,9 +355,11 @@ exports.getInspectionRecords = async (req, res) => {
     }
 
     if (search) {
-      conditions.push('(e.name LIKE ? OR e.code LIKE ? OR ei.inspector LIKE ?)');
+      conditions.push(
+        '(e.name LIKE ? OR e.code LIKE ? OR ei.inspector LIKE ? OR ei.inspection_type LIKE ? OR ei.inspection_items LIKE ? OR ei.abnormal_items LIKE ? OR ei.action_taken LIKE ? OR ei.remarks LIKE ?)'
+      );
       const keyword = `%${search}%`;
-      params.push(keyword, keyword, keyword);
+      params.push(keyword, keyword, keyword, keyword, keyword, keyword, keyword, keyword);
     }
 
     const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
@@ -464,26 +489,9 @@ exports.createEquipment = async (req, res) => {
       return ResponseHandler.error(res, '设备编号已存在', 'VALIDATION_ERROR', 400);
     }
 
-    // 格式化日期
-    let formattedPurchaseDate = null;
-    if (purchase_date) {
-      const date = new Date(purchase_date);
-      formattedPurchaseDate = date.toISOString().split('T')[0]; // 转换为 YYYY-MM-DD 格式
-    }
-
-    // 格式化检验日期
-    let formattedInspectionDate = null;
-    if (inspection_date) {
-      const date = new Date(inspection_date);
-      formattedInspectionDate = date.toISOString().split('T')[0]; // 转换为 YYYY-MM-DD 格式
-    }
-
-    // 格式化下次检验日期
-    let formattedNextInspectionDate = null;
-    if (next_inspection_date) {
-      const date = new Date(next_inspection_date);
-      formattedNextInspectionDate = date.toISOString().split('T')[0]; // 转换为 YYYY-MM-DD 格式
-    }
+    const formattedPurchaseDate = parseOptionalEquipmentDate(purchase_date, '购买日期');
+    const formattedInspectionDate = parseOptionalEquipmentDate(inspection_date, '检验日期');
+    const formattedNextInspectionDate = parseOptionalEquipmentDate(next_inspection_date, '下次检验日期');
 
     // 插入设备数据
     const [result] = await pool.query(
@@ -561,26 +569,9 @@ exports.updateEquipment = async (req, res) => {
       return ResponseHandler.error(res, '设备不存在', 'NOT_FOUND', 404);
     }
 
-    // 格式化日期
-    let formattedPurchaseDate = null;
-    if (purchase_date) {
-      const date = new Date(purchase_date);
-      formattedPurchaseDate = date.toISOString().split('T')[0]; // 转换为 YYYY-MM-DD 格式
-    }
-
-    // 格式化检验日期
-    let formattedInspectionDate = null;
-    if (inspection_date) {
-      const date = new Date(inspection_date);
-      formattedInspectionDate = date.toISOString().split('T')[0]; // 转换为 YYYY-MM-DD 格式
-    }
-
-    // 格式化下次检验日期
-    let formattedNextInspectionDate = null;
-    if (next_inspection_date) {
-      const date = new Date(next_inspection_date);
-      formattedNextInspectionDate = date.toISOString().split('T')[0]; // 转换为 YYYY-MM-DD 格式
-    }
+    const formattedPurchaseDate = parseOptionalEquipmentDate(purchase_date, '购买日期');
+    const formattedInspectionDate = parseOptionalEquipmentDate(inspection_date, '检验日期');
+    const formattedNextInspectionDate = parseOptionalEquipmentDate(next_inspection_date, '下次检验日期');
 
     // 更新设备数据
     await pool.query(

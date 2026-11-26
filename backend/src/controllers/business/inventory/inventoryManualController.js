@@ -16,6 +16,8 @@ const businessConfig = require('../../../config/businessConfig');
 const { getCurrentUserName } = require('../../../utils/userHelper');
 const { _insertInventoryLedgerLocal } = require('./inventoryLedgerController');
 const { getRequestActorLabel } = require('../../../utils/userUtils');
+const ScopeGuard = require('../../../authorization/ScopeGuard');
+const { toLocalDateString } = require('../../../utils/dateUtils');
 
 let businessTypeCache = null;
 let businessTypeCacheTime = 0;
@@ -52,9 +54,10 @@ const STATUS = {
 const getManualTransactions = async (req, res) => {
   const connection = await db.getConnection();
   try {
+    const q = mapKeysToSnake(req.query || {});
     const {
       page = 1,
-      pageSize = 10,
+      page_size: pageSize = q.limit ?? 10,
       transaction_no,
       transaction_type,
       location_id,
@@ -62,14 +65,22 @@ const getManualTransactions = async (req, res) => {
       end_date,
       approval_status,
       material_name,
-    } = req.query;
+      keyword,
+      search,
+    } = q;
 
     const pagination = parsePagination(page, pageSize, { defaultPageSize: 10, maxPageSize: 100 });
     const offset = pagination.offset;
     const pageNum = pagination.page;
     const pageSizeNum = pagination.pageSize;
+    const scopeClause = await ScopeGuard.applyListScope(req, 'manual_transaction', {
+      tableAlias: 'mt',
+      ownerAlias: 'manual_owner_scope',
+    });
+
     const whereConditions = [];
     const queryParams = [];
+    const searchKeyword = keyword || search;
 
     // 构建查询条件
     if (transaction_no) {
@@ -79,6 +90,17 @@ const getManualTransactions = async (req, res) => {
     if (material_name) {
       whereConditions.push('(m.name LIKE ? OR m.code LIKE ? OR m.specs LIKE ?)');
       queryParams.push(`%${material_name}%`, `%${material_name}%`, `%${material_name}%`);
+    }
+    if (searchKeyword) {
+      whereConditions.push(
+        '(mt.transaction_no LIKE ? OR m.name LIKE ? OR m.code LIKE ? OR m.specs LIKE ?)'
+      );
+      queryParams.push(
+        `%${searchKeyword}%`,
+        `%${searchKeyword}%`,
+        `%${searchKeyword}%`,
+        `%${searchKeyword}%`
+      );
     }
     if (transaction_type) {
       whereConditions.push('mt.business_type_code = ?');
@@ -100,96 +122,83 @@ const getManualTransactions = async (req, res) => {
       whereConditions.push('mt.approval_status = ?');
       queryParams.push(approval_status);
     }
+    if (q.finance_status) {
+      whereConditions.push(`mt.approval_status = 'approved' AND (
+        SELECT d.finance_status FROM inventory_posting_documents d
+         WHERE d.source_type = 'manual_transaction' AND d.posting_kind = 'movement'
+           AND d.source_no COLLATE utf8mb4_unicode_ci = mt.transaction_no COLLATE utf8mb4_unicode_ci
+         ORDER BY d.posting_sequence DESC, d.id DESC LIMIT 1
+      ) = ?`);
+      queryParams.push(String(q.finance_status).trim());
+    }
 
-    const whereClause = whereConditions.length > 0 ? 'WHERE ' + whereConditions.join(' AND ') : '';
+    const baseWhereSql =
+      whereConditions.length > 0
+        ? `WHERE ${whereConditions.join(' AND ')}${scopeClause.where || ''}`
+        : scopeClause.where
+          ? `WHERE 1=1${scopeClause.where}`
+          : '';
+    const effectiveParams = [...(scopeClause.params || []), ...queryParams];
+    const runScopedSql = (sqlText) =>
+      effectiveParams.length > 0
+        ? connection.execute(sqlText, effectiveParams)
+        : connection.query(sqlText);
 
     // 查询总数（按单据编号分组）
     const countQuery = `SELECT COUNT(DISTINCT mt.transaction_no) as total
       FROM manual_transactions mt
       LEFT JOIN materials m ON mt.material_id = m.id
-      ${whereClause}`;
-    const [countResult] =
-      whereConditions.length > 0
-        ? await connection.execute(countQuery, queryParams)
-        : await connection.query(countQuery);
+      ${scopeClause.join || ''}
+      ${baseWhereSql}`;
+    const [countResult] = await runScopedSql(countQuery);
     const total = countResult[0].total;
 
     // 查询列表数据（按单据编号分组，显示主要信息）
+    const listQuery = `SELECT
+        MIN(mt.id) as id,
+        mt.transaction_no,
+        mt.transaction_type,
+        mt.business_type_code,
+        mt.transaction_date,
+        mt.remark,
+        mt.operator,
+        CASE
+          WHEN mt.operator = 'system' THEN '系统'
+          ELSE COALESCE(
+            (SELECT u.real_name FROM users u WHERE u.username = mt.operator COLLATE utf8mb4_unicode_ci LIMIT 1),
+            (SELECT u.username FROM users u WHERE u.username = mt.operator COLLATE utf8mb4_unicode_ci LIMIT 1),
+            mt.operator
+          )
+        END as operator_name,
+        mt.approval_status,
+        (SELECT d.finance_status FROM inventory_posting_documents d
+          WHERE d.source_type = 'manual_transaction' AND d.posting_kind = 'movement'
+            AND d.source_no COLLATE utf8mb4_unicode_ci = mt.transaction_no COLLATE utf8mb4_unicode_ci
+          ORDER BY d.posting_sequence DESC, d.id DESC LIMIT 1) AS finance_status,
+        (SELECT d.id FROM inventory_posting_documents d
+          WHERE d.source_type = 'manual_transaction' AND d.posting_kind = 'movement'
+            AND d.source_no COLLATE utf8mb4_unicode_ci = mt.transaction_no COLLATE utf8mb4_unicode_ci
+          ORDER BY d.posting_sequence DESC, d.id DESC LIMIT 1) AS posting_document_id,
+        mt.approved_by,
+        mt.approved_at,
+        mt.approval_remark,
+        mt.created_at,
+        mt.updated_at,
+        COUNT(mt.id) as item_count,
+        GROUP_CONCAT(DISTINCT m.name SEPARATOR ', ') as material_names,
+        GROUP_CONCAT(DISTINCT m.code SEPARATOR ', ') as material_codes,
+        GROUP_CONCAT(DISTINCT m.specs SEPARATOR ', ') as material_specs
+      FROM manual_transactions mt
+      LEFT JOIN materials m ON mt.material_id = m.id
+      ${scopeClause.join || ''}
+      ${baseWhereSql}
+      GROUP BY mt.transaction_no, mt.transaction_type, mt.business_type_code, mt.transaction_date, mt.remark, mt.operator, mt.approval_status, mt.approved_by, mt.approved_at, mt.approval_remark, mt.created_at, mt.updated_at
+      ORDER BY mt.created_at DESC
+      LIMIT ${pageSizeNum} OFFSET ${offset}`;
+    // 注意：LIMIT 和 OFFSET 不能使用参数绑定，必须直接嵌入 SQL
+    const [rows] = await runScopedSql(listQuery);
 
-    let rows;
-    if (whereConditions.length > 0) {
-      // 有查询条件时使用 execute
-      const listQuery = `SELECT
-          MIN(mt.id) as id,
-          mt.transaction_no,
-          mt.transaction_type,
-          mt.business_type_code,
-          mt.transaction_date,
-          mt.remark,
-          mt.operator,
-          CASE
-            WHEN mt.operator = 'system' THEN '系统'
-            ELSE COALESCE(
-              (SELECT u.real_name FROM users u WHERE u.username = mt.operator COLLATE utf8mb4_unicode_ci LIMIT 1),
-              (SELECT u.username FROM users u WHERE u.username = mt.operator COLLATE utf8mb4_unicode_ci LIMIT 1),
-              mt.operator
-            )
-          END as operator_name,
-          mt.approval_status,
-          mt.approved_by,
-          mt.approved_at,
-          mt.approval_remark,
-          mt.created_at,
-          mt.updated_at,
-          COUNT(mt.id) as item_count,
-          GROUP_CONCAT(DISTINCT m.name SEPARATOR ', ') as material_names,
-          GROUP_CONCAT(DISTINCT m.code SEPARATOR ', ') as material_codes,
-          GROUP_CONCAT(DISTINCT m.specs SEPARATOR ', ') as material_specs
-        FROM manual_transactions mt
-        LEFT JOIN materials m ON mt.material_id = m.id
-        ${whereClause}
-        GROUP BY mt.transaction_no, mt.transaction_type, mt.business_type_code, mt.transaction_date, mt.remark, mt.operator, mt.approval_status, mt.approved_by, mt.approved_at, mt.approval_remark, mt.created_at, mt.updated_at
-        ORDER BY mt.created_at DESC
-        LIMIT ${pageSizeNum} OFFSET ${offset}`;
-      // 注意：LIMIT 和 OFFSET 不能使用参数绑定，必须直接嵌入 SQL
-      [rows] = await connection.execute(listQuery, queryParams);
-    } else {
-      // 没有查询条件时使用 query
-      const listQuery = `SELECT
-          MIN(mt.id) as id,
-          mt.transaction_no,
-          mt.transaction_type,
-          mt.business_type_code,
-          mt.transaction_date,
-          mt.remark,
-          mt.operator,
-          CASE
-            WHEN mt.operator = 'system' THEN '系统'
-            ELSE COALESCE(
-              (SELECT u.real_name FROM users u WHERE u.username = mt.operator COLLATE utf8mb4_unicode_ci LIMIT 1),
-              (SELECT u.username FROM users u WHERE u.username = mt.operator COLLATE utf8mb4_unicode_ci LIMIT 1),
-              mt.operator
-            )
-          END as operator_name,
-          mt.approval_status,
-          mt.approved_by,
-          mt.approved_at,
-          mt.approval_remark,
-          mt.created_at,
-          mt.updated_at,
-          COUNT(mt.id) as item_count,
-          GROUP_CONCAT(DISTINCT m.name SEPARATOR ', ') as material_names,
-          GROUP_CONCAT(DISTINCT m.code SEPARATOR ', ') as material_codes,
-          GROUP_CONCAT(DISTINCT m.specs SEPARATOR ', ') as material_specs
-        FROM manual_transactions mt
-        LEFT JOIN materials m ON mt.material_id = m.id
-        GROUP BY mt.transaction_no, mt.transaction_type, mt.business_type_code, mt.transaction_date, mt.remark, mt.operator, mt.approval_status, mt.approved_by, mt.approved_at, mt.approval_remark, mt.created_at, mt.updated_at
-        ORDER BY mt.created_at DESC
-        LIMIT ${pageSizeNum} OFFSET ${offset}`;
-      [rows] = await connection.query(listQuery);
-    }
-
-    // 查询统计数据（复用筛选条件，使统计卡片与列表一致）
+    // 查询统计数据（复用筛选条件与数据范围，使统计卡片与列表一致）
     const statsQuery = `SELECT
         COUNT(DISTINCT mt.transaction_no) as total,
         COUNT(DISTINCT CASE WHEN mt.transaction_type = 'in' THEN mt.transaction_no END) as inCount,
@@ -197,11 +206,9 @@ const getManualTransactions = async (req, res) => {
         COUNT(DISTINCT CASE WHEN DATE(mt.transaction_date) = CURDATE() THEN mt.transaction_no END) as todayCount
       FROM manual_transactions mt
       LEFT JOIN materials m ON mt.material_id = m.id
-      ${whereClause}`;
-    const [statsResult] =
-      whereConditions.length > 0
-        ? await connection.execute(statsQuery, queryParams)
-        : await connection.query(statsQuery);
+      ${scopeClause.join || ''}
+      ${baseWhereSql}`;
+    const [statsResult] = await runScopedSql(statsQuery);
 
     ResponseHandler.success(
       res,
@@ -240,6 +247,7 @@ const getManualTransaction = async (req, res) => {
     // 获取单据主信息
     const [mainInfo] = await connection.execute(
       `SELECT
+        id,
         transaction_no,
         transaction_type,
         business_type_code,
@@ -254,10 +262,23 @@ const getManualTransaction = async (req, res) => {
             operator
           )
         END as operator_name,
+        approval_status,
+        approved_by,
+        approved_at,
+        approval_remark,
+        (SELECT d.finance_status FROM inventory_posting_documents d
+          WHERE d.source_type = 'manual_transaction' AND d.posting_kind = 'movement'
+            AND d.source_no COLLATE utf8mb4_unicode_ci = manual_transactions.transaction_no COLLATE utf8mb4_unicode_ci
+          ORDER BY d.posting_sequence DESC, d.id DESC LIMIT 1) AS finance_status,
+        (SELECT d.id FROM inventory_posting_documents d
+          WHERE d.source_type = 'manual_transaction' AND d.posting_kind = 'movement'
+            AND d.source_no COLLATE utf8mb4_unicode_ci = manual_transactions.transaction_no COLLATE utf8mb4_unicode_ci
+          ORDER BY d.posting_sequence DESC, d.id DESC LIMIT 1) AS posting_document_id,
         created_at,
         updated_at
       FROM manual_transactions
       WHERE transaction_no = ?
+      ORDER BY id ASC
       LIMIT 1`,
       [transaction_no]
     );
@@ -287,6 +308,20 @@ const getManualTransaction = async (req, res) => {
       ORDER BY mt.id`,
       [transaction_no]
     );
+
+    const recordIds = items.length ? items.map((item) => item.id) : [mainInfo[0].id];
+    if (
+      !(await ScopeGuard.denyUnlessAllAccess(
+        res,
+        connection,
+        req,
+        'manual_transaction',
+        recordIds,
+        '无权访问该手工出入库单'
+      ))
+    ) {
+      return;
+    }
 
     const result = {
       ...mainInfo[0],
@@ -733,9 +768,12 @@ const createExchange = async (req, res) => {
 
 const approveManualTransaction = async (req, res) => {
   const { id } = req.params;
-  const { action, remark: approvalRemark } = req.body;
+  const { action, remark: approvalRemark } = req.body || {};
   if (!['approve', 'reject'].includes(action)) {
     return ResponseHandler.error(res, '无效的审批操作', 'VALIDATION_ERROR', 400);
+  }
+  if (action === 'reject' && !String(approvalRemark || '').trim()) {
+    return ResponseHandler.error(res, '驳回手工出入库单时请填写驳回原因', 'VALIDATION_ERROR', 400);
   }
 
   const connection = await db.getConnection();
@@ -764,6 +802,33 @@ const approveManualTransaction = async (req, res) => {
 
     const record = records[0];
 
+    // 获取同一单号的所有记录并统一校验数据范围权限
+    const [allRecords] = await connection.execute(
+      `SELECT id, transaction_no, transaction_type, business_type_code, transaction_date,
+              material_id, location_id, quantity, unit_cost, remark, operator, created_by,
+              created_at, updated_at, approval_status, approved_by, approved_at, approval_remark
+         FROM manual_transactions
+        WHERE transaction_no = ?
+        ORDER BY id
+        FOR UPDATE`,
+      [record.transaction_no]
+    );
+
+    if (
+      !(await ScopeGuard.denyUnlessAllAccess(
+        res,
+        connection,
+        req,
+        'manual_transaction',
+        allRecords.map((item) => item.id),
+        '无权审批该手工出入库单',
+        { lock: true }
+      ))
+    ) {
+      await connection.rollback();
+      return;
+    }
+
     const legacyCreatorMatches =
       !record.created_by &&
       [req.user?.username, req.user?.name, req.user?.real_name]
@@ -779,25 +844,31 @@ const approveManualTransaction = async (req, res) => {
       );
     }
 
-    // 检查是否已审批
-    if (record.approval_status !== 'pending') {
+    const [postingRows] = await connection.execute(
+      `SELECT id, finance_status, posting_sequence
+         FROM inventory_posting_documents
+        WHERE source_type = 'manual_transaction'
+          AND posting_kind = 'movement'
+          AND source_no COLLATE utf8mb4_unicode_ci = ? COLLATE utf8mb4_unicode_ci
+        ORDER BY posting_sequence DESC, id DESC
+        LIMIT 1
+        FOR UPDATE`,
+      [record.transaction_no]
+    );
+    const latestPosting = postingRows[0] || null;
+    const canRetryRejectedPosting =
+      action === 'approve' &&
+      record.approval_status === 'approved' &&
+      latestPosting?.finance_status === 'rejected';
+
+    // 检查是否已审批（允许财务驳回后且尚未入账的重提财审）
+    if (record.approval_status !== 'pending' && !canRetryRejectedPosting) {
       await connection.rollback();
       return ResponseHandler.error(res, '该单据已审批，不能重复操作', 'VALIDATION_ERROR', 400);
     }
 
-    // 获取同一单号的所有记录
-    const [allRecords] = await connection.execute(
-      `SELECT id, transaction_no, transaction_type, business_type_code, transaction_date,
-              material_id, location_id, quantity, unit_cost, remark, operator, created_by,
-              created_at, updated_at, approval_status, approved_by, approved_at, approval_remark
-         FROM manual_transactions
-        WHERE transaction_no = ?
-        ORDER BY id
-        FOR UPDATE`,
-      [record.transaction_no]
-    );
-
-    if (allRecords.some((item) => item.approval_status !== 'pending')) {
+    const expectedStatus = canRetryRejectedPosting ? 'approved' : 'pending';
+    if (allRecords.some((item) => item.approval_status !== expectedStatus)) {
       await connection.rollback();
       return ResponseHandler.error(
         res,
@@ -805,6 +876,25 @@ const approveManualTransaction = async (req, res) => {
         'VALIDATION_ERROR',
         409
       );
+    }
+
+    if (canRetryRejectedPosting) {
+      const [ledgerRows] = await connection.execute(
+        `SELECT COUNT(*) AS cnt
+           FROM inventory_ledger
+          WHERE reference_type = 'manual_transaction'
+            AND reference_no COLLATE utf8mb4_unicode_ci = ? COLLATE utf8mb4_unicode_ci`,
+        [record.transaction_no]
+      );
+      if (Number(ledgerRows[0]?.cnt || 0) > 0) {
+        await connection.rollback();
+        return ResponseHandler.error(
+          res,
+          '该单据已存在正式台账记录，请走反审核冲销流程',
+          'VALIDATION_ERROR',
+          409
+        );
+      }
     }
 
     if (action === 'approve') {
@@ -821,18 +911,31 @@ const approveManualTransaction = async (req, res) => {
 
     const newStatus = action === 'approve' ? 'approved' : 'rejected';
 
-    // 更新所有同单号记录的审批状态
-    const [approvalUpdate] = await connection.execute(
-      `UPDATE manual_transactions
-       SET approval_status = ?, approved_by = ?, approved_at = NOW(), approval_remark = ?
-       WHERE transaction_no = ? AND approval_status = 'pending'`,
-      [newStatus, approver, approvalRemark || '', record.transaction_no]
-    );
-    if (Number(approvalUpdate.affectedRows) !== allRecords.length) {
-      throw new Error('单据已被其他人处理，请刷新后重试');
+    if (canRetryRejectedPosting) {
+      const [retryUpdate] = await connection.execute(
+        `UPDATE manual_transactions
+            SET approval_remark = COALESCE(NULLIF(?, ''), approval_remark),
+                updated_at = NOW()
+          WHERE transaction_no = ? AND approval_status = 'approved'`,
+        [String(approvalRemark || '').trim(), record.transaction_no]
+      );
+      if (Number(retryUpdate.affectedRows) !== allRecords.length) {
+        throw new Error('单据已被其他人处理，请刷新后重试');
+      }
+    } else {
+      // 更新所有同单号记录的审批状态
+      const [approvalUpdate] = await connection.execute(
+        `UPDATE manual_transactions
+         SET approval_status = ?, approved_by = ?, approved_at = NOW(), approval_remark = ?
+         WHERE transaction_no = ? AND approval_status = 'pending'`,
+        [newStatus, approver, String(approvalRemark || '').trim(), record.transaction_no]
+      );
+      if (Number(approvalUpdate.affectedRows) !== allRecords.length) {
+        throw new Error('单据已被其他人处理，请刷新后重试');
+      }
     }
 
-    // 如果是审批通过，执行库存变动
+    // 如果是审批通过，执行库存变动（提交财务过账暂存）
     if (action === 'approve') {
       // 批量预取物料信息（消除循环内 N+1 查询）
       const approveMaterialIds = allRecords.map((r) => r.material_id);
@@ -868,10 +971,7 @@ const approveManualTransaction = async (req, res) => {
         // 入库操作需要生成可追溯的批次号，出库由 FIFO 自动拆批
         let batch_number = null;
         if (transaction_type === 'in') {
-          const dateStr = new Date(transaction_date || Date.now())
-            .toISOString()
-            .slice(0, 10)
-            .replace(/-/g, '');
+          const dateStr = toLocalDateString(transaction_date || new Date()).replace(/-/g, '');
           batch_number = `MI-${dateStr}-${transaction_no}-${item.id}`;
         }
 
@@ -904,7 +1004,9 @@ const approveManualTransaction = async (req, res) => {
 
     const message =
       action === 'approve'
-        ? '业务审批通过，已提交财务过账审核；财务审核通过后正式入账。'
+        ? canRetryRejectedPosting
+          ? '已重新提交财务过账审核，财务审核通过后正式入账。'
+          : '业务审批通过，已提交财务过账审核；财务审核通过后正式入账。'
         : '已拒绝该单据';
 
     ResponseHandler.success(
@@ -944,6 +1046,7 @@ const updateManualTransaction = async (req, res) => {
       quantity,
       unit_cost,
       remark,
+      items: bodyItems,
     } = mapKeysToSnake(req.body || {});
 
     if (!businessTypeCode || !transaction_date) {
@@ -996,6 +1099,145 @@ const updateManualTransaction = async (req, res) => {
       return ResponseHandler.error(res, '单据不存在', 'NOT_FOUND', 404);
     }
 
+    if (
+      !(await ScopeGuard.denyUnlessAllAccess(
+        res,
+        connection,
+        req,
+        'manual_transaction',
+        documentItems.map((item) => item.id),
+        '无权修改该手工出入库单',
+        { lock: true }
+      ))
+    ) {
+      await connection.rollback();
+      return;
+    }
+
+    const [postingRows] = await connection.execute(
+      `SELECT finance_status
+         FROM inventory_posting_documents
+        WHERE source_type = 'manual_transaction'
+          AND posting_kind = 'movement'
+          AND source_no COLLATE utf8mb4_unicode_ci = ? COLLATE utf8mb4_unicode_ci
+        ORDER BY posting_sequence DESC, id DESC
+        LIMIT 1
+        FOR UPDATE`,
+      [transaction_no]
+    );
+    const latestFinanceStatus = postingRows[0]?.finance_status || null;
+    const allPending = documentItems.every((item) => item.approval_status === 'pending');
+    const [ledgerRows] = await connection.execute(
+      `SELECT COUNT(*) AS cnt
+         FROM inventory_ledger
+        WHERE reference_type = 'manual_transaction'
+          AND reference_no COLLATE utf8mb4_unicode_ci = ? COLLATE utf8mb4_unicode_ci`,
+      [transaction_no]
+    );
+    const ledgerCount = Number(ledgerRows[0]?.cnt || 0);
+    const isRejectedRework =
+      latestFinanceStatus === 'rejected' &&
+      documentItems.every((item) => item.approval_status === 'approved') &&
+      ledgerCount === 0;
+
+    if (!allPending && !isRejectedRework) {
+      await connection.rollback();
+      return ResponseHandler.error(
+        res,
+        '仅待审批或财务过账被驳回且未入账的单据允许修改',
+        'VALIDATION_ERROR',
+        400
+      );
+    }
+
+    const PeriodValidationService = require('../../../services/business/PeriodValidationService');
+    const inventoryCheck = await PeriodValidationService.validateInventoryTransaction(
+      transaction_date,
+      connection
+    );
+    if (!inventoryCheck.allowed) {
+      await connection.rollback();
+      return ResponseHandler.error(res, inventoryCheck.message, 'VALIDATION_ERROR', 400);
+    }
+
+    if (Array.isArray(bodyItems) && bodyItems.length > 0 && !item_id) {
+      const normalizedItems = bodyItems.map((entry) => {
+        const item = mapKeysToSnake(entry || {});
+        return {
+          material_id: Number(item.material_id),
+          location_id: Number(item.location_id),
+          quantity: Number(item.quantity),
+          unit_cost: transaction_type === 'in' ? Number(item.unit_cost) : null,
+        };
+      });
+      for (let i = 0; i < normalizedItems.length; i += 1) {
+        const entry = normalizedItems[i];
+        if (
+          !entry.material_id ||
+          !entry.location_id ||
+          !Number.isFinite(entry.quantity) ||
+          entry.quantity <= 0 ||
+          (transaction_type === 'in' &&
+            (!Number.isFinite(entry.unit_cost) || entry.unit_cost <= 0))
+        ) {
+          await connection.rollback();
+          return ResponseHandler.error(
+            res,
+            `第${i + 1}条明细数据不完整、数量无效或入库成本无效`,
+            'VALIDATION_ERROR',
+            400
+          );
+        }
+      }
+      const materialIds = [...new Set(normalizedItems.map((i) => i.material_id))];
+      const locationIds = [...new Set(normalizedItems.map((i) => i.location_id))];
+      const materialInfoMap = await InventoryService.getBatchMaterialInfo(materialIds, connection);
+      const locPlaceholders = locationIds.map(() => '?').join(',');
+      const [locationRows] = await connection.execute(
+        `SELECT id FROM locations WHERE id IN (${locPlaceholders}) AND deleted_at IS NULL`,
+        locationIds
+      );
+      const validLocations = new Set(locationRows.map((row) => Number(row.id)));
+      for (let i = 0; i < normalizedItems.length; i += 1) {
+        if (!materialInfoMap.has(normalizedItems[i].material_id)) {
+          await connection.rollback();
+          return ResponseHandler.error(res, `第${i + 1}条明细物料不存在`, 'NOT_FOUND', 404);
+        }
+        if (!validLocations.has(normalizedItems[i].location_id)) {
+          await connection.rollback();
+          return ResponseHandler.error(res, `第${i + 1}条明细仓库不存在`, 'NOT_FOUND', 404);
+        }
+      }
+
+      const headerSource = documentItems[0];
+      await connection.execute('DELETE FROM manual_transactions WHERE transaction_no = ?', [
+        transaction_no,
+      ]);
+      for (const entry of normalizedItems) {
+        await connection.execute(
+          `INSERT INTO manual_transactions
+            (transaction_no, transaction_type, business_type_code, transaction_date, material_id, location_id, quantity, unit_cost, remark, operator, created_by, approval_status, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', NOW(), NOW())`,
+          [
+            transaction_no,
+            transaction_type,
+            businessTypeCode,
+            transaction_date,
+            entry.material_id,
+            entry.location_id,
+            entry.quantity,
+            entry.unit_cost,
+            remark ?? headerSource.remark ?? '',
+            headerSource.operator,
+            headerSource.created_by,
+          ]
+        );
+      }
+
+      await connection.commit();
+      return ResponseHandler.success(res, null, '更新手工出入库成功');
+    }
+
     let old;
     if (item_id) {
       old = documentItems.find((item) => Number(item.id) === Number(item_id));
@@ -1013,11 +1255,6 @@ const updateManualTransaction = async (req, res) => {
         'VALIDATION_ERROR',
         400
       );
-    }
-
-    if (documentItems.some((item) => item.approval_status !== 'pending')) {
-      await connection.rollback();
-      return ResponseHandler.error(res, '已审批的单据不允许修改', 'VALIDATION_ERROR', 400);
     }
 
     const normalizedMaterialId = Number(material_id);
@@ -1041,16 +1278,6 @@ const updateManualTransaction = async (req, res) => {
       );
     }
 
-    const PeriodValidationService = require('../../../services/business/PeriodValidationService');
-    const inventoryCheck = await PeriodValidationService.validateInventoryTransaction(
-      transaction_date,
-      connection
-    );
-    if (!inventoryCheck.allowed) {
-      await connection.rollback();
-      return ResponseHandler.error(res, inventoryCheck.message, 'VALIDATION_ERROR', 400);
-    }
-
     const [materialInfo] = await connection.execute(
       'SELECT id FROM materials WHERE id = ? AND deleted_at IS NULL',
       [normalizedMaterialId]
@@ -1069,11 +1296,12 @@ const updateManualTransaction = async (req, res) => {
       return ResponseHandler.error(res, '仓库不存在', 'NOT_FOUND', 404);
     }
 
+    const expectedStatus = isRejectedRework ? 'approved' : 'pending';
     const [updateResult] = await connection.execute(
       `UPDATE manual_transactions
        SET transaction_type = ?, business_type_code = ?, transaction_date = ?, material_id = ?, location_id = ?,
            quantity = ?, unit_cost = ?, remark = ?, updated_at = NOW()
-       WHERE id = ? AND approval_status = 'pending'`,
+       WHERE id = ? AND approval_status = ?`,
       [
         transaction_type,
         businessTypeCode,
@@ -1084,10 +1312,24 @@ const updateManualTransaction = async (req, res) => {
         transaction_type === 'in' ? normalizedUnitCost : null,
         remark,
         old.id,
+        expectedStatus,
       ]
     );
     if (updateResult.affectedRows !== 1) {
       throw new Error('单据已被其他人处理，请刷新后重试');
+    }
+
+    if (isRejectedRework) {
+      await connection.execute(
+        `UPDATE manual_transactions
+            SET approval_status = 'pending',
+                approved_by = NULL,
+                approved_at = NULL,
+                approval_remark = NULL,
+                updated_at = NOW()
+          WHERE transaction_no = ?`,
+        [transaction_no]
+      );
     }
 
     await connection.commit();
@@ -1129,22 +1371,61 @@ const deleteManualTransaction = async (req, res) => {
       return ResponseHandler.error(res, '单据不存在', 'NOT_FOUND', 404);
     }
 
+    if (
+      !(await ScopeGuard.denyUnlessAllAccess(
+        res,
+        connection,
+        req,
+        'manual_transaction',
+        records.map((item) => item.id),
+        '无权删除该手工出入库单',
+        { lock: true }
+      ))
+    ) {
+      await connection.rollback();
+      return;
+    }
+
     const firstRecord = records[0];
     const approvalStatus = firstRecord.approval_status;
 
-    if (approvalStatus !== STATUS.APPROVAL.PENDING) {
+    const [postingRows] = await connection.execute(
+      `SELECT finance_status
+         FROM inventory_posting_documents
+        WHERE source_type = 'manual_transaction'
+          AND posting_kind = 'movement'
+          AND source_no COLLATE utf8mb4_unicode_ci = ? COLLATE utf8mb4_unicode_ci
+        ORDER BY posting_sequence DESC, id DESC
+        LIMIT 1
+        FOR UPDATE`,
+      [transaction_no]
+    );
+    const latestFinanceStatus = postingRows[0]?.finance_status || null;
+    const [ledgerRows] = await connection.execute(
+      `SELECT COUNT(*) AS cnt
+         FROM inventory_ledger
+        WHERE reference_type = 'manual_transaction'
+          AND reference_no COLLATE utf8mb4_unicode_ci = ? COLLATE utf8mb4_unicode_ci`,
+      [transaction_no]
+    );
+    const ledgerCount = Number(ledgerRows[0]?.cnt || 0);
+    const canDeleteRejectedPosting =
+      approvalStatus === STATUS.APPROVAL.APPROVED &&
+      latestFinanceStatus === 'rejected' &&
+      ledgerCount === 0;
+
+    if (approvalStatus !== STATUS.APPROVAL.PENDING && !canDeleteRejectedPosting) {
       await connection.rollback();
       return ResponseHandler.error(
         res,
-        '已审批或已拒绝的单据必须保留审计记录，不能删除；如需更正请走冲销流程',
+        '仅待审核或财务驳回且未入账的单据允许删除；已入账单据请走冲销流程',
         'VALIDATION_ERROR',
         400
       );
     }
 
-    // 只有 pending 单据可以删除。approved 单据必须通过反审核申请，
-    // rejected 单据保留审计记录，不能让删除接口绕过审批链。
-    logger.info(`删除待审批单据 ${transaction_no}，无需回滚库存`);
+    // 只有 pending 或尚未入账的财务驳回单据可以删除；已正式入账的必须走反审核冲销流程。
+    logger.info(`删除手工出入库单据 ${transaction_no}（无需回滚台账）`);
 
     // 删除所有明细记录
     await connection.execute('DELETE FROM manual_transactions WHERE transaction_no = ?', [

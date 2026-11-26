@@ -26,6 +26,7 @@
 
   const pageConfig = computed(() => ({
     title: '工序模板',
+    showDataYear: false,
     searchPlaceholder: '搜索模板名称',
     filterField: 'status',
     filterTabs: [

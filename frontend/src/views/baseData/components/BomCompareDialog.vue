@@ -21,7 +21,7 @@
               reserve-keyword
               class="w-full"
               :loading="loadingList"
-              :remote-method="searchBomOptions"
+              :remote-method="debouncedSearchBomOptions"
             >
               <el-option
                 v-for="bom in allBomList"
@@ -47,7 +47,7 @@
               reserve-keyword
               class="w-full"
               :loading="loadingList"
-              :remote-method="searchBomOptions"
+              :remote-method="debouncedSearchBomOptions"
             >
               <el-option
                 v-for="bom in allBomList"
@@ -157,6 +157,7 @@
 
 <script setup>
 import { onBeforeUnmount, ref, watch } from 'vue'
+import { createDebouncedRemoteSearch } from '@/utils/debouncedSearch'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { Switch, ArrowLeft } from '@element-plus/icons-vue'
 import { bomApi } from '@/api'
@@ -218,6 +219,8 @@ const searchBomOptions = async (query = '') => {
     }
   }
 }
+
+const debouncedSearchBomOptions = createDebouncedRemoteSearch(searchBomOptions)
 
 // 每次弹窗打开时重新获取包含历史版本的BOM列表
 watch(() => props.modelValue, async (visible) => {
@@ -281,20 +284,29 @@ const computeDiff = (bomA, bomB) => {
   const detailsA = bomA.details || []
   const detailsB = bomB.details || []
 
-  // 以物料ID为key构建map
-  const mapA = new Map()
-  const mapB = new Map()
+  // 以“上级明细+物料ID+同分支出现序号”构建组合键，避免同料多分支记录互相覆盖
+  const buildEntryMap = (list) => {
+    const map = new Map()
+    const counters = new Map()
+    for (const item of list) {
+      const baseKey = `${item.parentId ?? 0}:${item.materialId}`
+      const seq = counters.get(baseKey) || 0
+      counters.set(baseKey, seq + 1)
+      map.set(`${baseKey}:${seq}`, item)
+    }
+    return map
+  }
 
-  detailsA.forEach(d => mapA.set(d.materialId, d))
-  detailsB.forEach(d => mapB.set(d.materialId, d))
+  const mapA = buildEntryMap(detailsA)
+  const mapB = buildEntryMap(detailsB)
 
   const diffRows = []
   let added = 0, removed = 0, changed = 0
 
     // 遍历A（新版本）中的物料
-    for (const [matId, detA] of mapA) {
-      if (mapB.has(matId)) {
-        const detB = mapB.get(matId)
+    for (const [entryKey, detA] of mapA) {
+      if (mapB.has(entryKey)) {
+        const detB = mapB.get(entryKey)
         const changes = []
 
         const baseA = Number(detA.baseQuantity) > 0 ? Number(detA.baseQuantity) : 1
@@ -318,21 +330,21 @@ const computeDiff = (bomA, bomB) => {
           changed++
           diffRows.push({
             type: 'changed',
-            material_code: detA.materialCode,
-            material_name: detA.materialName,
-            qty_a: detA.quantity,
-            qty_b: detB.quantity,
-            unit_name: detA.unitName || detB.unitName,
+            materialCode: detA.materialCode,
+            materialName: detA.materialName,
+            qtyA: detA.quantity,
+            qtyB: detB.quantity,
+            unitName: detA.unitName || detB.unitName,
             changeDesc: changes.join('；')
           })
         } else {
           diffRows.push({
             type: 'same',
-            material_code: detA.materialCode,
-            material_name: detA.materialName,
-            qty_a: detA.quantity,
-            qty_b: detB.quantity,
-            unit_name: detA.unitName,
+            materialCode: detA.materialCode,
+            materialName: detA.materialName,
+            qtyA: detA.quantity,
+            qtyB: detB.quantity,
+            unitName: detA.unitName,
             changeDesc: ''
           })
         }
@@ -341,27 +353,27 @@ const computeDiff = (bomA, bomB) => {
         added++
         diffRows.push({
           type: 'added',
-          material_code: detA.materialCode,
-          material_name: detA.materialName,
-          qty_a: detA.quantity,
-          qty_b: null,
-          unit_name: detA.unitName,
+          materialCode: detA.materialCode,
+          materialName: detA.materialName,
+          qtyA: detA.quantity,
+          qtyB: null,
+          unitName: detA.unitName,
           changeDesc: ''
         })
       }
     }
 
     // 遍历B（旧版本）中A没有的物料 → 新版本删除了此物料
-    for (const [matId, detB] of mapB) {
-      if (!mapA.has(matId)) {
+    for (const [entryKey, detB] of mapB) {
+      if (!mapA.has(entryKey)) {
         removed++
         diffRows.push({
           type: 'removed',
-          material_code: detB.materialCode,
-          material_name: detB.materialName,
-          qty_a: null,
-          qty_b: detB.quantity,
-          unit_name: detB.unitName,
+          materialCode: detB.materialCode,
+          materialName: detB.materialName,
+          qtyA: null,
+          qtyB: detB.quantity,
+          unitName: detB.unitName,
           changeDesc: ''
         })
       }

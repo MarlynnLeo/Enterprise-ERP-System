@@ -120,22 +120,101 @@ module.exports = {
   },
 
   /**
-   * 批量获取多个月份的成本趋势数据
+   * 批量获取多个月份的成本趋势数据（单次分组查询，消除按月循环 N+1）
    * @param {number} monthCount 月份数量
+   * @param {{ startDate?: string, endDate?: string }|null} range 可选起止日期范围
    * @returns {Promise<Array>}
    */
-  async getCostTrendData(monthCount = 6) {
-    const trendData = [];
-    const now = new Date();
-    for (let i = parseInt(monthCount) - 1; i >= 0; i--) {
-      const date = new Date(now.getFullYear(), now.getMonth() - i, 1);
-      const year = String(date.getFullYear());
-      const month = String(date.getMonth() + 1).padStart(2, '0');
-      const { startDate, endDate } = this.parsePeriodRange(`${year}-${month}`);
-      const stats = await this.getCostSummaryForPeriod(startDate, endDate);
-      trendData.push({ month: `${month}月`, period: `${year}-${month}`, ...stats });
+  async getCostTrendData(monthCount = 6, range = null) {
+    const months = [];
+    if (range?.startDate && range?.endDate) {
+      const [sy, sm] = String(range.startDate).slice(0, 7).split('-').map(Number);
+      const [ey, em] = String(range.endDate).slice(0, 7).split('-').map(Number);
+      if (sy && sm && ey && em) {
+        let curY = sy;
+        let curM = sm;
+        while ((curY < ey || (curY === ey && curM <= em)) && months.length < 24) {
+          months.push({ year: String(curY), month: String(curM).padStart(2, '0') });
+          curM += 1;
+          if (curM > 12) {
+            curM = 1;
+            curY += 1;
+          }
+        }
+      }
     }
-    return trendData;
+    if (months.length === 0) {
+      const count = Math.max(1, Math.min(24, parseInt(monthCount, 10) || 6));
+      const now = new Date();
+      for (let i = count - 1; i >= 0; i--) {
+        const date = new Date(now.getFullYear(), now.getMonth() - i, 1);
+        months.push({
+          year: String(date.getFullYear()),
+          month: String(date.getMonth() + 1).padStart(2, '0'),
+        });
+      }
+    }
+
+    const first = months[0];
+    const last = months[months.length - 1];
+    const windowStart = this.parsePeriodRange(`${first.year}-${first.month}`).startDate;
+    const windowEnd = this.parsePeriodRange(`${last.year}-${last.month}`).endDate;
+    const windowEndTime = `${windowEnd} 23:59:59`;
+
+    const actualByMonth = new Map();
+    const wipByMonth = new Map();
+
+    try {
+      const [rows] = await db.pool.execute(
+        `SELECT DATE_FORMAT(calculated_at, '%Y-%m') AS ym,
+                COALESCE(SUM(material_cost), 0) AS materialCost,
+                COALESCE(SUM(labor_cost), 0) AS laborCost,
+                COALESCE(SUM(overhead_cost), 0) AS overheadCost,
+                COALESCE(SUM(total_cost), 0) AS totalCost
+           FROM actual_costs
+          WHERE calculated_at BETWEEN ? AND ?
+          GROUP BY DATE_FORMAT(calculated_at, '%Y-%m')`,
+        [windowStart, windowEndTime]
+      );
+      for (const row of rows || []) {
+        actualByMonth.set(row.ym, this._parseNumericFields(row, ['materialCost', 'laborCost', 'overheadCost', 'totalCost']));
+      }
+    } catch {
+      /* actual_costs表可能不存在 */
+    }
+
+    try {
+      const [rows] = await db.pool.execute(
+        `SELECT DATE_FORMAT(snapshot_date, '%Y-%m') AS ym,
+                COALESCE(SUM(wip_material_cost), 0) AS materialCost,
+                COALESCE(SUM(wip_labor_cost), 0) AS laborCost,
+                COALESCE(SUM(wip_overhead_cost), 0) AS overheadCost,
+                COALESCE(SUM(wip_total_cost), 0) AS totalCost
+           FROM wip_snapshots
+          WHERE snapshot_date BETWEEN ? AND ?
+          GROUP BY DATE_FORMAT(snapshot_date, '%Y-%m')`,
+        [windowStart, windowEnd]
+      );
+      for (const row of rows || []) {
+        wipByMonth.set(row.ym, this._parseNumericFields(row, ['materialCost', 'laborCost', 'overheadCost', 'totalCost']));
+      }
+    } catch {
+      /* 降级 */
+    }
+
+    return months.map(({ year, month }) => {
+      const ym = `${year}-${month}`;
+      const actual = actualByMonth.get(ym);
+      const hasActual = actual && Object.values(actual).some((v) => v > 0);
+      const wip = wipByMonth.get(ym);
+      const hasWip = wip && Object.values(wip).some((v) => v > 0);
+      const stats = hasActual
+        ? actual
+        : hasWip
+          ? wip
+          : { materialCost: 0, laborCost: 0, overheadCost: 0, totalCost: 0 };
+      return { month: `${month}月`, period: ym, ...stats };
+    });
   },
 
   /** @private 将查询结果字段统一转为 number */

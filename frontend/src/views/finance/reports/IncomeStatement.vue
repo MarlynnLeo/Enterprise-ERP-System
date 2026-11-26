@@ -203,13 +203,16 @@ const printReport = async () => {
   if (loading.value || !reportData.value.length) return
   try {
     await withSnapshot('print', async ({ data, query }) => {
+      const rows = flattenIncomeRows(data)
+      const showYtd = rows.some(r => r.ytdAmount !== undefined)
       const html = await printService.generateByDefaultTemplate('finance', 'income_statement', {
         report_period: formatDateRange(query.startDate, query.endDate),
-        compare_period: query.enableCompare ? formatDateRange(query.compareStartDate, query.compareEndDate) : '',
+        compare_period: query.enableCompare ? formatDateRange(query.compareStartDate, query.compareEndDate) : (showYtd ? '本年累计' : ''),
         unit_text: ReportHelper.getUnitText(query.unit), print_time: new Date().toLocaleString(),
-        items: flattenIncomeRows(data).map((item, index) => ({
+        items: rows.map((item, index) => ({
           index: index + 1, name: `${'  '.repeat(item.level)}${item.name || ''}`, row_num: item.rowNum || '',
-          amount: formatAmount(item.amount), compare_amount: query.enableCompare ? formatAmount(item.compareAmount) : '',
+          amount: formatAmount(item.amount),
+          compare_amount: query.enableCompare ? formatAmount(item.compareAmount) : (showYtd ? formatAmount(item.ytdAmount) : ''),
           change_amount: query.enableCompare ? formatAmount(item.amount - item.compareAmount) : '',
           change_rate: query.enableCompare ? calculateChangeRate(item.amount, item.compareAmount) : ''
         }))
@@ -227,6 +230,8 @@ const exportExcel = async () => {
     await withSnapshot('export', async ({ data, query }) => {
       const ExcelJS = await loadExcelJS()
       if (!isActive()) return
+      const rows = flattenIncomeRows(data)
+      const showYtd = rows.some(r => r.ytdAmount !== undefined)
       const workbook = new ExcelJS.Workbook()
       const worksheet = workbook.addWorksheet('利润表')
       worksheet.addRow(['利润表'])
@@ -234,14 +239,17 @@ const exportExcel = async () => {
       worksheet.addRow([`单位: ${ReportHelper.getUnitText(query.unit)}`])
       worksheet.addRow([])
       const headers = ['项目', '行次', formatDateRange(query.startDate, query.endDate)]
+      if (showYtd) headers.push('本年累计金额')
       if (query.enableCompare) headers.push(formatDateRange(query.compareStartDate, query.compareEndDate), '变动', '变动率(%)')
       worksheet.addRow(headers)
-      flattenIncomeRows(data).forEach(item => {
+      rows.forEach(item => {
         const row = [`${'  '.repeat(item.level)}${item.name || ''}`, item.rowNum, formatAmount(item.amount)]
+        if (showYtd) row.push(formatAmount(item.ytdAmount))
         if (query.enableCompare) row.push(formatAmount(item.compareAmount), formatAmount(item.amount - item.compareAmount), calculateChangeRate(item.amount, item.compareAmount))
         worksheet.addRow(row)
       })
-      worksheet.columns = [{ width: 30 }, { width: 10 }, ...Array.from({ length: query.enableCompare ? 4 : 1 }, () => ({ width: 20 }))]
+      const extraCols = 1 + (showYtd ? 1 : 0) + (query.enableCompare ? 3 : 0)
+      worksheet.columns = [{ width: 30 }, { width: 10 }, ...Array.from({ length: extraCols }, () => ({ width: 20 }))]
       await downloadReportWorkbook(workbook, `利润表_${query.startDate}_${query.endDate}.xlsx`, isActive)
     })
   } catch (error) {

@@ -59,7 +59,7 @@
             </el-select>
           </el-form-item>
           <el-form-item label="时间范围">
-            <el-date-picker v-model="dateRange" type="daterange" range-separator="至" start-placeholder="开始" end-placeholder="结束" />
+            <el-date-picker v-model="dateRange" type="daterange" range-separator="至" start-placeholder="开始" end-placeholder="结束" value-format="YYYY-MM-DD" />
           </el-form-item>
         </template>
       </FinanceQueryCard>
@@ -120,7 +120,7 @@
       <el-pagination v-model:current-page="pagination.current" v-model:page-size="pagination.pageSize"
         :page-sizes="[10, 20, 25, 50]" :total="pagination.total"
         layout="total, sizes, prev, pager, next, jumper"
-        @size-change="fetchData" @current-change="fetchData"
+        @size-change="(val) => { pagination.current = 1; pagination.pageSize = val; fetchData() }" @current-change="fetchData"
         class="pagination-bar" />
     </el-card>
     <!-- 创建/编辑对话框 -->
@@ -192,7 +192,7 @@
                     remote
                     reserve-keyword
                     placeholder="请输入NCP编号搜索..."
-                    :remote-method="fetchNcpList"
+                    :remote-method="debouncedFetchNcpList"
                     :loading="loadingNcp"
                     @change="handleNcpSelect"
                     class="w-full"
@@ -677,6 +677,7 @@ import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import { handleTableRowView } from '@/utils/tableRowView'
 import { ref, reactive, computed, onMounted, onDeactivated, onBeforeUnmount, watch } from 'vue'
+import { createDebouncedRemoteSearch } from '@/utils/debouncedSearch'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { Plus, MagicStick, Download, List } from '@element-plus/icons-vue'
@@ -986,7 +987,12 @@ const fetchUsers = async () => {
 const fetchNcpList = async (query = '') => {
   try {
     loadingNcp.value = true
-    const res = await nonconformingProductApi.getList({ page: 1, pageSize: 50, keyword: query })
+    const res = await nonconformingProductApi.getList({
+      page: 1,
+      pageSize: 50,
+      keyword: query,
+      allYears: true
+    }, { headers: { 'X-Data-Year': 'all' } })
     const data = parseResponseData(res, {})
     const rows = data.items || data.list || data.records || []
     ncpList.value = rows.filter(item => ['pending', 'processing'].includes(item.status))
@@ -996,6 +1002,7 @@ const fetchNcpList = async (query = '') => {
     loadingNcp.value = false
   }
 }
+const debouncedFetchNcpList = createDebouncedRemoteSearch(fetchNcpList)
 const handleNcpSelect = (val) => {
   if (!val) {
     formData.ncpId = ''

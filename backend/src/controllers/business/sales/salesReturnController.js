@@ -72,8 +72,21 @@ async function saveReturnItems(connection, returnId, items) {
 exports.getSalesReturns = async (req, res) => {
   let conn;
   try {
-    const { page = 1, pageSize = 10, search, startDate, endDate, status } = req.query;
-    const pagination = parsePagination(page, pageSize, { maxPageSize: 100, defaultPageSize: 10 });
+    const {
+      page = 1,
+      pageSize,
+      limit,
+      search: rawSearch,
+      keyword,
+      startDate,
+      endDate,
+      status,
+    } = req.query;
+    const search = rawSearch || keyword;
+    const pagination = parsePagination(page, pageSize ?? limit ?? 10, {
+      maxPageSize: 100,
+      defaultPageSize: 10,
+    });
 
     conn = await getConnection();
 
@@ -165,13 +178,14 @@ exports.getSalesReturns = async (req, res) => {
 
     // 统计不同状态的数量
     const statusQuery = `
-      SELECT status, COUNT(*) as count
-      FROM sales_returns
-      WHERE deleted_at IS NULL
-      GROUP BY status
+      SELECT sr.status, COUNT(*) as count
+      FROM sales_returns sr
+      ${scopeClause.join}
+      WHERE sr.deleted_at IS NULL${scopeClause.where}
+      GROUP BY sr.status
         `;
 
-    const [statusCounts] = await conn.query(statusQuery);
+    const [statusCounts] = await conn.query(statusQuery, scopeClause.params);
 
     // 格式化状态数据
     const statusStats = {
@@ -331,7 +345,17 @@ exports.updateSalesReturn = async (req, res) => {
   try {
     const { id } = req.params;
     const body = mapKeysToSnake(req.body || {});
-    const statusOnly = Object.keys(body).length === 1 && body.status !== undefined;
+    if (body.status === undefined && body.new_status !== undefined) {
+      body.status = body.new_status;
+      delete body.new_status;
+    }
+    if (body.remarks === undefined && body.remark !== undefined) {
+      body.remarks = body.remark;
+      delete body.remark;
+    }
+    const statusOnly =
+      body.status !== undefined &&
+      Object.keys(body).every((k) => k === 'status' || k === 'remarks' || k === 'remark');
     connection = await getConnection();
     const ScopeGuard = require('../../../authorization/ScopeGuard');
     if (
@@ -517,7 +541,12 @@ exports.updateSalesReturnStatus = (req, res) =>
   exports.updateSalesReturn(
     {
       ...req,
-      body: { status: req.body?.status },
+      body: {
+        status: req.body?.status ?? req.body?.newStatus,
+        ...(req.body?.remarks !== undefined || req.body?.remark !== undefined
+          ? { remarks: req.body?.remarks ?? req.body?.remark }
+          : {}),
+      },
     },
     res
   );

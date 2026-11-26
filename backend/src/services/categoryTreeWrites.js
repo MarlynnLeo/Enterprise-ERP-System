@@ -24,6 +24,9 @@ async function lockTree(connection) {
 }
 function normalize(input, create) {
   const data = simpleInput(input, create, { codeRequired: true });
+  if (data.remark === undefined && data.description !== undefined) {
+    data.remark = String(data.description ?? '').trim();
+  }
   if (data.parent_id !== undefined) {
     data.parent_id = Number(data.parent_id || 0);
     if (!Number.isSafeInteger(data.parent_id) || data.parent_id < 0) invalid('上级分类无效');

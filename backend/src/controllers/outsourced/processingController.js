@@ -454,9 +454,13 @@ const getProcessings = async (req, res) => {
       params.push(status);
     }
 
-    if (start_date && end_date) {
-      query += ' AND processing_date BETWEEN ? AND ?';
-      params.push(start_date, end_date);
+    if (start_date) {
+      query += ' AND processing_date >= ?';
+      params.push(start_date);
+    }
+    if (end_date) {
+      query += ' AND processing_date <= ?';
+      params.push(end_date);
     }
 
     const locationScope = appendOutsourcedListLocationScope(req, 'location_id');
@@ -765,7 +769,7 @@ const getMaterialWarehouseContext = async (connection, materialIds) => {
        FROM locations
       WHERE id IN (${placeholders})
         AND deleted_at IS NULL
-        AND (status = 1 OR status = 'active')`,
+        AND status = 1`,
     locationIds
   );
   const warehouseById = new Map(warehouseRows.map((row) => [Number(row.id), row]));
@@ -1153,7 +1157,7 @@ const updateProcessing = async (req, res) => {
 
     // 检查加工单是否存在且状态为待出库(pending)
     const [existingProcessing] = await connection.execute(
-      'SELECT status, location_id FROM outsourced_processings WHERE id = ? FOR UPDATE',
+      'SELECT status, location_id, warehouse_name FROM outsourced_processings WHERE id = ? FOR UPDATE',
       [id]
     );
 
@@ -1162,8 +1166,17 @@ const updateProcessing = async (req, res) => {
       return ResponseHandler.error(res, '委外加工单不存在', 'NOT_FOUND', 404);
     }
 
+    const effectiveLocationId =
+      location_id !== undefined && location_id !== null && location_id !== ''
+        ? location_id
+        : existingProcessing[0].location_id;
+    const effectiveWarehouseName =
+      warehouse_name !== undefined && warehouse_name !== null && warehouse_name !== ''
+        ? warehouse_name
+        : existingProcessing[0].warehouse_name;
+
     try {
-      await assertOutsourcedLocationScope(req, [existingProcessing[0].location_id, location_id]);
+      await assertOutsourcedLocationScope(req, [existingProcessing[0].location_id, effectiveLocationId]);
     } catch (scopeErr) {
       await connection.rollback();
       return ResponseHandler.forbidden(res, scopeErr.message);
@@ -1193,8 +1206,8 @@ const updateProcessing = async (req, res) => {
         safeString(expected_delivery_date),
         safeString(contact_person),
         safeString(contact_phone),
-        safeNumber(location_id),
-        safeString(warehouse_name),
+        safeNumber(effectiveLocationId),
+        safeString(effectiveWarehouseName),
         safeNumber(total_amount),
         safeString(remarks),
         id,
@@ -1343,7 +1356,7 @@ const updateProcessingStatus = async (req, res) => {
     await connection.beginTransaction();
 
     const { id } = req.params;
-    const { status } = req.body;
+    const status = req.body?.status ?? req.body?.newStatus;
 
     // 初始化warnings数组
     const warnings = [];
@@ -1714,9 +1727,13 @@ const getReceipts = async (req, res) => {
       params.push(status);
     }
 
-    if (start_date && end_date) {
-      query += ' AND receipt_date BETWEEN ? AND ?';
-      params.push(start_date, end_date);
+    if (start_date) {
+      query += ' AND receipt_date >= ?';
+      params.push(start_date);
+    }
+    if (end_date) {
+      query += ' AND receipt_date <= ?';
+      params.push(end_date);
     }
 
     const receiptLocationScope = appendOutsourcedListLocationScope(req, 'location_id');
@@ -2589,7 +2606,7 @@ const updateReceiptStatus = async (req, res) => {
     await connection.beginTransaction();
 
     const { id } = req.params;
-    const { status } = req.body;
+    const status = req.body?.status ?? req.body?.newStatus;
 
     if (!Object.prototype.hasOwnProperty.call(RECEIPT_STATUS_TRANSITIONS, status)) {
       await connection.rollback();

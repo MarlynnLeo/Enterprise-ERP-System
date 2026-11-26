@@ -203,7 +203,7 @@ const handleFileSelected = async (uploadFile) => {
     formData.append('file', uploadFile.raw)
     formData.append('period', selectedPeriod)
     const res = await hrApi.importAttendanceExcel(formData)
-    ElMessage.success(res.data?.message || res.message || '导入成功')
+    ElMessage.success(res._message || res.data?.message || res.message || '导入成功')
     fetchAttendance()
   } catch (error) {
     if (!['cancel', 'close'].includes(error)) ElMessage.error(getApiErrorMessage(error, '导入失败'))
@@ -224,7 +224,7 @@ const handleSyncDingtalk = async () => {
       '钉钉考勤同步', { type: 'warning' }
     )
     const res = await hrApi.syncAttendanceDingtalk(selectedPeriod)
-    ElMessage.success(res.data?.message || res.message || '考勤同步完成')
+    ElMessage.success(res._message || res.data?.message || res.message || '考勤同步完成')
     fetchAttendance()
   } catch (error) {
     if (!['cancel', 'close'].includes(error)) ElMessage.error(getApiErrorMessage(error, '考勤同步失败'))

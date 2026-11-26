@@ -161,6 +161,7 @@
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { handleTableRowView } from '@/utils/tableRowView'
 import { ref, computed, onMounted, onBeforeUnmount, watch, toRefs } from 'vue';
+import { usePageRequestScope } from '@/composables/usePageRequestScope';
 import { debounce } from 'lodash-es';
 import { usePaginatedFetching } from '@/composables/useDataFetching';
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination';
@@ -373,7 +374,12 @@ function updateProcessCompletionChart() {
     const chartInstance = Chart.getChart(chartCanvas);
     if (!chartInstance) return;
     const completionData = statistics.processCompletion;
-    if (!Array.isArray(completionData) || completionData.length === 0) return;
+    if (!Array.isArray(completionData) || completionData.length === 0) {
+      chartInstance.data.labels = [];
+      chartInstance.data.datasets[0].data = [];
+      chartInstance.update();
+      return;
+    }
     const labels = completionData.map(item => item.name || item.processName || '未知工序');
     const data = completionData.map(item => {
       const rateStr = item.rate || item.completionRate || '0%';
@@ -392,6 +398,13 @@ onBeforeUnmount(() => {
   disposed = true;
   searchTasks.cancel();
   productionTrendChart = null;
+});
+
+usePageRequestScope({
+  onResume: async () => {
+    await loadData(false);
+    if (!disposed && productionTrendChart) await loadAndUpdateProductionTrends();
+  }
 });
 
 onMounted(async () => {

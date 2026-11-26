@@ -260,6 +260,16 @@ router.put(
   requirePermission('inventory:inbound:update'),
   inventoryInboundController.updateInboundStatus
 );
+router.delete(
+  '/inbound/batch-delete',
+  requirePermission('inventory:inbound:delete'),
+  inventoryInboundController.batchDeleteInbound
+);
+router.delete(
+  '/inbound/:id',
+  requirePermission('inventory:inbound:delete'),
+  inventoryInboundController.deleteInbound
+);
 
 // 生产退料相关路由
 router.get(
@@ -641,13 +651,7 @@ router.post(
       ResponseHandler.success(res, result, '年度库存结存反冻结成功');
     } catch (error) {
       logger.error('年度库存结存反冻结失败:', error);
-      ResponseHandler.error(
-        res,
-        error.message || '年度库存结存反冻结失败',
-        'SERVER_ERROR',
-        500,
-        error
-      );
+      BusinessError.handleError(res, error, '年度库存结存反冻结失败', ResponseHandler);
     }
   }
 );
@@ -657,18 +661,13 @@ router.get(
   requirePermission('inventory:stock:view'),
   async (req, res) => {
     try {
-      const params = req.query;
+      const { mapKeysToSnake } = require('../utils/fieldMap');
+      const params = { ...req.query, ...mapKeysToSnake(req.query || {}) };
       const result = await InventoryYearEndService.getYearEndBalanceList(params);
       ResponseHandler.success(res, result);
     } catch (error) {
       logger.error('获取年度结存明细失败:', error);
-      ResponseHandler.error(
-        res,
-        error.message || '获取年度结存明细失败',
-        'SERVER_ERROR',
-        500,
-        error
-      );
+      BusinessError.handleError(res, error, '获取年度结存明细失败', ResponseHandler);
     }
   }
 );
@@ -685,13 +684,7 @@ router.get(
       ResponseHandler.success(res, data);
     } catch (error) {
       logger.error('导出年度结存报表失败:', error);
-      ResponseHandler.error(
-        res,
-        error.message || '导出年度结存报表失败',
-        'SERVER_ERROR',
-        500,
-        error
-      );
+      BusinessError.handleError(res, error, '导出年度结存报表失败', ResponseHandler);
     }
   }
 );

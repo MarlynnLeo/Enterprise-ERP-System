@@ -37,7 +37,8 @@ export const purchaseApi = {
   },
 
   updateRequisitionStatus(id, status) {
-    return api.put(`/purchase/requisitions/${id}/status`, { newStatus: status })
+    const data = typeof status === 'object' ? status : { newStatus: status }
+    return api.put(`/purchase/requisitions/${id}/status`, data)
   },
 
   // 采购订单
@@ -153,6 +154,16 @@ export const purchaseApi = {
 
   updateProcessingReceiptStatus(id, status) {
     return api.put(`/purchase/outsourced-receipts/${id}/status`, { status })
+  },
+
+  receiveProcessingReceiptWithInspection(id, items, idempotencyKey) {
+    return api.post(
+      `/purchase/outsourced-receipts/${id}/receive-with-inspection`,
+      { items },
+      idempotencyKey
+        ? { idempotent: true, headers: { 'Idempotency-Key': idempotencyKey } }
+        : undefined
+    )
   },
 
   // 供应商管理 — 指向 baseDataApi.getSuppliers，避免跨模块重复 (W-23)

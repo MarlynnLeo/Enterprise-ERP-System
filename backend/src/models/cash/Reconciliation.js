@@ -73,6 +73,30 @@ class ReconciliationModel {
     };
   }
 
+  static async assertPeriodsOpenForDates(connection, rawDates = [], errorPrefix = '会计期间操作') {
+    const datesToCheck = rawDates
+      .map((d) => (d ? toLocalDateString(d) : null))
+      .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(String(d || '')));
+
+    for (const dateStr of new Set(datesToCheck)) {
+      const [closedPeriods] = await connection.execute(
+        `SELECT period_name, is_closed, is_locked
+         FROM gl_periods
+         WHERE start_date <= ? AND end_date >= ?
+           AND (COALESCE(is_closed, 0) = 1 OR COALESCE(is_locked, 0) = 1)
+         LIMIT 1`,
+        [dateStr, dateStr]
+      );
+      if (closedPeriods.length > 0) {
+        throw createReconciliationError(
+          `会计期间 ${closedPeriods[0].period_name || dateStr} 已结账或已锁定，${errorPrefix}`,
+          'PERIOD_CLOSED',
+          400
+        );
+      }
+    }
+  }
+
   static async cancelReconciliation(id) {
     const connection = await db.pool.getConnection();
     try {
@@ -87,28 +111,11 @@ class ReconciliationModel {
       }
 
       const tx = txRows[0];
-      const datesToCheck = [
-        tx.transaction_date ? toLocalDateString(tx.transaction_date) : null,
-        tx.reconciliation_date ? toLocalDateString(tx.reconciliation_date) : null,
-      ].filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(String(d || '')));
-
-      for (const dateStr of new Set(datesToCheck)) {
-        const [closedPeriods] = await connection.execute(
-          `SELECT period_name, is_closed, is_locked
-           FROM gl_periods
-           WHERE start_date <= ? AND end_date >= ?
-             AND (COALESCE(is_closed, 0) = 1 OR COALESCE(is_locked, 0) = 1)
-           LIMIT 1`,
-          [dateStr, dateStr]
-        );
-        if (closedPeriods.length > 0) {
-          throw createReconciliationError(
-            `会计期间 ${closedPeriods[0].period_name || dateStr} 已结账或已锁定，不能取消对账标记`,
-            'PERIOD_CLOSED',
-            400
-          );
-        }
-      }
+      await this.assertPeriodsOpenForDates(
+        connection,
+        [tx.transaction_date, tx.reconciliation_date],
+        '不能取消对账标记'
+      );
 
       await this.clearMatchesByBankTransaction(id, connection);
 
@@ -354,6 +361,21 @@ class ReconciliationModel {
       if (oldMatches.length > 0) {
         const oldIds = oldMatches.map((match) => match.bank_transaction_id);
         const oldPlaceholders = oldIds.map(() => '?').join(',');
+        const [oldTxRows] = await connection.execute(
+          `SELECT id, transaction_date, reconciliation_date
+             FROM bank_transactions
+            WHERE id IN (${oldPlaceholders})
+            FOR UPDATE`,
+          oldIds
+        );
+        await this.assertPeriodsOpenForDates(
+          connection,
+          [
+            statementItem.transaction_date,
+            ...oldTxRows.flatMap((row) => [row.transaction_date, row.reconciliation_date]),
+          ],
+          '不能解绑或覆盖已结账期间的对账匹配'
+        );
         await connection.execute(
           `UPDATE bank_transactions
            SET is_reconciled = 0, reconciliation_date = NULL

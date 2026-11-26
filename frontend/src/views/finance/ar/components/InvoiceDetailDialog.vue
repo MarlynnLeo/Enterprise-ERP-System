@@ -69,7 +69,7 @@
           <el-link
             v-if="invoice.voucherId || invoice.voucherNumber"
             type="primary"
-            :underline="false"
+            underline="never"
             @click.stop="$emit('open-voucher', invoice)"
             title="穿透联查记账凭证"
           >
@@ -81,7 +81,7 @@
           <el-link
             v-if="invoice.relatedOrderId || invoice.relatedOrderNo"
             type="primary"
-            :underline="false"
+            underline="never"
             @click.stop="$emit('open-order', invoice)"
             title="查看关联销售订单详情"
           >

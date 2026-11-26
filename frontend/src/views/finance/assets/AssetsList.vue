@@ -224,7 +224,9 @@
 
       <!-- 主表格（无可见操作列） -->
       <div class="table-container">
+        <TableSkeleton v-if="loading && assetList.length === 0" />
         <el-table
+          v-show="!(loading && assetList.length === 0)"
           ref="assetTableRef"
           :data="assetList"
           stripe
@@ -609,12 +611,12 @@
         <el-form-item label="资产总原值">
           <span class="value-text">{{ formatCurrency(splitForm.originalValue) }}</span>
         </el-form-item>
-        <el-form-item label="拆分金额" prop="split_cost">
-          <el-input-number v-model="splitForm.split_cost" :precision="2" :min="0.01" :max="splitForm.originalValue - 0.01" class="w-full"></el-input-number>
+        <el-form-item label="拆分金额" prop="splitCost">
+          <el-input-number v-model="splitForm.splitCost" :precision="2" :min="0.01" :max="splitForm.originalValue - 0.01" class="w-full"></el-input-number>
           <div style="font-size: 12px; color: var(--color-text-secondary); margin-top: 4px;">拆出部分的价值，剩余原值将被扣除</div>
         </el-form-item>
-        <el-form-item label="新资产名称" prop="new_asset_name">
-          <el-input v-model="splitForm.new_asset_name" placeholder="默认为：原名称-拆分X"></el-input>
+        <el-form-item label="新资产名称" prop="newAssetName">
+          <el-input v-model="splitForm.newAssetName" placeholder="默认为：原名称-拆分X"></el-input>
         </el-form-item>
         <el-form-item label="新使用部门">
           <el-select v-model="splitForm.departmentId" placeholder="选填，默认同原资产" class="w-full" clearable>
@@ -666,11 +668,11 @@
           :closable="false"
           class="mb-20"
         />
-        <el-form-item label="减值金额" prop="impairment_amount">
-          <el-input-number v-model="impairmentForm.impairment_amount" :min="0.01" :max="impairmentForm.netValue" :precision="2" :step="100" class="w-full" />
+        <el-form-item label="减值金额" prop="impairmentAmount">
+          <el-input-number v-model="impairmentForm.impairmentAmount" :min="0.01" :max="impairmentForm.netValue" :precision="2" :step="100" class="w-full" />
         </el-form-item>
-        <el-form-item label="减值日期" prop="impairment_date">
-          <el-date-picker v-model="impairmentForm.impairment_date" type="date" value-format="YYYY-MM-DD" class="w-full" />
+        <el-form-item label="减值日期" prop="impairmentDate">
+          <el-date-picker v-model="impairmentForm.impairmentDate" type="date" value-format="YYYY-MM-DD" class="w-full" />
         </el-form-item>
         <el-form-item label="减值原因" prop="reason">
           <el-input v-model="impairmentForm.reason" type="textarea" :rows="3" placeholder="请输入发生减值的原因（如：损坏、技术淘汰等）" />
@@ -689,6 +691,7 @@
 <script setup>
 import TableInteractionHelp from '@/components/common/TableInteractionHelp.vue'
 import BatchActionBar from '@/components/common/BatchActionBar.vue'
+import TableSkeleton from '@/components/common/TableSkeleton.vue'
 import { useFinanceBatchSelection } from '@/views/finance/composables/useFinanceBatchSelection'
 import { createFinanceBatchActions } from '@/views/finance/composables/financeBatchActions'
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
@@ -696,7 +699,7 @@ import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { formatLocalDate } from '@/utils/format';
 import { parsePaginatedData, parseListData, parseDataObject } from '@/utils/responseParser';
 
-import { ref, reactive, computed, onMounted, watch } from 'vue';
+import { ref, reactive, computed, onMounted, onActivated, watch } from 'vue';
 import { usePageRequestScope } from '@/composables/usePageRequestScope';
 import { useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus/es/components/message/index'
@@ -783,7 +786,7 @@ const transferForm = reactive({
   newDepartment: '',
   newResponsible: '',
   newLocation: '',
-  transferDate: formatDate(new Date()),
+  transferDate: formatLocalDate(new Date()),
   transferReason: '',
   notes: ''
 });
@@ -808,7 +811,7 @@ const disposeForm = reactive({
   disposeType: 'scrap',
   disposeAmount: 0,
   bankAccountId: null,
-  disposeDate: formatDate(new Date()),
+  disposeDate: formatLocalDate(new Date()),
   reason: ''
 });
 const bankAccountOptions = ref([]);
@@ -846,8 +849,8 @@ const splitForm = reactive({
   assetCode: '',
   assetName: '',
   originalValue: 0,
-  split_cost: 0,
-  new_asset_name: '',
+  splitCost: 0,
+  newAssetName: '',
   departmentId: '',
   locationId: '',
   custodian: '',
@@ -856,7 +859,7 @@ const splitForm = reactive({
 
 // 拆分表单验证规则
 const splitRules = {
-  split_cost: [{ required: true, message: '请输入拆分金额', trigger: 'blur' }]
+  splitCost: [{ required: true, message: '请输入拆分金额', trigger: 'blur' }]
 };
 
 // 减值对话框
@@ -867,13 +870,13 @@ const impairmentFormRef = ref(null);
 const impairmentForm = reactive({
   assetId: null,
   netValue: 0,
-  impairment_amount: 0,
-  impairment_date: '',
+  impairmentAmount: 0,
+  impairmentDate: '',
   reason: ''
 });
 const impairmentRules = {
-  impairment_amount: [{ required: true, message: '请输入减值金额', trigger: 'blur' }],
-  impairment_date: [{ required: true, message: '请选择减值日期', trigger: 'change' }],
+  impairmentAmount: [{ required: true, message: '请输入减值金额', trigger: 'blur' }],
+  impairmentDate: [{ required: true, message: '请选择减值日期', trigger: 'change' }],
   reason: [{ required: true, message: '请输入减值原因', trigger: 'blur' }]
 };
 
@@ -907,7 +910,7 @@ const assetForm = reactive({
   assetCode: '',
   assetName: '',
   categoryId: null,
-  purchaseDate: formatDate(new Date()),
+  purchaseDate: formatLocalDate(new Date()),
   originalValue: 0,
   netValue: 0,
   usefulLife: 5,
@@ -987,7 +990,9 @@ const canUnauditAsset = (row) => {
 
 
 // 加载资产列表
+let assetsListRequestSeq = 0;
 const loadAssets = async () => {
+  const requestSeq = ++assetsListRequestSeq;
   loading.value = true;
   try {
     const params = {
@@ -1000,6 +1005,7 @@ const loadAssets = async () => {
     };
 
     const response = await financeApi.getAssets(params);
+    if (requestSeq !== assetsListRequestSeq) return;
 
     // 使用统一的响应解析工具
     const { list, total: totalCount } = parsePaginatedData(response, { enableLog: false });
@@ -1271,7 +1277,7 @@ const handleTransfer = (row) => {
   transferForm.newDepartment = '';
   transferForm.newResponsible = '';
   transferForm.newLocation = '';
-  transferForm.transferDate = formatDate(new Date());
+  transferForm.transferDate = formatLocalDate(new Date());
   transferForm.transferReason = '';
   transferForm.notes = '';
 
@@ -1305,8 +1311,8 @@ const handleSplit = (row) => {
   splitForm.assetCode = row.assetCode;
   splitForm.assetName = row.assetName;
   splitForm.originalValue = row.originalValue || 0;
-  splitForm.split_cost = 0;
-  splitForm.new_asset_name = '';
+  splitForm.splitCost = 0;
+  splitForm.newAssetName = '';
   splitForm.departmentId = '';
   splitForm.locationId = '';
   splitForm.custodian = '';
@@ -1319,16 +1325,16 @@ const handleSplit = (row) => {
 const submitSplit = async () => {
   if (!await validateAction(splitFormRef, splitLoading)) return;
   try {
-      if (!Number.isFinite(Number(splitForm.split_cost)) || Number(splitForm.split_cost) <= 0 || Number(splitForm.split_cost) >= Number(splitForm.originalValue)) {
+      if (!Number.isFinite(Number(splitForm.splitCost)) || Number(splitForm.splitCost) <= 0 || Number(splitForm.splitCost) >= Number(splitForm.originalValue)) {
         ElMessage.warning('拆分金额必须大于0且小于原资产总原值');
         return;
       }
       try {
         await financeApi.splitAsset(splitForm.assetId, {
-          split_cost: Number(splitForm.split_cost),
-          new_asset_name: splitForm.new_asset_name,
-          department_id: splitForm.departmentId || null,
-          location_id: splitForm.locationId || null,
+          splitCost: Number(splitForm.splitCost),
+          newAssetName: splitForm.newAssetName,
+          departmentId: splitForm.departmentId || null,
+          locationId: splitForm.locationId || null,
           custodian: splitForm.custodian,
           reason: splitForm.reason,
         });
@@ -1352,8 +1358,8 @@ const handleImpairment = (row) => {
   }
   impairmentForm.assetId = row.id;
   impairmentForm.netValue = row.netValue || 0;
-  impairmentForm.impairment_amount = 0;
-  impairmentForm.impairment_date = formatLocalDate(new Date());
+  impairmentForm.impairmentAmount = 0;
+  impairmentForm.impairmentDate = formatLocalDate(new Date());
   impairmentForm.reason = '';
 
   impairmentDialogVisible.value = true;
@@ -1363,19 +1369,19 @@ const handleImpairment = (row) => {
 const submitImpairment = async () => {
   if (!await validateAction(impairmentFormRef, submitImpairmentLoading)) return;
   try {
-      if (!Number.isFinite(Number(impairmentForm.impairment_amount)) || Number(impairmentForm.impairment_amount) <= 0) {
+      if (!Number.isFinite(Number(impairmentForm.impairmentAmount)) || Number(impairmentForm.impairmentAmount) <= 0) {
         ElMessage.warning('减值金额必须大于0');
         return;
       }
-      if (impairmentForm.impairment_amount > impairmentForm.netValue) {
+      if (impairmentForm.impairmentAmount > impairmentForm.netValue) {
         ElMessage.error('减值金额不能大于当前净值');
         return;
       }
 
       try {
         await financeApi.impairAsset(impairmentForm.assetId, {
-          impairment_amount: Number(impairmentForm.impairment_amount),
-          impairment_date: impairmentForm.impairment_date,
+          impairmentAmount: Number(impairmentForm.impairmentAmount),
+          impairmentDate: impairmentForm.impairmentDate,
           reason: impairmentForm.reason,
         });
         ElMessage.success('减值计提成功');
@@ -1402,7 +1408,7 @@ const handleDispose = (row) => {
   disposeForm.disposeType = 'scrap';
   disposeForm.disposeAmount = 0;
   disposeForm.bankAccountId = null;
-  disposeForm.disposeDate = formatDate(new Date());
+  disposeForm.disposeDate = formatLocalDate(new Date());
   disposeForm.reason = '';
 
   if (bankAccountOptions.value.length === 0) {
@@ -1507,7 +1513,7 @@ const resetAssetForm = () => {
   assetForm.assetCode = '';
   assetForm.assetName = '';
   assetForm.categoryId = null;
-  assetForm.purchaseDate = formatDate(new Date());
+  assetForm.purchaseDate = formatLocalDate(new Date());
   assetForm.originalValue = 0;
   assetForm.netValue = 0;
   assetForm.usefulLife = 5;
@@ -1525,6 +1531,7 @@ const resetAssetForm = () => {
 // 分页相关方法
 const handleSizeChange = (size) => {
   pageSize.value = size;
+  currentPage.value = 1;
   loadAssets();
 };
 
@@ -1534,10 +1541,18 @@ const handleCurrentChange = (page) => {
 };
 
 // 页面加载时执行
+let activatedOnce = false;
 onMounted(() => {
   loadAssets();
   loadCategoryOptions();
   loadDepartmentOptions();
+  activatedOnce = true;
+});
+
+onActivated(() => {
+  if (activatedOnce) {
+    loadAssets();
+  }
 });
 
 const { checkedRows, batchBusy, onBatchSelectionChange, onBatchBusyChange, handleBatchComplete } = useFinanceBatchSelection(assetList, assetTableRef)

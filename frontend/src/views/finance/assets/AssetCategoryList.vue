@@ -270,7 +270,7 @@ import { useFinanceBatchSelection } from '@/views/finance/composables/useFinance
 import { createFinanceBatchActions } from '@/views/finance/composables/financeBatchActions'
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
-import { ref, reactive, onMounted, computed } from 'vue';
+import { ref, reactive, onMounted, onActivated, computed } from 'vue';
 import { ElMessage } from 'element-plus/es/components/message/index';
 import { Plus, Edit, Delete, Refresh } from '@element-plus/icons-vue';
 import { financeApi } from '@/api/finance';
@@ -391,7 +391,9 @@ const getDepreciationMethodText = (method) => {
 };
 
 // 加载资产类别列表
+let categoryListRequestSeq = 0;
 const loadCategories = async () => {
+  const requestSeq = ++categoryListRequestSeq;
   loading.value = true;
   try {
     const params = {
@@ -400,6 +402,7 @@ const loadCategories = async () => {
     };
 
     const response = await financeApi.getAssetCategories(params);
+    if (requestSeq !== categoryListRequestSeq) return;
 
     // 使用类型安全工具处理分页数据
     const paginationData = normalizePaginationData(response);
@@ -409,12 +412,15 @@ const loadCategories = async () => {
       selectedCategory.value = categoryList.value.find(item => item.id === selectedCategory.value.id) || null;
     }
   } catch (error) {
+    if (requestSeq !== categoryListRequestSeq) return;
     console.error('加载资产类别列表失败:', error);
     ElMessage.error('加载资产类别列表失败');
     categoryList.value = []; // 错误时也确保是空数组
     total.value = 0; // 确保是数字类型
   } finally {
-    loading.value = false;
+    if (requestSeq === categoryListRequestSeq) {
+      loading.value = false;
+    }
   }
 };
 
@@ -508,6 +514,7 @@ const resetCategoryForm = () => {
 // 分页相关方法
 const handleSizeChange = (size) => {
   pageSize.value = ensureInteger(size, 10);
+  currentPage.value = 1;
   loadCategories();
 };
 
@@ -517,8 +524,16 @@ const handleCurrentChange = (page) => {
 };
 
 // 页面加载时执行
+let activatedOnce = false;
 onMounted(() => {
   loadCategories();
+  activatedOnce = true;
+});
+
+onActivated(() => {
+  if (activatedOnce) {
+    loadCategories();
+  }
 });
 
 const { checkedRows, batchBusy, onBatchSelectionChange, onBatchBusyChange, handleBatchComplete } = useFinanceBatchSelection(filteredCategoryList, categoryTableRef)

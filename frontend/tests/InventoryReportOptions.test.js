@@ -97,3 +97,23 @@ test.each(['leave', 'session'])('does not schedule more pages or show errors aft
   expect(mocks.error).not.toHaveBeenCalled()
   expect(console.error).not.toHaveBeenCalled()
 })
+
+test('renders all four quick-date buttons in a single non-wrapping button group', async () => {
+  wrapper = mount(InventoryReport, {
+    global: {
+      ...global,
+      stubs: {
+        ...global.stubs,
+        ElButtonGroup: { template: '<div class="el-button-group"><slot /></div>' },
+        ElButton: { template: '<button type="button" @click="$emit(\'click\')"><slot /></button>' }
+      }
+    }
+  })
+  await flushPromises()
+  wrapper.vm.searchForm.reportType = 'ledger'
+  await flushPromises()
+
+  const group = wrapper.find('.date-quick-range-item .date-quick-range-buttons')
+  expect(group.exists()).toBe(true)
+  expect(group.findAll('button').map(btn => btn.text())).toEqual(['本月', '上月', '本年', '去年'])
+})

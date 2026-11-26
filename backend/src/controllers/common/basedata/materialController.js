@@ -147,7 +147,7 @@ const materialController = {
          FROM materials m
          LEFT JOIN categories c ON m.category_id = c.id
          LEFT JOIN units u ON m.unit_id = u.id
-         WHERE m.id IN (${placeholders})`,
+         WHERE m.id IN (${placeholders}) AND m.deleted_at IS NULL`,
         ids
       );
 

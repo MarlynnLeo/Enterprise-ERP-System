@@ -1086,19 +1086,26 @@ const apModel = {
       const payAmount = Array.isArray(paymentItems)
         ? paymentItems.reduce((s, it) => s + Number(it.amount || it.payment_amount || 0), 0)
         : Number(paymentData.amount || paymentData.total_amount || 0);
+      const isBatchVerified = Boolean(
+        isExternalTransaction &&
+          paymentData._batchApprovalVerified === true &&
+          paymentData.approval_id
+      );
       const paymentApproval = paymentData.is_refund
         ? { approvalId: null }
-        : await PaymentApprovalGuard.assertPayable({
-            amount: fx.currencyCode === 'USD' ? Number(fx.baseAmount) : payAmount,
-            approvalId: paymentData.approval_id || paymentData.approvalId,
-            approvalNo: paymentData.approval_no || paymentData.approvalNo,
-            supplierId: paymentData.supplier_id,
-            invoiceIds: (paymentItems || []).map((item) => item.invoice_id),
-            invoices: fx.invoices,
-            paymentItems,
-            serverAdminOverride: paymentData.server_admin_override === true,
-            connection,
-          });
+        : isBatchVerified
+          ? { approvalId: Number(paymentData.approval_id), skipConsume: true }
+          : await PaymentApprovalGuard.assertPayable({
+              amount: fx.currencyCode === 'USD' ? Number(fx.baseAmount) : payAmount,
+              approvalId: paymentData.approval_id || paymentData.approvalId,
+              approvalNo: paymentData.approval_no || paymentData.approvalNo,
+              supplierId: paymentData.supplier_id,
+              invoiceIds: (paymentItems || []).map((item) => item.invoice_id),
+              invoices: fx.invoices,
+              paymentItems,
+              serverAdminOverride: paymentData.server_admin_override === true,
+              connection,
+            });
 
       const approvalId = paymentApproval.approvalId || null;
 
@@ -1424,7 +1431,7 @@ const apModel = {
         );
       }
 
-      if (approvalId) {
+      if (approvalId && !paymentApproval.skipConsume) {
         const [approvalUpdate] = await connection.execute(
           `UPDATE finance_payment_approvals
               SET status = 'used', used_at = NOW(), payment_id = ?
@@ -2094,10 +2101,24 @@ const apModel = {
   /**
    * 获取未付清的应付账款发票列表
    */
-  getUnpaidInvoices: async () => {
+  getUnpaidInvoices: async (options = {}) => {
+    const { supplierId, keyword, page, pageSize } = options || {};
+    let from = `FROM ap_invoices a
+       LEFT JOIN suppliers s ON a.supplier_id = s.id
+       WHERE a.status IN ('已确认', '部分付款', '已逾期')
+       AND a.balance_amount > 0`;
+    const params = [];
+    if (supplierId) {
+      from += ' AND a.supplier_id = ?';
+      params.push(Number(supplierId));
+    }
+    if (typeof keyword === 'string' && keyword.trim()) {
+      from += ' AND (a.invoice_number LIKE ? OR s.name LIKE ?)';
+      const pattern = `%${keyword.trim().slice(0, 100)}%`;
+      params.push(pattern, pattern);
+    }
     // 查询可付款的未付清发票（草稿必须先确认，不能直接付款）
-    const [invoices] = await db.pool.execute(
-      `SELECT a.id, a.invoice_number as invoiceNumber,
+    let query = `SELECT a.id, a.invoice_number as invoiceNumber,
               a.supplier_id as supplierId, s.name as supplierName,
               DATE_FORMAT(a.invoice_date, '%Y-%m-%d') as invoiceDate,
               DATE_FORMAT(a.due_date, '%Y-%m-%d') as dueDate,
@@ -2105,12 +2126,20 @@ const apModel = {
               ROUND(a.paid_amount, 2) as paidAmount,
               ROUND(a.balance_amount, 2) as balance,
               a.currency_code AS currencyCode, a.exchange_rate AS exchangeRate, a.status
-       FROM ap_invoices a
-       LEFT JOIN suppliers s ON a.supplier_id = s.id
-       WHERE a.status IN ('已确认', '部分付款', '已逾期')
-       AND a.balance_amount > 0
-       ORDER BY a.due_date ASC, a.id ASC`
-    );
+       ${from}
+       ORDER BY a.due_date ASC, a.id ASC`;
+
+    const paged = page !== undefined || pageSize !== undefined;
+    let total;
+    let pagination;
+    if (paged) {
+      pagination = parsePagination(page, pageSize, { maxPageSize: 100 });
+      const [[count]] = await db.pool.execute(`SELECT COUNT(*) AS total ${from}`, params);
+      total = Number(count.total);
+      query += ` LIMIT ${pagination.limit} OFFSET ${pagination.offset}`;
+    }
+
+    const [invoices] = await db.pool.execute(query, params);
 
     // 转换金额为数字类型
     const formattedInvoices = invoices.map((invoice) => ({
@@ -2119,6 +2148,15 @@ const apModel = {
       paidAmount: parseFloat(invoice.paidAmount),
       balance: parseFloat(invoice.balance),
     }));
+
+    if (paged) {
+      return {
+        data: formattedInvoices,
+        total,
+        page: pagination.page,
+        pageSize: pagination.pageSize,
+      };
+    }
 
     return formattedInvoices;
   },
@@ -2388,6 +2426,8 @@ const apModel = {
          a.total_amount,
          a.paid_amount,
          a.balance_amount,
+         a.currency_code,
+         a.exchange_rate,
          a.status,
          a.source_type,
          a.source_id,
@@ -2436,6 +2476,8 @@ const apModel = {
         totalAmount: Number(row.total_amount || 0),
         paidAmount: Number(row.paid_amount || 0),
         balanceAmount: Number(row.balance_amount || 0),
+        currencyCode: String(row.currency_code || 'CNY').trim().toUpperCase() || 'CNY',
+        exchangeRate: Number(row.exchange_rate || 1),
         status: row.status,
         sourceType: row.source_type,
         sourceId: row.source_id,

@@ -118,7 +118,7 @@ const fillInvoice = async ({ dueDate = true } = {}) => {
   await form.findAll('select')[0].setValue('9')
   await form.get('[data-column="商品/服务"] select').setValue('501')
   await form.get('[placeholder="数量"]').setValue('2')
-  if (dueDate) await form.get('[placeholder="选择到期日期"]').setValue('2026-09-30')
+  if (dueDate) await form.get('[placeholder="选择到期日期"]').setValue('2099-12-31')
   return form
 }
 

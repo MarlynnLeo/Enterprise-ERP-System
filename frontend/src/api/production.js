@@ -64,22 +64,29 @@ export const productionApi = {
 
   getTodayMaxSequence: () => api.get('/production/today-sequence'),
   getTodaySequence: () => api.get('/production/today-sequence'),
-  getProductionPlans: (params = {}) => api.get('/production/plans', { params }),
+  getProductionPlans: (params = {}, config = {}) => api.get('/production/plans', { ...config, params }),
   getProductionPlan: (id) => api.get(`/production/plans/${id}`),
   createProductionPlan: (data) => api.post('/production/plans', data),
   updateProductionPlan: (id, data) => api.put(`/production/plans/${id}`, data),
   deleteProductionPlan: (id) => api.delete(`/production/plans/${id}`),
-  updateProductionPlanStatus: (id, data) => api.put(`/production/plans/${id}/status`, data),
+  updateProductionPlanStatus: (id, data) => {
+    const status = typeof data === 'string' ? data : (data?.status ?? data?.newStatus);
+    const payload = typeof data === 'object' && data !== null ? { ...data, status } : { status };
+    return api.put(`/production/plans/${id}/status`, payload);
+  },
   calculateMaterialsByBom: (bomId, params = {}) =>
     api.get(`/production/calculate-materials/${bomId}`, { params }),
 
-  getProductionTasks: (params) => api.get('/production/tasks', { params }),
+  getProductionTasks: (params = {}, config = {}) => api.get('/production/tasks', { ...config, params }),
+  createMaterialRequest: (taskId, data, config = {}) => api.post(`/production/tasks/${taskId}/material-requests`, data, config),
   getProductionTask: (id) => api.get(`/production/tasks/${id}`),
   createProductionTask: (data) => api.post('/production/tasks', data),
   updateProductionTask: (id, data) => api.put(`/production/tasks/${id}`, data),
   deleteProductionTask: (id) => api.delete(`/production/tasks/${id}`),
-  updateProductionTaskStatus: (id, data) =>
-    api.put(`/production/tasks/${id}/status`, { status: data.status }),
+  updateProductionTaskStatus: (id, data) => {
+    const status = typeof data === 'string' ? data : (data?.status ?? data?.newStatus);
+    return api.put(`/production/tasks/${id}/status`, { status });
+  },
   generateTaskCode: () => api.get('/production/tasks/generate-code'),
 
   getProductionProcesses: (params) => api.get('/production/processes', { params }),

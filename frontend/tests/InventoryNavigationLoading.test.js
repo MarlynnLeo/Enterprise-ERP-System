@@ -207,15 +207,16 @@ describe('initialization dependencies and dialog lookups', () => {
     expect(mocks.warning).not.toHaveBeenCalled()
   })
 
-  test('inbound ignores failed material/unit preloads after leaving', async () => {
-    const material = deferred(), unit = deferred()
-    mocks.materials.mockReturnValueOnce(material.promise)
+  test('inbound ignores failed unit/list preloads after leaving', async () => {
+    const unit = deferred(), list = deferred()
     mocks.units.mockReturnValueOnce(unit.promise)
+    mocks.inboundList.mockReturnValueOnce(list.promise)
     wrapper = mount(InventoryInbound, { global })
     await flushPromises()
+    expect(mocks.materials).not.toHaveBeenCalled()
     wrapper.unmount()
-    material.reject(gatewayError())
     unit.reject(gatewayError())
+    list.reject(gatewayError())
     await flushPromises()
     expect(mocks.error).not.toHaveBeenCalled()
     expect(console.error).not.toHaveBeenCalled()

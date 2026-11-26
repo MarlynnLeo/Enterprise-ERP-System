@@ -30,7 +30,7 @@
       </el-table>
       <div class="section-header"><div class="section-title">物料区间单价</div><el-button size="small" type="primary" @click="addItem">新增物料</el-button></div>
       <el-table :data="form.items" border size="small" max-height="420">
-        <el-table-column label="物料编码" min-width="140" fixed="left"><template #default="{ row }"><el-input v-model="row.materialCode" placeholder="物料编码" /></template></el-table-column>
+        <el-table-column label="物料编码" min-width="140" fixed="left"><template #default="{ row }"><el-input v-model="row.materialCode" placeholder="物料编码" @input="row.materialId = null" /></template></el-table-column>
         <el-table-column label="物料名称" min-width="160"><template #default="{ row }"><el-input v-model="row.materialName" placeholder="可选" /></template></el-table-column>
         <el-table-column label="规格" min-width="140"><template #default="{ row }"><el-input v-model="row.specification" placeholder="可选" /></template></el-table-column>
         <el-table-column v-for="(band, bandIndex) in form.bands" :key="bandIndex + '-' + (band.metalPriceMin)" :label="band.label || ((band.metalPriceMin || 0) + '-' + (band.metalPriceMax || 0))" min-width="130">
@@ -126,7 +126,9 @@ function applyScheme(scheme) {
     const priceMap = new Map()
     ;(item.bandPrices ?? item.band_prices ?? []).forEach(price => {
       const key = price.label || `${Math.round(price.metalPriceMin ?? price.metal_price_min)}-${Math.round(price.metalPriceMax ?? price.metal_price_max)}`
-      const value = Number(price.unitPrice ?? price.unit_price)
+      const rawPrice = price.unitPrice ?? price.unit_price
+      const parsed = rawPrice === null || rawPrice === undefined || rawPrice === '' || rawPrice === '***' ? null : Number(rawPrice)
+      const value = Number.isFinite(parsed) ? parsed : null
       priceMap.set(key, value)
       priceMap.set(String(price.bandIndex ?? price.band_index), value)
     })

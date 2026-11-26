@@ -330,23 +330,31 @@ const businessIdentifier = (value = {}, path = '') => {
     'orderNo', 'orderNumber', 'requisitionNumber', 'requisitionNo', 'taskCode', 'taskNumber', 'taskNo', 'planCode', 'planNumber', 'planNo', 'equipmentCode'];
   return keys.map(key => record[key]).find(code => typeof code === 'string' && code.trim())?.trim() || '';
 };
+const copyPlainText = async (text) => {
+  if (navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(text);
+    return;
+  }
+  const field = document.createElement('textarea');
+  field.value = text;
+  field.style.position = 'fixed';
+  field.style.opacity = '0';
+  document.body.appendChild(field);
+  try {
+    field.select();
+    if (!document.execCommand('copy')) throw new Error('复制失败');
+  } finally {
+    field.remove();
+  }
+};
 const copyIdentifier = async (code, label = '单号') => {
-  try { await navigator.clipboard.writeText(code); ElMessage.success(`已复制${label}`); }
+  try { await copyPlainText(code); ElMessage.success(`已复制${label}`); }
   catch { ElMessage.warning(`复制失败，请手动选择${label}复制`); }
 };
 const copyRowDetails = async (row, index) => {
   const text = formatAiRecordDetails(row.values, { title: rowDetailsTitle(row, index), fieldLabel, cellValue, omittedField });
   try {
-    if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(text);
-    else {
-      const field = document.createElement('textarea');
-      field.value = text;
-      field.style.position = 'fixed';
-      field.style.opacity = '0';
-      document.body.appendChild(field);
-      try { field.select(); if (!document.execCommand('copy')) throw new Error('复制失败'); }
-      finally { field.remove(); }
-    }
+    await copyPlainText(text);
     ElMessage.success('已复制完整明细');
   } catch { ElMessage.warning('复制失败，请手动选择完整明细复制'); }
 };

@@ -95,33 +95,36 @@ class TraceabilityQuery {
       }
 
       // 2. 查询生产记录
-      // 查找使用了该物料的生产任务
+      // 查找领用了该物料批次的生产任务（基于 inventory_ledger + inventory_outbound 真实表结构）
       const productionQuery = `
-        SELECT
+        SELECT DISTINCT
           pt.id AS task_id,
-          pt.task_no,
+          pt.code AS task_no,
           pt.plan_id,
-          pp.plan_no,
+          pp.code AS plan_no,
           pt.product_id,
           m.code AS product_code,
           m.name AS product_name,
           pt.batch_number AS product_batch,
-          pt.planned_quantity,
+          pt.quantity AS planned_quantity,
           pt.completed_quantity,
           pt.status,
-          pt.start_time,
-          pt.end_time
+          pt.start_date AS start_time,
+          pt.expected_end_date AS end_time
         FROM
-          production_task_materials ptm
+          inventory_ledger il
         JOIN
-          production_tasks pt ON ptm.task_id = pt.id
+          inventory_outbound io ON il.reference_no = io.outbound_no AND io.reference_type = 'production_task'
         JOIN
+          production_tasks pt ON io.reference_id = pt.id AND pt.deleted_at IS NULL
+        LEFT JOIN
           production_plans pp ON pt.plan_id = pp.id
         JOIN
           materials m ON pt.product_id = m.id
         WHERE
-          ptm.material_id = (SELECT id FROM materials WHERE code = ?)
-          AND ptm.batch_number = ?
+          il.material_id = (SELECT id FROM materials WHERE code = ? LIMIT 1)
+          AND il.batch_number = ?
+          AND il.quantity < 0
       `;
 
       const productionResult = await db.query(productionQuery, [materialCode, batchNumber]);
@@ -137,20 +140,24 @@ class TraceabilityQuery {
             qi.id AS inspection_id,
             qi.inspection_no,
             qi.inspection_type,
-            qi.target_id,
-            qi.target_type,
+            COALESCE(qi.task_id, qi.reference_id) AS target_id,
+            COALESCE(qi.source_type, 'production_task') AS target_type,
             qi.status,
-            qi.result,
-            qi.inspector,
-            qi.inspection_date,
+            qi.status AS result,
+            qi.inspector_name AS inspector,
+            COALESCE(qi.actual_date, DATE(qi.created_at)) AS inspection_date,
             qi.created_at
           FROM
             quality_inspections qi
           WHERE
-            qi.target_type = 'production_task' AND qi.target_id IN (${taskIdClause.placeholders})
+            qi.deleted_at IS NULL
+            AND (qi.task_id IN (${taskIdClause.placeholders}) OR (qi.inspection_type IN ('first_article', 'process', 'final') AND qi.reference_id IN (${taskIdClause.placeholders})))
         `;
 
-        const qualityResult = await db.query(qualityQuery, taskIdClause.values);
+        const qualityResult = await db.query(qualityQuery, [
+          ...taskIdClause.values,
+          ...taskIdClause.values,
+        ]);
         qualityRecords = qualityResult.rows || [];
       }
 
@@ -172,21 +179,22 @@ class TraceabilityQuery {
             io.id AS outbound_id,
             io.outbound_no,
             io.outbound_date,
-            ioi.material_id,
+            il.material_id,
             m.code AS material_code,
             m.name AS material_name,
-            ioi.batch_number,
-            ioi.quantity,
+            il.batch_number,
+            ABS(il.quantity) AS quantity,
             io.created_at
           FROM
-            inventory_outbound_items ioi
+            inventory_ledger il
           JOIN
-            inventory_outbound io ON ioi.outbound_id = io.id
+            inventory_outbound io ON il.reference_no = io.outbound_no
           JOIN
-            materials m ON ioi.material_id = m.id
+            materials m ON il.material_id = m.id
           WHERE
-            m.code IN (${productCodeClause.placeholders})
-            AND ioi.batch_number IN (${productBatchClause.placeholders})
+            il.quantity < 0
+            AND m.code IN (${productCodeClause.placeholders})
+            AND il.batch_number IN (${productBatchClause.placeholders})
         `;
 
           const outboundResult = await db.query(outboundQuery, [
@@ -267,26 +275,26 @@ class TraceabilityQuery {
       const productionQuery = `
         SELECT
           pt.id AS task_id,
-          pt.task_no,
+          pt.code AS task_no,
           pt.plan_id,
-          pp.plan_no,
+          pp.code AS plan_no,
           pt.product_id,
           m.code AS product_code,
           m.name AS product_name,
           pt.batch_number AS product_batch,
-          pt.planned_quantity,
+          pt.quantity AS planned_quantity,
           pt.completed_quantity,
           pt.status,
-          pt.start_time,
-          pt.end_time
+          pt.start_date AS start_time,
+          pt.expected_end_date AS end_time
         FROM
           production_tasks pt
-        JOIN
+        LEFT JOIN
           production_plans pp ON pt.plan_id = pp.id
         JOIN
           materials m ON pt.product_id = m.id
         WHERE
-          pt.product_id = ? AND pt.batch_number = ?
+          pt.deleted_at IS NULL AND pt.product_id = ? AND pt.batch_number = ?
       `;
 
       const productionResult = await db.query(productionQuery, [productId, batchNumber]);
@@ -370,20 +378,24 @@ class TraceabilityQuery {
           qi.id AS inspection_id,
           qi.inspection_no,
           qi.inspection_type,
-          qi.target_id,
-          qi.target_type,
+          COALESCE(qi.task_id, qi.reference_id) AS target_id,
+          COALESCE(qi.source_type, 'production_task') AS target_type,
           qi.status,
-          qi.result,
-          qi.inspector,
-          qi.inspection_date,
+          qi.status AS result,
+          qi.inspector_name AS inspector,
+          COALESCE(qi.actual_date, DATE(qi.created_at)) AS inspection_date,
           qi.created_at
         FROM
           quality_inspections qi
         WHERE
-          qi.target_type = 'production_task' AND qi.target_id IN (${taskIdClause.placeholders})
+          qi.deleted_at IS NULL
+          AND (qi.task_id IN (${taskIdClause.placeholders}) OR (qi.inspection_type IN ('first_article', 'process', 'final') AND qi.reference_id IN (${taskIdClause.placeholders})))
       `;
 
-      const qualityResult = await db.query(qualityQuery, taskIdClause.values);
+      const qualityResult = await db.query(qualityQuery, [
+        ...taskIdClause.values,
+        ...taskIdClause.values,
+      ]);
       const qualityRecords = qualityResult.rows || [];
 
       return {

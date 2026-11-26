@@ -196,7 +196,7 @@ import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import { handleTableRowView } from '@/utils/tableRowView'
-import { ref, onMounted, watch, onBeforeUnmount, onDeactivated } from 'vue'
+import { ref, onMounted, onActivated, watch, onBeforeUnmount, onDeactivated } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
@@ -422,7 +422,7 @@ const handleAssign = async (row) => {
     closeCurrentDetail(row.id)
     await fetchData()
     fetchStats()
-  } catch (error) { if (error !== 'cancel' && error !== 'close') ElMessage.error('指派失败') }
+  } catch (error) { if (error !== 'cancel' && error !== 'close') ElMessage.error(getApiErrorMessage(error, '指派失败')) }
   finally { actionLoading.value = false }
 }
 
@@ -438,7 +438,7 @@ const submitResolve = async () => {
     detailVis.value = false
     fetchData()
     fetchStats()
-  } catch { ElMessage.error('操作失败') }
+  } catch (error) { ElMessage.error(getApiErrorMessage(error, '操作失败')) }
   finally { saving.value = false }
 }
 
@@ -451,11 +451,12 @@ const handleClose = async (id) => {
     closeCurrentDetail(id)
     await fetchData()
     fetchStats()
-  } catch { ElMessage.error('操作失败') }
+  } catch (error) { ElMessage.error(getApiErrorMessage(error, '操作失败')) }
   finally { actionLoading.value = false }
 }
 
 onMounted(() => { fetchData(); fetchStats() })
+onActivated(() => { fetchData(); fetchStats() })
 watch(() => route.query.taskId, taskId => {
   if (taskId && authStore.hasPermission('production:anomaly:create')) openForm(taskId)
 }, { immediate: true })

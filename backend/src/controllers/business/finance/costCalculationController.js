@@ -341,9 +341,9 @@ module.exports = {
         `
                 UPDATE standard_costs
                 SET is_frozen = 1, frozen_at = NOW(), frozen_by = ?, frozen_period = ?
-                WHERE product_id = ? AND is_active = 1
+                WHERE (product_id = ? OR material_id = ?) AND is_active = 1
             `,
-        [frozenBy, period || null, productId]
+        [frozenBy, period || null, productId, productId]
       );
 
       logger.info(`成本已冻结: 产品ID=${productId}, 冻结人=${frozenBy}`);
@@ -365,9 +365,9 @@ module.exports = {
         `
                 UPDATE standard_costs
                 SET is_frozen = 0, frozen_at = NULL, frozen_by = NULL
-                WHERE product_id = ? AND is_active = 1
+                WHERE (product_id = ? OR material_id = ?) AND is_active = 1
             `,
-        [productId]
+        [productId, productId]
       );
 
       logger.info(`成本已解冻: 产品ID=${productId}`);

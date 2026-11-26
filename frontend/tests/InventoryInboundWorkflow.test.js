@@ -7,12 +7,12 @@ import AppDialog from '@/components/ui/AppDialog.vue'
 import { getInboundOutboundStatusText } from '@/constants/systemConstants'
 
 const mocks = vi.hoisted(() => ({
-  get: vi.fn(), put: vi.fn(), post: vi.fn(), getTask: vi.fn(), getMaterial: vi.fn(),
+  get: vi.fn(), put: vi.fn(), post: vi.fn(), delete: vi.fn(), confirm: vi.fn(), getTask: vi.fn(), getMaterial: vi.fn(),
   success: vi.fn(), error: vi.fn(), warning: vi.fn(), getBySource: vi.fn(),
   generateByDefaultTemplate: vi.fn(), previewDocument: vi.fn(),
   auth: { user: { realName: '仓库员' }, hasPermission: vi.fn(), canViewInventoryApproval: true, canApproveInventoryApproval: true },
 }))
-vi.mock('@/services/axiosInstance', () => ({ api: { get: mocks.get, put: mocks.put, post: mocks.post } }))
+vi.mock('@/services/axiosInstance', () => ({ api: { get: mocks.get, put: mocks.put, post: mocks.post, delete: mocks.delete } }))
 vi.mock('@/api', async () => ({
   inventoryApi: (await import('@/api/inventory')).inventoryApi,
   productionApi: { getProductionTasks: async () => ({ data: [] }), getProductionTask: mocks.getTask },
@@ -25,6 +25,7 @@ vi.mock('@/utils/optionLoaders', () => ({ loadLocationOptions: async () => [{ id
 vi.mock('@/api/finance', () => ({ financeApi: { inventoryPostings: { getBySource: mocks.getBySource } } }))
 vi.mock('@/services/printService', () => ({ default: { generateByDefaultTemplate: mocks.generateByDefaultTemplate, previewDocument: mocks.previewDocument } }))
 vi.mock('element-plus/es/components/message/index', () => ({ ElMessage: mocks }))
+vi.mock('element-plus/es/components/message-box/index', () => ({ ElMessageBox: { confirm: mocks.confirm } }))
 
 const slotStub = { template: '<div><slot /></div>' }
 const formStub = defineComponent({
@@ -85,6 +86,8 @@ beforeEach(() => {
   mocks.getMaterial.mockResolvedValue({ data: { id: 2, code: 'FG-2', name: '产品', unitId: 1, unitName: '个' } })
   mocks.put.mockImplementation(async () => { financeStatus = 'pending'; inbound.financeStatus = 'pending'; return { data: {} } })
   mocks.post.mockResolvedValue({ data: { id: 12 } })
+  mocks.delete.mockResolvedValue({ data: {} })
+  mocks.confirm.mockResolvedValue('confirm')
   mocks.getBySource.mockImplementation(async () => ({ data: { movement: { id: 1, financeStatus, businessApprovedById: 99 }, events: [], postings: [] } }))
 })
 afterEach(() => wrapper?.unmount())
@@ -475,5 +478,46 @@ describe('inbound workflows', () => {
     expect(detail().text()).toContain(getInboundOutboundStatusText('reversed'))
     await wrapper.vm.handlePrintInbound()
     expect(mocks.generateByDefaultTemplate).toHaveBeenCalledWith('inventory', 'inbound', expect.objectContaining({ remarks: '冲销后备注' }))
+  })
+
+  test('defaults new inbound to production, excludes other on create, and restricts legacy purchase drafts', async () => {
+    inbound.inboundType = 'purchase'
+    await openPage()
+    expect(wrapper.vm.canEditInbound(inbound)).toBe(false)
+    expect(wrapper.vm.canProgressInbound(inbound)).toBe(false)
+    wrapper.vm.handleCreate()
+    await flushPromises()
+    expect(wrapper.vm.form.inboundType).toBe('production')
+    expect(wrapper.vm.inboundTypeOptions.some(option => option.value === 'other')).toBe(false)
+  })
+
+  test('renders unified single status, plain type text, six statistics, delete, and approved reversal', async () => {
+    inbound.status = 'completed'
+    inbound.financeStatus = 'pending'
+    inbound.inboundType = 'production'
+    mocks.get.mockImplementation(async (url) => {
+      if (url === '/inventory/inbound') return { data: { list: [structuredClone(inbound)], total: 1 } }
+      if (url === '/inventory/inbound/statistics') {
+        return { data: { total: 10, draftCount: 1, confirmedCount: 2, completedCount: 4, reversedCount: 1, cancelledCount: 2 } }
+      }
+      if (url === '/inventory/inbound/11') return { data: structuredClone(inbound) }
+      return { data: {} }
+    })
+    await openPage()
+    expect(wrapper.find('[data-column="inboundType"]').text()).toBe('生产入库')
+    expect(wrapper.find('[data-column="status"]').text()).toBe('未审核')
+    wrapper.findComponent(tableStub).vm.$emit('row-click', wrapper.vm.tableData[0], { property: 'inboundNo' }, { target: document.createElement('td') })
+    await flushPromises()
+    expect(wrapper.find('.business-table__actions').text()).toContain('审核')
+    expect(wrapper.vm.inboundStats.reversedCount).toBe(1)
+
+    await wrapper.vm.handleDeleteInbound({ id: 21, status: 'draft' })
+    expect(mocks.delete).toHaveBeenCalledWith('/inventory/inbound/21')
+
+    await wrapper.vm.batchActions.find(a => a.key === 'delete').executeBatch([{ id: 21 }, { id: 22 }])
+    expect(mocks.delete).toHaveBeenCalledWith('/inventory/inbound/batch-delete', { data: { ids: [21, 22] } })
+
+    await wrapper.vm.handleReverseInbound({ id: 11, inboundNo: 'IN-11', status: 'completed', financeStatus: 'approved' })
+    expect(mocks.put).toHaveBeenCalledWith('/inventory/inbound/status/11', { newStatus: 'reversed' })
   })
 })

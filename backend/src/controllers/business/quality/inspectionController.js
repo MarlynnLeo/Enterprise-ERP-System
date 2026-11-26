@@ -31,7 +31,11 @@ const InspectionClosureService = require('../../../services/quality/InspectionCl
  */
 async function _getInspectionsByType(type, req, res, extraFilters = {}) {
   try {
-    const { page = 1, keyword, status, startDate, endDate } = req.query;
+    const { page = 1, status } = req.query;
+    const keyword = req.query.keyword ?? req.query.search;
+    const startDate = req.query.startDate ?? req.query.start_date;
+    const endDate = req.query.endDate ?? req.query.end_date;
+    const supplierId = req.query.supplierId ?? req.query.supplier_id;
 
     const ScopeGuard = require('../../../authorization/ScopeGuard');
     const scopeClause = await ScopeGuard.applyListScope(req, 'quality_inspection', {
@@ -39,7 +43,15 @@ async function _getInspectionsByType(type, req, res, extraFilters = {}) {
       ownerAlias: 'quality_inspection_owner_scope',
     });
 
-    const filters = { keyword, status, startDate, endDate, scopeClause, ...extraFilters };
+    const filters = {
+      keyword,
+      status,
+      startDate,
+      endDate,
+      supplierId,
+      scopeClause,
+      ...extraFilters,
+    };
 
     const pagination = parsePagination(page, req.query.limit ?? req.query.pageSize, {
       defaultPageSize: 20,
@@ -102,11 +114,14 @@ const inspectionController = {
    * 获取来料检验列表
    */
   async getIncomingInspections(req, res) {
-    const { include_supplier, include_reference, with_details } = req.query;
+    const q = req.query || {};
+    const include_supplier = q.include_supplier ?? q.includeSupplier;
+    const include_reference = q.include_reference ?? q.includeReference;
+    const with_details = q.with_details ?? q.withDetails;
     return _getInspectionsByType('incoming', req, res, {
-      include_supplier: include_supplier === 'true',
-      include_reference: include_reference === 'true',
-      with_details: with_details === 'true',
+      include_supplier: include_supplier === 'true' || include_supplier === true,
+      include_reference: include_reference === 'true' || include_reference === true,
+      with_details: with_details === 'true' || with_details === true,
     });
   },
 
@@ -142,7 +157,10 @@ const inspectionController = {
   async getInspectionById(req, res) {
     try {
       const { id } = req.params;
-      const { include_supplier, include_reference, with_details } = req.query;
+      const q = req.query || {};
+      const include_supplier = q.include_supplier ?? q.includeSupplier;
+      const include_reference = q.include_reference ?? q.includeReference;
+      const with_details = q.with_details ?? q.withDetails;
 
       const ScopeGuard = require('../../../authorization/ScopeGuard');
       if (
@@ -159,9 +177,9 @@ const inspectionController = {
       }
 
       const options = {
-        include_supplier: include_supplier === 'true',
-        include_reference: include_reference === 'true',
-        with_details: with_details === 'true',
+        include_supplier: include_supplier === 'true' || include_supplier === true,
+        include_reference: include_reference === 'true' || include_reference === true,
+        with_details: with_details === 'true' || with_details === true,
       };
 
       const inspection = await QualityInspection.getInspectionById(parseInt(id), options);

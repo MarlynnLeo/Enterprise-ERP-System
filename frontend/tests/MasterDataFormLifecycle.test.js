@@ -26,6 +26,7 @@ vi.mock('@/api/material', () => ({ materialApi: {
 } }))
 vi.mock('@/api/bom', () => ({ bomApi: { createBom: mocks.bom.create, updateBom: mocks.bom.update, getBoms: mocks.bom.list } }))
 vi.mock('@/api/common', () => ({ commonApi: { uploadFile: mocks.upload } }))
+vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ hasPermission: () => true }) }))
 vi.mock('@/stores/finance', () => ({ useFinanceStore: () => ({ loadSettings() {}, defaultVATRate: 13, vatRateOptions: [13], formatTaxRate: value => `${value}%` }) }))
 vi.mock('element-plus/es/components/message/index', () => ({ ElMessage: mocks.message }))
 vi.mock('element-plus/es/components/message-box/index', () => ({ ElMessageBox: { confirm: vi.fn().mockResolvedValue('confirm') } }))

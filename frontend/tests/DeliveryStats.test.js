@@ -15,7 +15,7 @@ vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({
 }) }))
 vi.mock('@/services/axiosInstance', () => ({ api: { get: mocks.get, post: mocks.post }, fastApi: {} }))
 vi.mock('@/api', async () => ({ salesApi: (await import('@/api/sales')).salesApi }))
-vi.mock('vue-router', () => ({ useRoute: () => ({ query: {} }) }))
+vi.mock('vue-router', () => ({ useRoute: () => ({ query: {} }), useRouter: () => ({ push: vi.fn(), replace: vi.fn() }) }))
 vi.mock('@/stores/dictionary', () => ({ useDictionaryStore: () => ({ groups: {}, isLoaded: false, getOptions: () => [] }) }))
 vi.mock('element-plus/es/components/message/index', () => ({ ElMessage: mocks }))
 vi.mock('element-plus/es/components/message-box/index', () => ({ ElMessageBox: { confirm: mocks.confirm } }))

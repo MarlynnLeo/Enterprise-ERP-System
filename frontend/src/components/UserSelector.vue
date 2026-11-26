@@ -58,7 +58,7 @@
           <el-option
             v-for="dept in departmentList"
             :key="dept.id"
-            :label="`${dept.name} (${dept.user_count || 0}人)`"
+            :label="`${dept.name} (${dept.userCount ?? dept.user_count ?? 0}人)`"
             :value="dept.id"
           />
         </el-select>
@@ -90,7 +90,9 @@
 </template>
 
 <script setup>
-import { onBeforeUnmount, ref, watch, onMounted } from 'vue';
+import { onBeforeUnmount, reactive, ref, watch, onMounted } from 'vue';
+import { systemApi } from '@/api';
+import { parseListData } from '@/utils/responseParser';
 import { loadDepartmentOptions, searchUserOptions } from '@/utils/optionLoaders';
 
 const normalizeUsers = (users = []) => users.map(user => ({
@@ -100,6 +102,15 @@ const normalizeUsers = (users = []) => users.map(user => ({
   position: user.position || user.positionName || '',
   realName: user.realName || user.name || user.username || ''
 }));
+
+const knownUserMap = reactive(new Map());
+const cacheNormalizedUsers = (users = []) => {
+  for (const user of users) {
+    if (user?.id !== undefined && user?.id !== null) {
+      knownUserMap.set(user.id, user);
+    }
+  }
+};
 
 const props = defineProps({
   modelValue: {
@@ -130,7 +141,9 @@ const executeUserSearch = async (query, seq) => {
   try {
     const users = await searchUserOptions(query, { pageSize: 50 });
     if (seq !== userSearchSeq) return;
-    userList.value = normalizeUsers(users);
+    const normalized = normalizeUsers(users);
+    cacheNormalizedUsers(normalized);
+    userList.value = normalized;
   } catch (error) {
     if (seq === userSearchSeq && error.response?.status !== 403) {
       console.error('搜索用户失败:', error);
@@ -179,8 +192,25 @@ const loadDepartments = async () => {
   }
 };
 
+let hydrateSeq = 0;
+const ensureSelectedUsersLoaded = async (ids = []) => {
+  const missingIds = [...new Set(ids)].filter(id => id != null && id !== '' && !knownUserMap.has(id));
+  if (!missingIds.length) return;
+  const seq = ++hydrateSeq;
+  try {
+    const res = await systemApi.getUsersList({ ids: missingIds.join(',') });
+    if (seq !== hydrateSeq) return;
+    const rows = normalizeUsers(parseListData(res, { enableLog: false }));
+    cacheNormalizedUsers(rows);
+  } catch (error) {
+    if (error?.response?.status !== 403) {
+      console.error('按ID补拉用户详情失败:', error);
+    }
+  }
+};
+
 const getUserName = (userId) => {
-  const user = userList.value.find(item => item.id === userId);
+  const user = knownUserMap.get(userId) || userList.value.find(item => item.id === userId);
   return user ? `${user.realName} (${user.department || '无部门'})` : userId;
 };
 
@@ -217,6 +247,7 @@ const emitChange = () => {
 watch(() => props.modelValue, (newVal) => {
   selectedUsers.value = newVal?.users || [];
   selectedDepartments.value = newVal?.departments || [];
+  void ensureSelectedUsersLoaded(selectedUsers.value);
 }, { immediate: true, deep: true });
 
 onMounted(() => {

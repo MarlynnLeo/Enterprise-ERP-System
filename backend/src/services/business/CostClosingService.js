@@ -323,7 +323,7 @@ class CostClosingService {
        WHERE DATE(pt.created_at) <= ?
          AND pt.deleted_at IS NULL
          AND pt.status <> 'cancelled'
-         AND (pt.status NOT IN ('completed', 'warehoused')
+         AND (pt.status NOT IN ('completed', 'warehoused', 'warehousing')
               OR COALESCE(pt.completed_at, pt.actual_end_date) > ?)`;
     const periodEnd = toLocalDateString(period.end_date);
     const openTaskParams = [periodEnd, `${periodEnd} 23:59:59`];

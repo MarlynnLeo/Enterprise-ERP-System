@@ -128,6 +128,19 @@
         <el-form-item label="操作人容量">
           <el-input-number v-model="form.capacity" :min="1" :max="10" />
         </el-form-item>
+        <el-form-item label="关联设备">
+          <el-select v-model="form.equipmentId" clearable filterable placeholder="可选，选择关联设备" class="w-full">
+            <el-option
+              v-for="eq in equipmentOptions"
+              :key="eq.id"
+              :label="`${eq.code ? eq.code + ' - ' : ''}${eq.name}`"
+              :value="eq.id"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="启用状态">
+          <el-switch v-model="form.isActive" :active-value="1" :inactive-value="0" />
+        </el-form-item>
         <el-form-item label="排序">
           <el-input-number v-model="form.sortOrder" :min="0" />
         </el-form-item>
@@ -153,10 +166,11 @@ import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import { parseListData } from '@/utils/responseParser'
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, onMounted, onActivated } from 'vue'
 import { Plus, Edit, Delete } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { workStationApi } from '../../api/assembly'
+import { equipmentApi } from '@/api'
 
 const typeMap = { assembly: '装配', test: '测试', pack: '包装', other: '其他' }
 
@@ -168,6 +182,7 @@ const page = ref(1)
 const pageSize = ref(getThemeDefaultPageSize(20))
 const lines = ref([])
 const statusList = ref([])
+const equipmentOptions = ref([])
 const filters = reactive({ lineCode: '', stationType: '', keyword: '' })
 const batchActions = [{
   key: 'delete', label: '删除', type: 'danger', permission: 'production:stations:delete',
@@ -178,7 +193,7 @@ const dialogVisible = ref(false)
 const editId = ref(null)
 const emptyForm = () => ({
   code: '', name: '', lineCode: '', lineName: '', equipmentId: null,
-  stationType: 'assembly', capacity: 1, sortOrder: 0, description: ''
+  stationType: 'assembly', capacity: 1, isActive: 1, sortOrder: 0, description: ''
 })
 const form = reactive(emptyForm())
 
@@ -222,10 +237,27 @@ const loadStatus = async () => {
 
 const refreshStations = () => Promise.all([loadList(), loadStatus()])
 
+const loadEquipments = async () => {
+  try {
+    const res = await equipmentApi.getEquipmentList({ page: 1, pageSize: 100 })
+    equipmentOptions.value = parseListData(res, { enableLog: false })
+  } catch {}
+}
+
 const openDialog = (row) => {
   if (saving.value) return
   editId.value = row?.id || null
-  Object.assign(form, emptyForm(), row || {})
+  Object.assign(
+    form,
+    emptyForm(),
+    row
+      ? {
+          ...row,
+          equipmentId: row.equipmentId ?? null,
+          isActive: row.isActive === undefined || row.isActive === null ? 1 : (Number(row.isActive) === 1 || row.isActive === true ? 1 : 0)
+        }
+      : {}
+  )
   dialogVisible.value = true
 }
 
@@ -238,7 +270,9 @@ const handleSave = async () => {
       code: form.code, name: form.name,
       line_code: form.lineCode, line_name: form.lineName,
       station_type: form.stationType, capacity: form.capacity,
-      equipment_id: form.equipmentId, sort_order: form.sortOrder,
+      equipment_id: form.equipmentId || null,
+      is_active: form.isActive,
+      sort_order: form.sortOrder,
       description: form.description
     }
     if (editId.value) {
@@ -272,9 +306,17 @@ const handleDelete = async (id) => {
   }
 }
 
+let initialized = false
 onMounted(() => {
+  initialized = true
   loadList()
   loadLines()
+  loadStatus()
+  loadEquipments()
+})
+onActivated(() => {
+  if (!initialized) return
+  loadList()
   loadStatus()
 })
 </script>

@@ -27,22 +27,24 @@ class NotificationController {
       const params = [userId];
 
       if (type) {
-        const types = type.split(',');
+        const types = (Array.isArray(type) ? type : String(type).split(','))
+          .map((item) => String(item).trim())
+          .filter(Boolean);
         if (types.length > 1) {
           whereConditions.push(`type IN (${types.map(() => '?').join(',')})`);
           params.push(...types);
-        } else {
+        } else if (types.length === 1) {
           whereConditions.push('type = ?');
-          params.push(type);
+          params.push(types[0]);
         }
       }
 
-      if (isRead !== undefined) {
+      if (isRead !== undefined && isRead !== '') {
         whereConditions.push('is_read = ?');
-        params.push(isRead === 'true' ? 1 : 0);
+        params.push(isRead === 'true' || isRead === true || isRead === '1' ? 1 : 0);
       }
 
-      if (priority !== undefined) {
+      if (priority !== undefined && priority !== '') {
         whereConditions.push('priority = ?');
         params.push(priority);
       }
@@ -324,7 +326,7 @@ class NotificationController {
       const { notifications } = req.body;
 
       if (!notifications || notifications.length === 0) {
-        return ResponseHandler.error(res, '通知列表不能为空');
+        return ResponseHandler.error(res, '通知列表不能为空', 'VALIDATION_ERROR', 400);
       }
       if (!Array.isArray(notifications) || notifications.length > 100) {
         return ResponseHandler.error(

@@ -440,7 +440,9 @@
 
       <!-- 主表格（无可见操作列） -->
       <div class="table-container">
+        <TableSkeleton v-if="loading && transactionList.length === 0" />
         <el-table
+          v-show="!(loading && transactionList.length === 0)"
           ref="transactionTableRef"
           :data="transactionList"
           stripe
@@ -1025,6 +1027,7 @@
 </template>
 <script setup>
 import TableInteractionHelp from '@/components/common/TableInteractionHelp.vue'
+import TableSkeleton from '@/components/common/TableSkeleton.vue'
 import BatchActionBar from '@/components/common/BatchActionBar.vue';
 import { useFinanceBatchSelection } from '@/views/finance/composables/useFinanceBatchSelection';
 import { createFinanceBatchActions } from '@/views/finance/composables/financeBatchActions';
@@ -1032,7 +1035,7 @@ import { PAGE_SIZE_OPTIONS } from '@/config/pagination';
 import { getThemeDefaultPageSize } from '@/utils/themePageSize';
 import { formatLocalDate, formatDisplayDate as formatDate } from '@/utils/format';
 import { parsePaginatedData, parseListData, parseDataObject, parseResponseData } from '@/utils/responseParser';
-import { ref, reactive, onMounted, nextTick, computed } from 'vue';
+import { ref, reactive, onMounted, onActivated, nextTick, computed } from 'vue';
 import { useListDetailNavigation } from '@/composables/useListDetailNavigation';
 import { ElMessage } from 'element-plus/es/components/message/index';
 import { ElMessageBox } from 'element-plus/es/components/message-box/index';
@@ -1230,9 +1233,12 @@ const getPaymentMethodDisplayText = (method) => {
     '-'
   );
 };
-// 加载交易列表
+// 加载交易列表（与统计并发请求，消除列表返回后再查统计的串行阻塞）
+let bankTransactionsRequestSeq = 0;
 const loadTransactions = async () => {
+  const requestSeq = ++bankTransactionsRequestSeq;
   loading.value = true;
+  const statsTask = loadTransactionsStats();
   try {
     const params = {
       page: currentPage.value,
@@ -1245,6 +1251,7 @@ const loadTransactions = async () => {
       params.endDate = searchForm.dateRange[1];
     }
     const response = await financeApi.bankTransactions.getList(params);
+    if (requestSeq !== bankTransactionsRequestSeq) return;
     // 使用统一的响应解析工具
     const { list, total: totalCount } = parsePaginatedData(response, { enableLog: false });
     // API 已 camel（toBankTransactionApi）
@@ -1296,30 +1303,32 @@ const loadTransactions = async () => {
         currentTransaction.value = refreshedCurrent;
       }
     }
-    // 加载交易统计
-    await loadTransactionsStats();
+    await statsTask;
   } catch (error) {
+    if (requestSeq !== bankTransactionsRequestSeq) return;
     console.error('加载交易列表失败:', error);
     ElMessage.error('加载交易列表失败');
     transactionList.value = [];
     total.value = 0;
-    // 如果加载交易失败，仍然尝试加载统计数据
-    try {
-      await loadTransactionsStats();
-    } catch (statsError) {
+    await statsTask.catch((statsError) => {
       console.error('加载统计数据失败:', statsError);
       resetTransactionStats();
-    }
+    });
   } finally {
-    loading.value = false;
+    if (requestSeq === bankTransactionsRequestSeq) {
+      loading.value = false;
+    }
   }
 };
 // 加载账户选项
 const loadAccountOptions = async () => {
   try {
-    const response = await financeApi.getBankAccounts();
-    // 使用统一的响应解析工具
-    accountOptions.value = parseListData(response, { enableLog: false });
+    const response = await financeApi.getBankAccounts({ pageSize: 200 });
+    const parsed = parsePaginatedData(response, { enableLog: false });
+    accountOptions.value = parsed.list.length ? parsed.list : parseListData(response, { enableLog: false });
+    if (parsed.total > accountOptions.value.length) {
+      ElMessage.warning(`银行账户数量超过 ${accountOptions.value.length} 个，部分账户未完整展示，请联系管理员检查`);
+    }
   } catch (error) {
     console.error('加载账户列表失败:', error);
     ElMessage.error('加载账户列表失败');
@@ -1375,6 +1384,7 @@ const resetTransactionStats = () => {
   transactionStats.netAmount = 0;
   transactionStats.avgAmount = 0;
 };
+let activatedOnce = false;
 onMounted(() => {
   if (route.query.accountId) {
     const parsedId = Number(route.query.accountId);
@@ -1385,6 +1395,14 @@ onMounted(() => {
   loadAccountOptions();
   loadTransferRequests();
   financeStore.loadSettings();
+  activatedOnce = true;
+});
+
+onActivated(() => {
+  if (activatedOnce) {
+    loadTransactions();
+    loadTransferRequests();
+  }
 });
 
 const loadTransferRequests = async () => {
@@ -2112,6 +2130,7 @@ const jumpToInvoice = (row) => {
 // 分页相关方法
 const handleSizeChange = (size) => {
   pageSize.value = size;
+  currentPage.value = 1;
   loadTransactions();
 };
 const handleCurrentChange = (page) => {

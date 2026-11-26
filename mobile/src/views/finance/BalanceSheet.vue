@@ -60,7 +60,7 @@
         <Empty v-if="!report.sections || report.sections.length === 0" description="暂无报表数据" />
       </template>
       <Empty v-else :description="errorMessage || '加载失败，请稍后重试'">
-        <Button type="primary" plain @click="loadReport">重新加载报表</Button>
+        <Button type="primary" plain @click="reloadReport">重新加载报表</Button>
       </Empty>
     </div>
 
@@ -76,13 +76,16 @@
 </template>
 
 <script setup>
-  import { ref, onMounted, onBeforeUnmount } from 'vue'
+  import { ref, onMounted, onBeforeUnmount, onActivated, onDeactivated } from 'vue'
   import { NavBar, Loading, Empty, Popup, DatePicker, Button } from 'vant'
   import { financeApi } from '@/api'
   import { extractApiData } from '@/utils/apiHelper'
+  import { getMutationRevision, runFreshRead } from '@/utils/apiReadCache'
   import { normalizeBalanceSheet } from '@/utils/financeReports'
   import { getApiErrorMessage } from '@/utils/errorHandler'
   import dayjs from 'dayjs'
+
+  defineOptions({ name: 'FinanceBalanceSheet' })
 
   const reportDate = ref(dayjs().format('YYYY-MM-DD'))
   const now = new Date()
@@ -128,6 +131,19 @@
     reportDate.value = `${y}-${m}-${d}`
     loadReport()
   }
+
+  const reloadReport = () => runFreshRead(() => loadReport())
+
+  let deactivatedAtRevision = null
+  onDeactivated(() => {
+    deactivatedAtRevision = getMutationRevision()
+  })
+  onActivated(() => {
+    if (deactivatedAtRevision !== null && deactivatedAtRevision !== getMutationRevision()) {
+      deactivatedAtRevision = null
+      void runFreshRead(() => loadReport())
+    }
+  })
 
   onMounted(loadReport)
   onBeforeUnmount(() => { requestSequence++ })

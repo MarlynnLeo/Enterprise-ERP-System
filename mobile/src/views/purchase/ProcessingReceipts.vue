@@ -26,22 +26,26 @@
 
   const pageConfig = computed(() => ({
     title: '委外入库',
-    searchPlaceholder: '搜索入库单号',
+    searchPlaceholder: '搜索入库单号或成品',
+    filterField: 'status',
+    filterParam: 'status',
     filterTabs: [
       { label: '全部', value: 'all' },
-      { label: '待入库', value: 'pending' },
-      { label: '已入库', value: 'received' }
+      { label: '待到货', value: 'pending' },
+      { label: '已到货', value: 'arrived' },
+      { label: '已确认', value: 'confirmed' },
+      { label: '已完成', value: 'completed' },
+      { label: '已取消', value: 'cancelled' }
     ],
     fields: {
       id: 'id',
       title: 'supplierName',
-      subtitle: 'receiptCode',
+      subtitle: 'receiptNo',
       icon: 'logistics',
       details: [
-        { label: '入库单号', field: 'receiptCode' },
-        { label: '加工单号', field: 'processingCode' },
-        { label: '物料名称', field: 'materialName' },
-        { label: '入库数量', field: 'quantity' },
+        { label: '入库单号', field: 'receiptNo' },
+        { label: '加工单号', field: 'processingNo' },
+        { label: '入库仓库', field: 'warehouseName' },
         { label: '入库日期', field: 'receiptDate', type: 'date' }
       ],
       tags: [
@@ -49,9 +53,11 @@
           field: 'status',
           type: 'status',
           map: {
-            pending: { text: '待入库', color: 'warning' },
-            received: { text: '已入库', color: 'success' },
-            rejected: { text: '已退回', color: 'danger' }
+            pending: { text: '待到货', color: 'warning' },
+            arrived: { text: '已到货', color: 'primary' },
+            confirmed: { text: '已确认', color: 'primary' },
+            completed: { text: '已完成', color: 'success' },
+            cancelled: { text: '已取消', color: 'default' }
           }
         }
       ]

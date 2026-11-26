@@ -22,6 +22,7 @@
 
   const pageConfig = computed(() => ({
     title: '维修记录',
+    showDataYear: false,
     searchPlaceholder: '搜索设备或维修单号',
 
     filterTabs: [

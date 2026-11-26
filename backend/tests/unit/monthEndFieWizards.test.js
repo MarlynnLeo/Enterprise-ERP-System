@@ -145,8 +145,6 @@ describe('Foreign-Invested Enterprise Month-End Wizards (FX Revaluation, VAT & E
         transaction_id INTEGER,
         period_id INTEGER,
         description TEXT,
-        total_debit NUMERIC DEFAULT 0,
-        total_credit NUMERIC DEFAULT 0,
         attachment_count INTEGER DEFAULT 0,
         status TEXT DEFAULT 'posted',
         is_posted INTEGER NOT NULL DEFAULT 1,

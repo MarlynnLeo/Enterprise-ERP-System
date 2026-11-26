@@ -119,6 +119,12 @@ const getReceipts = async (req, res) => {
       queryParams.push(`%${orderNo}%`);
     }
 
+    const keyword = String(req.query.keyword || req.query.search || '').trim();
+    if (keyword) {
+      whereClause += ' AND (r.receipt_no LIKE ? OR r.order_no LIKE ?)';
+      queryParams.push(`%${keyword}%`, `%${keyword}%`);
+    }
+
     if (supplierId) {
       whereClause += ' AND r.supplier_id = ?';
       queryParams.push(parseInt(supplierId, 10));
@@ -1096,14 +1102,10 @@ const createReceipt = async (req, res) => {
     ResponseHandler.success(
       res,
       {
-        success: true,
-        message: '采购入库单创建成功',
-        data: {
-          id: receiptId,
-          receiptNo,
-        },
+        id: receiptId,
+        receiptNo,
       },
-      '创建成功',
+      '采购入库单创建成功',
       201
     );
   } catch (error) {
@@ -1339,7 +1341,8 @@ const updateReceiptStatus = async (req, res) => {
     await client.beginTransaction();
 
     const { id } = req.params;
-    const { status, remarks = '' } = req.body;
+    const status = req.body?.status ?? req.body?.newStatus;
+    const remarks = req.body?.remarks ?? req.body?.remark ?? '';
     const requestId =
       req.headers['x-request-id'] || req.headers['x-correlation-id'] || req.id || null;
 

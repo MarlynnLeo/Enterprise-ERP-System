@@ -28,6 +28,7 @@ const CALENDAR_UPDATE_PERMISSIONS = ['production:calendar:update', 'production:t
 const TASK_READ_PERMISSIONS = [
   'production:tasks:view',
   'production:tasks',
+  'production:reports:create',
   'production:process:view',
   'inventory:outbound:view',
   'inventory:inbound:view',
@@ -43,6 +44,7 @@ const PROCESS_READ_PERMISSIONS = [
   'production:process:view',
   'production:process',
   'production:tasks:view',
+  'production:reports:create',
   'quality:inspections:view',
   'quality:inspections:create',
   'quality:process:view',
@@ -389,12 +391,12 @@ router.get(
 );
 router.get(
   '/reports/task/:taskId/stats',
-  requirePermission('production:reports:view'),
+  requirePermission(['production:reports:view', 'production:reports:create']),
   productionController.getTaskReportStats
 );
 router.get(
   '/reports/task/:taskId/processes',
-  requirePermission('production:reports:view'),
+  requirePermission(['production:reports:view', 'production:reports:create']),
   productionController.getTaskProcesses
 );
 router.post(

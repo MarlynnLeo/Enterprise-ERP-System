@@ -143,7 +143,7 @@
 <script setup>
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { getApiErrorMessage } from '@/utils/errorHandler'
-import { ref, reactive, onMounted, computed } from 'vue';
+import { ref, reactive, onMounted, onActivated, computed } from 'vue';
 import { ElMessage } from 'element-plus/es/components/message/index';
 import { Monitor, Goods } from '@element-plus/icons-vue';
 import { purchaseApi } from '@/api/purchase';
@@ -156,7 +156,6 @@ const dateRange = ref([]);
 const searchForm = reactive({
   materialCode: '',
   materialName: '',
-  supplierId: null,
   startDate: '',
   endDate: ''
 });
@@ -169,6 +168,7 @@ const pagination = reactive({
 
 // 计算当前页面的合计
 const currentTotalAmount = computed(() => {
+  if (historyList.value.some(item => item.totalAmount === '***')) return '***';
   if (historyList.value.some(item => item.totalAmount === null || item.totalAmount === undefined || item.totalAmount === '')) return null;
   return historyList.value.reduce((sum, item) => sum + parseFloat(item.totalAmount), 0);
 });
@@ -231,7 +231,15 @@ const handleCurrentChange = (val) => {
   fetchHistory();
 };
 
+let historyActivatedOnce = false;
 onMounted(() => {
+  fetchHistory();
+});
+onActivated(() => {
+  if (!historyActivatedOnce) {
+    historyActivatedOnce = true;
+    return;
+  }
   fetchHistory();
 });
 </script>

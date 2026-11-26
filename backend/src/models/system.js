@@ -335,9 +335,10 @@ const systemModel = {
       whereClause += ' AND (u.username LIKE ? OR u.real_name LIKE ? OR u.email LIKE ?)';
       params.push(`%${filters.keyword}%`, `%${filters.keyword}%`, `%${filters.keyword}%`);
     }
-    if (filters.departmentId) {
+    const departmentId = filters.department_id ?? filters.departmentId;
+    if (departmentId) {
       whereClause += ' AND u.department_id = ?';
-      params.push(filters.departmentId);
+      params.push(departmentId);
     }
     if (filters.status !== undefined && filters.status !== '') {
       whereClause += ' AND u.status = ?';
@@ -507,13 +508,14 @@ const systemModel = {
 
       // 插入用户基本信息
       const [result] = await connection.execute(
-        `INSERT INTO users (username, password, real_name, email, department_id, position, role, signature_code, status, force_password_change, password_changed_at, password_expires_at, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NOW(), NULL, NOW(), NOW())`,
+        `INSERT INTO users (username, password, real_name, email, phone, department_id, position, role, signature_code, status, force_password_change, password_changed_at, password_expires_at, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NOW(), NULL, NOW(), NOW())`,
         [
           username,
           hashedPassword,
           userData.name || userData.real_name, // 支持两种命名方式
           userData.email || null,
+          userData.phone || null,
           departmentId,
           userData.position || null,
           roleCode,

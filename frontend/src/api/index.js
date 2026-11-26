@@ -23,6 +23,8 @@ export * from './notification';
 export * from './nonconformingProductApi';
 export { default as nonconformingProductApi } from './nonconformingProductApi';
 export * from './production';
+export * from './productionAssist';
+export * from './assembly';
 export * from './print';
 export * from './purchase';
 export * from './quality';

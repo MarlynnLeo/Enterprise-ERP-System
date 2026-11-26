@@ -6,8 +6,10 @@
  */
 
 import { createRouter, createWebHistory } from 'vue-router'
+import { getActivePinia } from 'pinia'
 import { useAuthStore } from '../stores/auth'
 import { useThemeStore } from '../stores/theme'
+import { useUiPreferenceStore } from '../stores/uiPreferences'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import 'element-plus/es/components/message/style/css'
 import { runWhenIdle } from '@/utils/performanceMode'
@@ -58,7 +60,12 @@ const router = createRouter({
       meta: {
         requiresAuth: true,
         title: '生产流程可视化看板',
-        permission: 'production:data-view'
+        permission: [
+          'production:data-view',
+          'production:plans:view',
+          'production:tasks:view',
+          'production:process:view'
+        ]
       }
     },
     {
@@ -268,6 +275,14 @@ router.beforeEach(async (to) => {
         if (currentOwner !== themeOwner) return
         themeStore.loadThemeForUser(themeOwner).catch(() => {})
       }, 3000)
+    }
+    const activePinia = getActivePinia()
+    if (activePinia) {
+      const uiPrefStore = useUiPreferenceStore(activePinia)
+      const prefOwner = authStore.user?.id ? String(authStore.user.id) : null
+      if (prefOwner && (!uiPrefStore.loaded || uiPrefStore.loadedUserId !== prefOwner)) {
+        uiPrefStore.loadForUser().catch(() => {})
+      }
     }
   }
 

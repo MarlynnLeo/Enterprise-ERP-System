@@ -358,7 +358,7 @@ const handleRevoke = async () => {
             const errorData = error.response?.data
 
             // 处理需要强制确认的情况（生产中状态），与网页端一致
-            if (errorData?.code === 'NEED_CONFIRM' && errorData?.data?.needConfirm) {
+            if (errorData?.code === 'NEED_CONFIRM' && (errorData?.details?.needConfirm ?? errorData?.data?.needConfirm)) {
                 try {
                     await showConfirmDialog({
                         title: '需要确认',

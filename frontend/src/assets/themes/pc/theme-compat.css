@@ -1103,11 +1103,15 @@
 }
 
 /* ======================================================
-   el-dialog / el-drawer / el-popover — 暗色主题兜底
+   el-dialog / el-drawer / el-popover — 表面与文字色兜底
    ====================================================== */
-[data-theme] .el-dialog,
+[data-theme] .el-dialog {
+  background-color: var(--theme-dialog-bg, var(--color-bg-base));
+  color: var(--color-text-primary);
+}
+
 [data-theme] .el-drawer {
-  background-color: var(--color-bg-section);
+  background-color: var(--color-bg-base);
   color: var(--color-text-primary);
 }
 
@@ -1120,7 +1124,7 @@
 }
 
 [data-theme] .el-popover {
-  background: var(--color-bg-section);
+  background: var(--color-bg-base);
   border-color: var(--color-border-base);
   color: var(--color-text-primary);
 }
@@ -1133,10 +1137,10 @@
 }
 
 /* ======================================================
-   el-message-box — 暗色主题兜底
+   el-message-box — 表面与文字色兜底
    ====================================================== */
 [data-theme] .el-message-box {
-  background-color: var(--color-bg-section);
+  background-color: var(--color-bg-base);
   border-color: var(--color-border-base);
 }
 

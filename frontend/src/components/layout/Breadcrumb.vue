@@ -8,7 +8,11 @@
 -->
 <template>
   <el-breadcrumb class="breadcrumb">
-    <el-breadcrumb-item v-for="item in breadcrumbs" :key="item.path" :to="item.path">
+    <el-breadcrumb-item
+      v-for="item in breadcrumbs"
+      :key="item.path"
+      :to="item.navigable ? item.path : undefined"
+    >
       {{ item.title }}
     </el-breadcrumb-item>
   </el-breadcrumb>
@@ -16,11 +20,18 @@
 
 <script setup>
 import { computed } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 
 const route = useRoute()
+const router = useRouter()
 const { t } = useI18n()
+
+const isPathNavigable = (targetPath) => {
+  if (!targetPath) return false
+  const resolved = router.resolve(targetPath)
+  return Boolean(resolved?.matched?.length) && !resolved.matched.some((record) => record.name === 'NotFound')
+}
 
 const breadcrumbs = computed(() => {
   const pathArray = route.path.split('/').filter(Boolean)
@@ -31,7 +42,8 @@ const breadcrumbs = computed(() => {
   // 添加首页
   breadcrumbs.push({
     path: '/',
-    title: t('menu.dashboard')
+    title: t('menu.dashboard'),
+    navigable: true
   })
 
   // 构建面包屑
@@ -47,9 +59,11 @@ const breadcrumbs = computed(() => {
       ? route.meta.title
       : getTitleByPath(segment, prevSegment)
     if (title) {
+      const isLast = index === pathArray.length - 1
       breadcrumbs.push({
         path,
-        title
+        title,
+        navigable: !isLast && isPathNavigable(path)
       })
     }
     prevSegment = segment
@@ -374,6 +388,7 @@ const getTitleByPath = (path, prevPath = '') => {
     'attendance': t('menu.attendance'),
     'salary': t('menu.salary'),
     'performance': t('menu.performance'),
+    'skills': t('menu.employeeSkills') || '员工技能',
 
     // 系统管理
     'system': t('menu.system'),

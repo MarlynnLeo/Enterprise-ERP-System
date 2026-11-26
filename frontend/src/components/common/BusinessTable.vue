@@ -4,6 +4,18 @@
       <div class="journal-heading">
         <strong>{{ title }}</strong>
         <TableInteractionHelp :content="canOpen() ? '单击选择记录，双击查看详情；勾选可多选。' : '单击选择记录后操作；勾选可多选。'" />
+        <ElButton
+          v-if="canCustomizeColumns"
+          class="business-table__column-config-btn"
+          size="small"
+          text
+          :icon="Setting"
+          :disabled="tableBusy"
+          @click.stop="openColumnConfig"
+        >
+          列设置
+          <span v-if="hasCustomColumnConfig" class="business-table__config-dot" aria-hidden="true" />
+        </ElButton>
       </div>
       <div class="journal-actions business-table__toolbar-actions" role="toolbar" :aria-label="`${title}操作`" tabindex="0" @click.stop @dblclick.stop @keydown.stop>
         <ElButton
@@ -41,16 +53,10 @@
       </div>
     </div>
 
-    <div v-if="showInitialSkeleton" class="business-table__skeleton" role="status" aria-label="列表数据加载中">
-      <div v-for="rowIndex in 6" :key="rowIndex" class="business-table__skeleton-row">
-        <span class="business-table__skeleton-bar is-short"></span>
-        <span class="business-table__skeleton-bar is-medium"></span>
-        <span class="business-table__skeleton-bar is-wide"></span>
-        <span class="business-table__skeleton-bar is-short"></span>
-      </div>
-    </div>
+    <TableSkeleton v-if="showInitialSkeleton" />
 
     <ElTable
+      :key="tableLayoutKey"
       v-show="!showInitialSkeleton"
       ref="tableRef"
       v-bind="tableAttrs()"
@@ -70,20 +76,44 @@
         <slot :name="slotName" v-bind="scope || {}" />
       </template>
     </ElTable>
+
+    <ViewLayoutConfigDialog
+      v-if="customizable && columnConfigVisible"
+      v-model="columnConfigVisible"
+      :title="`${title} - 列显示与排序`"
+      :scope-key="resolvedScopeKey"
+      :sections="columnConfigSections"
+      :saving="columnConfigSaving"
+      @save="handleSaveColumnConfig"
+      @reset="handleResetColumnConfig"
+    />
   </div>
 </template>
 
 <script setup>
-import { computed, getCurrentInstance, h, nextTick, shallowRef, unref, useAttrs, useSlots, watch } from 'vue'
+import { computed, defineAsyncComponent, getCurrentInstance, h, nextTick, ref, shallowRef, unref, useAttrs, useSlots, watch } from 'vue'
 import { ElButton } from 'element-plus/es/components/button/index'
+import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElTable, ElTableColumn } from 'element-plus/es/components/table/index'
 import 'element-plus/es/components/button/style/css'
+import 'element-plus/es/components/message/style/css'
 import 'element-plus/es/components/table/style/css'
-import { View } from '@element-plus/icons-vue'
+import { Setting, View } from '@element-plus/icons-vue'
 import { isOperationRowClick } from '@/utils/tableRowView'
 import { useJournalTableFit } from '@/plugins/journalTableFit'
+import { getSafeUiPreferenceAccess } from '@/stores/uiPreferences'
+import {
+  applyTableColumnPreferences,
+  buildScopeKey,
+  extractTableColumnsMeta
+} from '@/utils/uiLayoutCustomizer'
 import BatchActionBar from '@/components/common/BatchActionBar.vue'
 import TableInteractionHelp from '@/components/common/TableInteractionHelp.vue'
+import TableSkeleton from '@/components/common/TableSkeleton.vue'
+
+const ViewLayoutConfigDialog = defineAsyncComponent(() =>
+  import('@/components/common/ViewLayoutConfigDialog.vue')
+)
 
 defineOptions({ inheritAttrs: false })
 
@@ -96,7 +126,9 @@ const props = defineProps({
   labelKey: { type: [String, Function], default: '' },
   batchActions: { type: Array, default: () => [] },
   batchRefresh: { type: Function, default: undefined },
-  batchLoading: { type: Boolean, default: false }
+  batchLoading: { type: Boolean, default: false },
+  preferenceKey: { type: String, default: '' },
+  customizable: { type: Boolean, default: true }
 })
 
 const emit = defineEmits(['row-open', 'selection-change', 'batch-complete'])
@@ -190,10 +222,98 @@ const hasSelectionColumn = nodes => nodes.some(node => {
   return Array.isArray(node?.children) && hasSelectionColumn(node.children)
 })
 
+const preferenceStore = getSafeUiPreferenceAccess()
+const routePath = computed(() => {
+  const gp = instance?.appContext?.config?.globalProperties
+  if (gp && Object.hasOwn(gp, '$route')) {
+    return instance.proxy?.$route?.path || '/global'
+  }
+  return typeof window !== 'undefined' ? window.location.pathname : '/global'
+})
+const resolvedScopeKey = computed(() =>
+  buildScopeKey({
+    routePath: routePath.value,
+    kind: 'table',
+    title: props.title,
+    preferenceKey: props.preferenceKey
+  })
+)
+const activePreferenceConfig = computed(() =>
+  props.customizable ? preferenceStore.getScopeConfig(resolvedScopeKey.value) : null
+)
+const hasCustomColumnConfig = computed(() =>
+  Boolean(activePreferenceConfig.value?.sections?.columns?.length)
+)
+const tableLayoutKey = computed(() => {
+  const cols = activePreferenceConfig.value?.sections?.columns
+  if (!Array.isArray(cols) || cols.length === 0) return 'default'
+  return cols.map((col) => `${col.key}:${col.visible ? 1 : 0}:${col.order}`).join('|')
+})
+
+const canCustomizeColumns = computed(() => {
+  if (!props.customizable) return false
+  const rawColumns = slots.default?.() || []
+  return extractTableColumnsMeta(rawColumns).customizable.length >= 2
+})
+
+const columnConfigVisible = ref(false)
+const columnConfigSaving = ref(false)
+const columnConfigSections = ref([])
+
+const openColumnConfig = () => {
+  const rawColumns = slots.default?.() || []
+  const applied = applyTableColumnPreferences(rawColumns, activePreferenceConfig.value?.sections?.columns)
+  columnConfigSections.value = [
+    {
+      id: 'columns',
+      title: '列表显示列',
+      items: applied.meta.map((item) => ({
+        key: item.key,
+        label: item.label,
+        required: Boolean(item.required),
+        visible: item.visible === undefined ? true : Boolean(item.visible)
+      }))
+    }
+  ]
+  columnConfigVisible.value = true
+}
+
+const handleSaveColumnConfig = async ({ scopeKey, config }) => {
+  columnConfigSaving.value = true
+  try {
+    await preferenceStore.saveScopeConfig(scopeKey, config)
+    columnConfigVisible.value = false
+    ElMessage.success('表格列配置已保存')
+  } catch (error) {
+    ElMessage.warning(error?.response?.data?.message || '云端同步失败，已在当前浏览器缓存生效')
+    columnConfigVisible.value = false
+  } finally {
+    columnConfigSaving.value = false
+  }
+}
+
+const handleResetColumnConfig = async ({ scopeKey }) => {
+  columnConfigSaving.value = true
+  try {
+    await preferenceStore.resetScopeConfig(scopeKey)
+    columnConfigVisible.value = false
+    ElMessage.success('已恢复默认列顺序')
+  } catch (error) {
+    ElMessage.warning(error?.response?.data?.message || '云端重置失败，已恢复本地默认')
+    columnConfigVisible.value = false
+  } finally {
+    columnConfigSaving.value = false
+  }
+}
+
 // Read the page's column slot once per render. Explicit selection columns keep
 // their permission/status guards; lists without one receive the same control.
 const TableColumns = () => {
-  const columns = slots.default?.() || []
+  const rawColumns = slots.default?.() || []
+  const sectionConfig = props.customizable ? activePreferenceConfig.value?.sections?.columns : null
+  const { vnodes: columns } = props.customizable
+    ? applyTableColumnPreferences(rawColumns, sectionConfig)
+    : { vnodes: rawColumns }
   return hasSelectionColumn(columns) ? columns : [
     h(ElTableColumn, { type: 'selection', width: 45, fixed: 'left', selectable: () => !tableBusy.value }),
     ...columns
@@ -466,21 +586,19 @@ defineExpose(publicApi)
   white-space: nowrap;
 }
 
-.business-table__skeleton {
-  padding: 12px 0;
+.business-table__column-config-btn {
+  position: relative;
+  margin-left: 4px;
+  font-size: 12px;
 }
 
-.business-table__skeleton-row {
-  display: grid;
-  grid-template-columns: 1fr 1.6fr 2.4fr 1fr;
-  gap: 12px;
-  padding: 10px 8px;
-  border-bottom: 1px solid var(--color-border-lighter, rgba(148, 163, 184, 0.2));
-}
-
-.business-table__skeleton-bar {
-  height: 14px;
-  border-radius: 4px;
-  background: var(--color-fill-light, rgba(148, 163, 184, 0.16));
+.business-table__config-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 4px;
+  border-radius: 50%;
+  background: var(--color-primary);
+  vertical-align: middle;
 }
 </style>

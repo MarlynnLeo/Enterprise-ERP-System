@@ -173,6 +173,7 @@ import { handleTableRowView } from '@/utils/tableRowView';
 import { formatDate } from '@/utils/helpers/dateUtils';
 
 import { ref, nextTick, onMounted, onBeforeUnmount, reactive, watch } from 'vue';
+import { usePageRequestScope } from '@/composables/usePageRequestScope';
 import { useRouter } from 'vue-router';
 import Chart from '@/utils/chartCore';
 import { ElMessage } from 'element-plus/es/components/message/index';
@@ -278,6 +279,14 @@ onBeforeUnmount(() => {
     defectTypeChartInstance.destroy();
     defectTypeChartInstance = null;
   }
+});
+
+usePageRequestScope({
+  onResume: () => {
+    void loadStatistics();
+    void initPassRateChart();
+    void initDefectTypeChart();
+  },
 });
 
 onMounted(() => {

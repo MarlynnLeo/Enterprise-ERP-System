@@ -215,7 +215,9 @@
 
       <!-- 主表格（无可见操作列） -->
       <div class="table-container">
+        <TableSkeleton v-if="loading && tableData.length === 0" />
         <el-table
+          v-show="!(loading && tableData.length === 0)"
           ref="taxInvoiceTableRef"
           :data="tableData"
           v-loading="loading"
@@ -460,7 +462,7 @@
             v-model="createForm.partyId"
             filterable
             remote
-            :remote-method="searchPartyOptions"
+            :remote-method="handlePartyRemoteSearch"
             :loading="partyLoading"
             placeholder="请选择真实供应商或客户"
             class="w-full"
@@ -625,6 +627,7 @@
 <script setup>
 import BatchActionBar from '@/components/common/BatchActionBar.vue'
 import TableInteractionHelp from '@/components/common/TableInteractionHelp.vue'
+import TableSkeleton from '@/components/common/TableSkeleton.vue'
 import { useFinanceBatchSelection } from '@/views/finance/composables/useFinanceBatchSelection'
 import { createFinanceBatchActions } from '@/views/finance/composables/financeBatchActions'
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
@@ -772,6 +775,13 @@ const createRules = {
 const partyOptions = ref([]);
 const partyLoading = ref(false);
 let partySearchSequence = 0;
+let partySearchTimer = null;
+const handlePartyRemoteSearch = (keyword = '') => {
+  clearTimeout(partySearchTimer);
+  partySearchTimer = setTimeout(() => {
+    void searchPartyOptions(keyword);
+  }, 250);
+};
 const searchPartyOptions = async (keyword = '') => {
   const sequence = ++partySearchSequence;
   const invoiceType = createForm.invoiceType;
@@ -882,8 +892,9 @@ const canChangeDocumentLink = (row) => {
 
 // 加载数据
 const loadData = async () => {
-  await financeStore.loadSettings(); // 确保税率配置已加载
   loading.value = true;
+  // 配置与主列表并行拉取，避免 settings/options 串行阻塞首屏 Loading 与表格渲染
+  void financeStore.loadSettings();
 
   try {
     const params = {
@@ -1231,7 +1242,7 @@ const debounceSearchDocuments = () => {
   availableDocuments.value = [];
   searchTimer = setTimeout(() => searchAvailableDocuments(), 300);
 };
-onBeforeUnmount(() => { clearTimeout(searchTimer); documentSearchSequence += 1; partySearchSequence += 1; });
+onBeforeUnmount(() => { clearTimeout(searchTimer); clearTimeout(partySearchTimer); documentSearchSequence += 1; partySearchSequence += 1; });
 
 // 搜索可关联单据
 const searchAvailableDocuments = async () => {

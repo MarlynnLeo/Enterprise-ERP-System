@@ -1,10 +1,7 @@
 <template>
   <div class="module-container" :class="[moduleName ? `${moduleName}-container` : '', padding ? 'with-padding' : '']">
-    <router-view v-slot="{ Component }">
-      <keep-alive :max="8">
-        <component :is="Component" />
-      </keep-alive>
-    </router-view>
+    <!-- 路由页签缓存统一由 LayoutContent.vue 外层 KeepAlive 按年份与页签关闭策略托管，避免双层嵌套缓存 -->
+    <router-view />
   </div>
 </template>
 

@@ -276,7 +276,7 @@ import BatchActionBar from '@/components/common/BatchActionBar.vue'
 import { useFinanceBatchSelection } from '@/views/finance/composables/useFinanceBatchSelection'
 import { createFinanceBatchActions } from '@/views/finance/composables/financeBatchActions'
 import { getApiErrorMessage } from '@/utils/errorHandler'
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onActivated } from 'vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { Plus, Edit, Delete, Refresh } from '@element-plus/icons-vue'
@@ -373,19 +373,23 @@ const getDriverTypeLabel = (type) => {
 }
 
 // 加载作业列表
+let activitiesRequestSeq = 0
 const loadActivities = async () => {
+  const requestSeq = ++activitiesRequestSeq
   loading.value = true
   try {
     const res = await financeApi.cost.getActivities()
+    if (requestSeq !== activitiesRequestSeq) return
     activityList.value = parseResponseData(res, [])
     if (selectedActivity.value) {
       selectedActivity.value = activityList.value.find(a => a.id === selectedActivity.value.id) || null
     }
   } catch (error) {
+    if (requestSeq !== activitiesRequestSeq) return
     console.error('加载作业列表失败:', error)
     ElMessage.error('加载作业列表失败')
   } finally {
-    loading.value = false
+    if (requestSeq === activitiesRequestSeq) loading.value = false
   }
 }
 
@@ -484,7 +488,15 @@ const submitForm = async () => {
 }
 
 // 初始化
+let activatedOnce = false
 onMounted(() => {
+  loadActivities()
+  loadSummary()
+  activatedOnce = true
+})
+
+onActivated(() => {
+  if (!activatedOnce) return
   loadActivities()
   loadSummary()
 })

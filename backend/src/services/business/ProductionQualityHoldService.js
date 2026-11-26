@@ -167,7 +167,7 @@ async function releasedThroughRework(connection, inspections) {
 /** Caller must hold the task row lock before locking its quality evidence. */
 async function getTaskQualityReleaseState(connection, task) {
   const [rawInspections] = await connection.query(
-    `SELECT id, inspection_no, inspection_type, status, first_article_result, production_can_continue,
+    `SELECT id, inspection_no, inspection_type, status, result, first_article_result, production_can_continue,
             inspector_id, actual_date, note, quantity, unqualified_quantity
        FROM quality_inspections
       WHERE (inspection_type = 'first_article' OR inspection_type = 'process')
@@ -190,6 +190,11 @@ async function getReleasedTaskFirstArticleIds(connection, taskId) {
     }
   }
   return firstArticleReleased;
+}
+
+async function getReleasedTaskQualityIds(connection, taskId) {
+  const { releasedIds } = await getTaskQualityReleaseState(connection, { id: taskId });
+  return releasedIds;
 }
 
 async function assertTaskQualityReleased(connection, task) {
@@ -250,4 +255,9 @@ async function assertTaskQualityReleased(connection, task) {
   }
 }
 
-module.exports = { assertTaskQualityReleased, getReleasedTaskFirstArticleIds };
+module.exports = {
+  assertTaskQualityReleased,
+  getReleasedTaskFirstArticleIds,
+  getReleasedTaskQualityIds,
+  isProcessHeld,
+};

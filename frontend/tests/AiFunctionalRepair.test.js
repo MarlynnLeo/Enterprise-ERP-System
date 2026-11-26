@@ -70,6 +70,7 @@ vi.mock('@/api/common', () => ({
 }));
 vi.mock('@/api/bom', () => ({ bomApi: {} }));
 vi.mock('@/utils/optionLoaders', () => ({
+  fetchAllOptionPages: vi.fn(async (req, params = {}) => (await req?.({ page: 1, pageSize: 100, ...params }))?.data?.list || []),
   loadLocationOptions: vi.fn(async () => []),
   loadUserListOptions: vi.fn(async () => []),
 }));

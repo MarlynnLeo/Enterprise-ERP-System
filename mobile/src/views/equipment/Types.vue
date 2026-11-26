@@ -86,6 +86,7 @@
 
   const pageConfig = computed(() => ({
     title: '设备类别',
+    showDataYear: false,
     searchPlaceholder: '搜索类别名称或编码',
 
     filterTabs: [

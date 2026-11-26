@@ -33,6 +33,7 @@ const InventoryCreateRequestService = require('../../../../services/business/Inv
 const DataScopeService = require('../../../../services/DataScopeService');
 const BusinessError = require('../../../../utils/BusinessError');
 const { assertShopFloorOutbound } = require('../../../../authorization/shopFloorMaterialRequest');
+const { currentDateString, toLocalDateString } = require('../../../../utils/dateUtils');
 
 // Each source contributes only its latest movement. Pending or rejected
 // supplements keep the whole outbound from being reported as fully approved.
@@ -100,6 +101,8 @@ END`;
 const getOutboundStatusSql = (query) =>
   query.statusMode === 'business' ? 'o.status' : OUTBOUND_DISPLAY_STATUS_SQL;
 
+const VALID_FINANCE_STATUSES = new Set(['pending', 'approved', 'rejected', 'reversed']);
+
 const buildOutboundFilters = (query) => {
   const {
     search = '',
@@ -108,6 +111,7 @@ const buildOutboundFilters = (query) => {
     locationId = '',
     outboundType = '',
     status = '',
+    financeStatus = '',
     productionPlanId = '',
     productionGroupId = '',
     production_plan_id = productionPlanId,
@@ -159,6 +163,12 @@ const buildOutboundFilters = (query) => {
     whereClause += ` AND (${getOutboundStatusSql(query)}) = ?`;
     params.push(status);
   }
+  const normalizedFinanceStatus = String(financeStatus || '').trim();
+  const hasFinanceStatusFilter = VALID_FINANCE_STATUSES.has(normalizedFinanceStatus);
+  if (hasFinanceStatusFilter) {
+    whereClause += " AND o.status IN ('completed', 'partial_completed') AND outbound_posting.finance_status = ?";
+    params.push(normalizedFinanceStatus);
+  }
   if (production_plan_id) {
     whereClause += ' AND o.reference_id = ? AND o.reference_type = "production_plan"';
     params.push(production_plan_id);
@@ -175,7 +185,12 @@ const buildOutboundFilters = (query) => {
     whereClause += ' AND o.outbound_date <= ?';
     params.push(endDate);
   }
-  return { whereClause, params, requiresProductionJoin: Boolean(production_group_id) };
+  return {
+    whereClause,
+    params,
+    requiresProductionJoin: Boolean(production_group_id),
+    requiresFinanceJoin: hasFinanceStatusFilter,
+  };
 };
 
 const getOutboundList = async (req, res) => {
@@ -203,7 +218,9 @@ const getOutboundList = async (req, res) => {
            LEFT JOIN materials p ON pt.product_id = p.id`
       : '';
     const financeFilterJoin =
-      req.query.status && req.query.statusMode !== 'business' ? OUTBOUND_FINANCE_STATUS_JOIN : '';
+      filters.requiresFinanceJoin || (req.query.status && req.query.statusMode !== 'business')
+        ? OUTBOUND_FINANCE_STATUS_JOIN
+        : '';
     const pageQuery = appendPaginationSQL(
       `SELECT o.* FROM inventory_outbound o
        ${financeFilterJoin}
@@ -288,7 +305,7 @@ const getOutboundList = async (req, res) => {
     const statsQuery = `
       SELECT ${statusSql} as status, COUNT(DISTINCT o.id) as count
       FROM inventory_outbound o
-      ${req.query.statusMode === 'business' ? '' : OUTBOUND_FINANCE_STATUS_JOIN}
+      ${req.query.statusMode === 'business' && !filters.requiresFinanceJoin ? '' : OUTBOUND_FINANCE_STATUS_JOIN}
       ${productionFilterJoin}
       ${scopeClause.join}
       ${whereClause}
@@ -780,7 +797,7 @@ const updateOutbound = async (req, res) => {
     }
 
     // 格式化日期
-    const formattedDate = new Date(outbound_date).toISOString().split('T')[0];
+    const formattedDate = outbound_date ? toLocalDateString(outbound_date) : currentDateString();
 
     // 更新出库单主表（不触发扣库）
     await connection.execute(
@@ -934,8 +951,9 @@ const _createOutbound = async (outboundData, { connection: externalConnection } 
     }
 
     // ===== 年度结存校验 =====
-    const outboundDateForCheck =
-      outboundData.outboundDate || new Date().toISOString().split('T')[0];
+    const outboundDateForCheck = outboundData.outboundDate
+      ? toLocalDateString(outboundData.outboundDate)
+      : currentDateString();
     const PeriodValidationService = require('../../../../services/business/PeriodValidationService');
     const inventoryCheck = await PeriodValidationService.validateInventoryTransaction(
       outboundDateForCheck,
@@ -968,7 +986,9 @@ const _createOutbound = async (outboundData, { connection: externalConnection } 
     const status = requestedStatus;
 
     // 检查outboundDate是否存在，如果不存在则使用当前日期
-    const outboundDate = outboundData.outboundDate || new Date().toISOString().split('T')[0];
+    const outboundDate = outboundData.outboundDate
+      ? toLocalDateString(outboundData.outboundDate)
+      : currentDateString();
 
     // 确保remark不是undefined，如果是undefined则设为null
     const remark = outboundData.remark !== undefined ? outboundData.remark : null;

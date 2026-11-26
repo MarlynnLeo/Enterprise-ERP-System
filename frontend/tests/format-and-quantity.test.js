@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from 'vitest';
-import { formatAmount, formatDate, formatDisplayDate, formatNumber, maskBankAccount } from '@/utils/format';
+import { formatAmount, formatDate, formatDisplayDate, formatNumber, formatNumberRaw, maskBankAccount } from '@/utils/format';
 import { formatCurrency } from '@/utils/helpers/formatters';
 import { formatDate as formatHelperDate, getTimeRange } from '@/utils/helpers/dateUtils';
 import {
@@ -11,6 +11,9 @@ import {
 describe('financial and quantity formatting', () => {
   test('formats monetary values without losing precision and preserves masked price ***', () => {
     expect(formatAmount('1234567.8')).toBe('1,234,567.80');
+    expect(formatNumberRaw('1234.5')).toBe('1,234.50');
+    expect(formatNumber('12345.67')).toBe('1.23万');
+    expect(formatNumber('370.5')).toBe('370.50');
     expect(formatAmount(null)).toBe('-');
     expect(formatAmount('***')).toBe('***');
     expect(formatNumber('***')).toBe('***');

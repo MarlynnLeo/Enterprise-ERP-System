@@ -12,7 +12,7 @@
       @click.stop="openAction(action)"
     >
       {{ action.label.startsWith('批量') ? action.label : `批量${action.label}` }}
-      <span v-if="eligibleCount(action) !== rows.length">（{{ eligibleCount(action) }}/{{ rows.length }}）</span>
+      <span v-if="eligibleCount(action) !== actionTotalCount(action)">（{{ eligibleCount(action) }}/{{ actionTotalCount(action) }}）</span>
     </ElButton>
     <ElButton v-if="unavailableActions.length" size="small" text :disabled="loading || busy || initializing" @click.stop="reasonsVisible = true">不可用原因（{{ unavailableActions.length }}）</ElButton>
     <slot :rows="rows" :busy="busy" />
@@ -139,13 +139,24 @@ const isPermitted = action => {
   return Boolean(authStore?.permissionsLoaded && permissions.some(permission => authStore.hasPermission(permission)))
 }
 const permittedActions = computed(() => props.actions.filter(isPermitted))
-const eligibleCount = action => props.rows.filter(row => !action.canRun || action.canRun(row)).length
+const uniqueRowsFor = action => {
+  if (!action?.getKey) return props.rows
+  const seen = new Set()
+  return props.rows.filter((row, index) => {
+    const key = String(action.getKey(row, index))
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+}
+const actionTotalCount = action => uniqueRowsFor(action).length
+const eligibleCount = action => uniqueRowsFor(action).filter(row => !action.canRun || action.canRun(row)).length
 const unavailableActions = computed(() => props.rows.length ? permittedActions.value
   .filter(action => !eligibleCount(action))
   .map(action => ({
     key: action.key || action.label,
     label: action.label,
-    reason: [...new Set(props.rows.map(row => action.skipReason?.(row) || '所选记录的当前状态不允许此操作'))].join('；')
+    reason: [...new Set(uniqueRowsFor(action).map(row => action.skipReason?.(row) || '所选记录的当前状态不允许此操作'))].join('；')
   })) : [])
 const validationMessage = computed(() => {
   const action = currentAction.value

@@ -25,9 +25,10 @@
   import { useRouter } from 'vue-router'
   import UniversalListPage from '@/components/common/UniversalListPage.vue'
   import { financeApi } from '@/api'
-  import { extractApiList, filterByKeyword, toPagedResponse } from '@/utils/apiHelper'
   import AccountFormPopup from './AccountFormPopup.vue'
   import { useAuthStore } from '@/stores/auth'
+
+  defineOptions({ name: 'FinanceAccounts' })
 
   const router = useRouter()
 
@@ -41,6 +42,7 @@
   // 页面配置
   const pageConfig = computed(() => ({
     title: '会计科目',
+    showDataYear: false,
     searchPlaceholder: '搜索科目代码或名称',
 
     // 筛选标签
@@ -99,16 +101,10 @@
     ]
   }))
 
-  // 加载科目数据
+  // 加载科目数据（搜索统一走服务端 keyword + SQL 分页，避免全量拉取科目表）
   const loadAccounts = async (params) => {
-    // The account endpoint accepts separate name/code filters. Fetch the chart once
-    // for an OR search so a code or a name matches consistently across pages.
     const { search, status, ...query } = params
-    if (search?.trim()) {
-      const accounts = extractApiList(await financeApi.getAccounts())
-      const matched = filterByKeyword(accounts, search, ['accountCode', 'accountName'])
-      return toPagedResponse(status && status !== 'all' ? matched.filter(item => item.accountType === status) : matched)
-    }
+    if (search?.trim()) query.keyword = search.trim()
     if (status && status !== 'all') query.accountType = status
     return financeApi.getAccounts(query)
   }

@@ -175,7 +175,7 @@
         <el-row :gutter="20">
           <el-col :span="12">
             <el-form-item label="设备编号" prop="code">
-              <el-input v-model="form.code" placeholder="请输入设备编号"></el-input>
+              <el-input v-model="form.code" :disabled="isEdit" placeholder="请输入设备编号"></el-input>
             </el-form-item>
           </el-col>
           <el-col :span="12">
@@ -204,6 +204,7 @@
               <el-date-picker
                 v-model="form.purchaseDate"
                 type="date"
+                value-format="YYYY-MM-DD"
                 placeholder="选择购买日期"
                 class="w-full"
               ></el-date-picker>
@@ -214,6 +215,7 @@
               <el-date-picker
                 v-model="form.inspectionDate"
                 type="date"
+                value-format="YYYY-MM-DD"
                 placeholder="选择检验日期"
                 class="w-full"
               ></el-date-picker>
@@ -227,6 +229,7 @@
               <el-date-picker
                 v-model="form.nextInspectionDate"
                 type="date"
+                value-format="YYYY-MM-DD"
                 placeholder="选择下次检验日期"
                 class="w-full"
               ></el-date-picker>
@@ -469,7 +472,6 @@ import { formatLocalDate } from '@/utils/format';
 import { formatDate } from '@/utils/helpers/dateUtils'
 import { ref, reactive, onMounted, onDeactivated, onBeforeUnmount, computed, watch } from 'vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
-import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { equipmentApi } from '@/api'
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import { Plus, Download, Upload, Edit, Delete } from '@element-plus/icons-vue'
@@ -484,7 +486,13 @@ const canDelete = computed(() => authStore.hasPermission('production:equipment:d
 
 // 数据加载状态
 const loading = ref(false)
-const equipmentListRequests = usePageRequestScope({ onLeave: () => { loading.value = false } })
+const equipmentListRequests = usePageRequestScope({
+  onLeave: () => { loading.value = false },
+  onResume: () => {
+    fetchEquipmentList()
+    fetchEquipmentStats()
+  }
+})
 const mutationBusy = ref(false)
 
 // 表格数据
@@ -714,37 +722,27 @@ const viewEquipment = async (row) => {
   }
 }
 
-// 删除设备
-const deleteEquipment = (row) => {
-  if (mutationBusy.value) return
-  ElMessageBox.confirm(
-    `确定要删除设备 "${row.name}" 吗？`,
-    '删除确认',
-    {
-      confirmButtonText: '确定',
-      cancelButtonText: '取消',
-      type: 'warning'
-    }
-  ).then(async () => {
-    if (mutationBusy.value) return
-    mutationBusy.value = true
-    try {
-      await equipmentApi.deleteEquipment(row.id)
-      ElMessage.success('设备删除成功')
-      if (viewDialogVisible.value && String(currentEquipment.value.id) === String(row.id)) viewDialogVisible.value = false
-      fetchEquipmentList()
-      fetchEquipmentStats()
-    } catch (error) {
-      console.error('删除设备失败', error)
-      ElMessage.error('删除设备失败')
-    } finally {
-      mutationBusy.value = false
-    }
-  }).catch(() => {})
+// 删除设备（由表格 el-popconfirm 完成确认后直接执行）
+const deleteEquipment = async (row) => {
+  if (mutationBusy.value || !canDelete.value) return
+  mutationBusy.value = true
+  try {
+    await equipmentApi.deleteEquipment(row.id)
+    ElMessage.success('设备删除成功')
+    if (viewDialogVisible.value && String(currentEquipment.value.id) === String(row.id)) viewDialogVisible.value = false
+    fetchEquipmentList()
+    fetchEquipmentStats()
+  } catch (error) {
+    console.error('删除设备失败', error)
+    ElMessage.error(getApiErrorMessage(error, '删除设备失败'))
+  } finally {
+    mutationBusy.value = false
+  }
 }
 
 // 分页相关
 const handleSizeChange = (size) => {
+  currentPage.value = 1
   pageSize.value = size
   fetchEquipmentList()
 }
@@ -829,11 +827,21 @@ const parseExcelFile = async (file) => {
         const worksheet = workbook.worksheets[0]
 
         // 读取数据为数组格式
+        const extractExcelCellValue = (raw) => {
+          if (raw === null || raw === undefined) return ''
+          if (raw instanceof Date) return raw
+          if (typeof raw === 'object') {
+            if (Array.isArray(raw.richText)) return raw.richText.map(part => part?.text || '').join('')
+            if (raw.result !== undefined) return extractExcelCellValue(raw.result)
+            if (raw.text !== undefined) return raw.text
+          }
+          return raw
+        }
         const jsonData = []
         worksheet.eachRow((row) => {
           const rowData = []
           row.eachCell((cell, colNumber) => {
-            rowData[colNumber - 1] = cell.value
+            rowData[colNumber - 1] = extractExcelCellValue(cell.value)
           })
           jsonData.push(rowData)
         })
@@ -910,13 +918,20 @@ const parseExcelFile = async (file) => {
 }
 
 const formatExcelDate = (excelDate) => {
-  if (typeof excelDate === 'number') {
-    // Excel日期转换
-    const date = new Date((excelDate - 25569) * 86400 * 1000)
-    return formatLocalDate(date)
+  if (excelDate instanceof Date && !isNaN(excelDate.getTime())) {
+    return formatLocalDate(excelDate)
+  } else if (typeof excelDate === 'number' && Number.isFinite(excelDate)) {
+    // Excel日期序列号转换（按本地日期解读，避免 UTC 偏移）
+    const utcMillis = (excelDate - 25569) * 86400 * 1000
+    const utcDate = new Date(utcMillis)
+    if (!isNaN(utcDate.getTime())) {
+      return `${utcDate.getUTCFullYear()}-${String(utcDate.getUTCMonth() + 1).padStart(2, '0')}-${String(utcDate.getUTCDate()).padStart(2, '0')}`
+    }
   } else if (typeof excelDate === 'string') {
-    // 尝试解析字符串日期
-    const date = new Date(excelDate)
+    const trimmed = excelDate.trim()
+    if (!trimmed) return ''
+    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed
+    const date = new Date(trimmed)
     if (!isNaN(date.getTime())) {
       return formatLocalDate(date)
     }
@@ -945,7 +960,7 @@ const executeImport = async () => {
   importing.value = true
 
   try {
-    const res = await equipmentApi.importEquipment(importPreview.value)
+    const res = await equipmentApi.importEquipment({ equipments: importPreview.value })
     // axios 拦截器已解包
     const result = res.data || res
     Object.assign(importResult, result)
@@ -976,18 +991,18 @@ const downloadTemplate = async () => {
     const workbook = new ExcelJS.Workbook()
     const worksheet = workbook.addWorksheet('设备导入模板')
 
-    // 设置列
+    // 设置列（key 与示例行 camelCase 字段严格对齐）
     worksheet.columns = [
       { header: '设备编号', key: 'code', width: 15 },
       { header: '设备名称', key: 'name', width: 20 },
       { header: '型号', key: 'model', width: 15 },
       { header: '制造商', key: 'manufacturer', width: 15 },
-      { header: '采购日期', key: 'purchase_date', width: 12 },
-      { header: '检验日期', key: 'inspection_date', width: 12 },
-      { header: '下次检验日期', key: 'next_inspection_date', width: 15 },
+      { header: '采购日期', key: 'purchaseDate', width: 12 },
+      { header: '检验日期', key: 'inspectionDate', width: 12 },
+      { header: '下次检验日期', key: 'nextInspectionDate', width: 15 },
       { header: '位置', key: 'location', width: 15 },
       { header: '状态', key: 'status', width: 10 },
-      { header: '责任人', key: 'responsible_person', width: 12 },
+      { header: '责任人', key: 'responsiblePerson', width: 12 },
       { header: '规格', key: 'specs', width: 20 },
       { header: '描述', key: 'description', width: 30 }
     ]

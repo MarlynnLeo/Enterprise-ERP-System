@@ -306,6 +306,7 @@
           <el-date-picker
             v-model="form.plannedDate"
             type="date"
+            value-format="YYYY-MM-DD"
             placeholder="选择计划检验日期"
           />
         </el-form-item>
@@ -453,6 +454,7 @@
               <el-date-picker
                 v-model="inspectForm.inspectionDate"
                 type="date"
+                value-format="YYYY-MM-DD"
                 placeholder="选择检验日期"
                 class="w-full"
               />
@@ -885,7 +887,7 @@ const form = reactive({
   unit: '',
   standardType: 'factory',
   standardNo: '',
-  plannedDate: new Date(),
+  plannedDate: formatDate(new Date()),
   note: ''
 })
 // 表单验证规则
@@ -956,8 +958,9 @@ const fetchProductionOrders = async () => {
   try {
     const response = await productionApi.getProductionTasks({
       status: 'completed',
-      pageSize: 50
-    });
+      allYears: true,
+      pageSize: 200
+    }, { headers: { 'X-Data-Year': 'all' } });
     const taskItems = parseListData(response, { enableLog: false });
     if (taskItems.length > 0) {
       productionOrderOptions.value = taskItems
@@ -1004,7 +1007,7 @@ const fetchInspectionTemplate = async (materialId) => {
         currentInspectionTemplateName.value = template.templateName || '';
         currentInspectionTemplateSource.value = getTemplateSourceText(template);
         currentTemplateItems.value = mapTemplateItemsToInspectionItems(templateItems);
-        if (template.is_general) {
+        if (template.isGeneral) {
           ElMessage.info(`已自动使用成品通用模板: ${template.templateName}`);
         }
         return;
@@ -1100,7 +1103,7 @@ const handleSourceTypeChange = () => {
 
 const fetchPurchaseOrders = async () => {
   try {
-    const response = await purchaseApi.getOrders({ pageSize: 50 })
+    const response = await purchaseApi.getOrders({ allYears: true, pageSize: 200 }, { headers: { 'X-Data-Year': 'all' } })
     const orders = parseListData(response, { enableLog: false })
     const validStatuses = ['confirmed', 'approved', 'received', 'partial_received', 'inspecting', 'inspected', 'warehousing']
     purchaseOrderOptions.value = (orders || [])
@@ -1289,7 +1292,7 @@ const handleCreate = () => {
     if (key === 'quantity') {
       form[key] = 1
     } else if (key === 'plannedDate') {
-      form[key] = new Date()
+      form[key] = formatDate(new Date())
     } else if (key === 'standardType') {
       form[key] = 'factory'
     } else if (key === 'sourceType') {
@@ -1436,7 +1439,7 @@ const inspectForm = reactive({
   inspectionNo: '',
   items: [],
   inspectorName: '',
-  inspectionDate: new Date(),
+  inspectionDate: formatDate(new Date()),
   note: '',
   attachments: [],
   // 产品相关字段
@@ -1589,7 +1592,7 @@ const handleInspect = async (row) => {
     // 自动填入当前登录用户的真实姓名作为检验员
     inspectForm.inspectorName = getCurrentUserDisplayName();
 
-    inspectForm.inspectionDate = new Date();
+    inspectForm.inspectionDate = formatDate(new Date());
     inspectForm.note = inspection.note || '';
     inspectForm.attachments = Array.isArray(inspection.attachments) ? inspection.attachments : [];
 

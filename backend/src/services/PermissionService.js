@@ -144,6 +144,17 @@ function applyBidirectionalAliases(permissions) {
     }
   }
 
+  for (const perm of [...expanded]) {
+    for (const [alias, canonical] of Object.entries(EXACT_PERMISSION_ALIASES)) {
+      if (perm === alias) {
+        expanded.add(canonical);
+      }
+      if (perm === canonical) {
+        expanded.add(alias);
+      }
+    }
+  }
+
   return expanded;
 }
 

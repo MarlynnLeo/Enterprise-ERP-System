@@ -24,6 +24,7 @@
 
   const pageConfig = computed(() => ({
     title: '保养计划',
+    showDataYear: false,
     searchPlaceholder: '搜索保养工单或设备名称',
 
     filterTabs: [

@@ -81,6 +81,7 @@
               range-separator="至"
               start-placeholder="开始日期"
               end-placeholder="结束日期"
+              value-format="YYYY-MM-DD"
             />
           </el-form-item>
           </template>
@@ -171,7 +172,7 @@
         :page-sizes="PAGE_SIZE_OPTIONS"
         :total="total"
         layout="total, sizes, prev, pager, next, jumper"
-        @size-change="fetchData"
+        @size-change="(val) => { currentPage = 1; pageSize = val; fetchData() }"
         @current-change="fetchData"
         class="mt-20 text-right"
       />
@@ -197,7 +198,7 @@
         <el-descriptions-item label="批次号">{{ currentNcp.batchNo }}</el-descriptions-item>
         <el-descriptions-item label="数量">{{ Math.floor(currentNcp.quantity || 0) }} {{ currentNcp.unit }}</el-descriptions-item>
         <el-descriptions-item label="占比">
-             {{ currentNcp.unqualified_rate != null ? currentNcp.unqualified_rate + '%' : '-' }}
+             {{ currentNcp.unqualifiedRate != null ? currentNcp.unqualifiedRate + '%' : '-' }}
         </el-descriptions-item>
         <el-descriptions-item label="状态">
           <el-tag :type="getStatusType(currentNcp.status)">
@@ -211,13 +212,13 @@
           <span v-else class="text-muted">未关联</span>
         </el-descriptions-item>
         <el-descriptions-item label="责任方">
-          <el-tag v-if="currentNcp.responsible_party === 'supplier'" type="danger">供应商</el-tag>
-          <el-tag v-else-if="currentNcp.responsible_party === 'internal'" type="info">内部</el-tag>
-          <span v-else>{{ currentNcp.responsible_party || '-' }}</span>
+          <el-tag v-if="currentNcp.responsibleParty === 'supplier'" type="danger">供应商</el-tag>
+          <el-tag v-else-if="currentNcp.responsibleParty === 'internal'" type="info">内部</el-tag>
+          <span v-else>{{ currentNcp.responsibleParty || '-' }}</span>
         </el-descriptions-item>
         <el-descriptions-item label="处理方式">{{ getDispositionLabel(currentNcp.disposition) }}</el-descriptions-item>
-        <el-descriptions-item label="处理人">{{ currentNcp.disposition_by }}</el-descriptions-item>
-        <el-descriptions-item label="当前位置" :span="2">{{ currentNcp.current_location }}</el-descriptions-item>
+        <el-descriptions-item label="处理人">{{ currentNcp.dispositionBy }}</el-descriptions-item>
+        <el-descriptions-item label="当前位置" :span="2">{{ currentNcp.currentLocation }}</el-descriptions-item>
       </el-descriptions>
     </AppDialog>
     <!-- 特采申请 Dialog -->
@@ -245,7 +246,7 @@
       width="500px"
     >
         <el-descriptions border :column="1" class="mb-20">
-          <el-descriptions-item label="申请理由">{{ currentNcp?.concession_reason || '-' }}</el-descriptions-item>
+          <el-descriptions-item label="申请理由">{{ currentNcp?.concessionReason || '-' }}</el-descriptions-item>
         </el-descriptions>
         <el-form :model="approveConcessionForm" label-width="100px">
           <el-form-item label="审批结果" required>

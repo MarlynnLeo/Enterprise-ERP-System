@@ -19,7 +19,12 @@ const { safeParseId } = require('../../../utils/safeParseId');
 const BusinessError = require('../../../utils/BusinessError');
 const { parsePagination } = require('../../../utils/safePagination');
 const CodeGeneratorService = require('../../../services/business/CodeGeneratorService');
-const { currentDateString, toLocalDateString } = require('../../../utils/dateUtils');
+const {
+  addDaysToDateString,
+  currentDateString,
+  toLocalDateString,
+} = require('../../../utils/dateUtils');
+const financeCache = require('../../../utils/finance/financeCache');
 const {
   INVOICE_STATUS,
   BANK_BACKED_PAYMENT_METHODS,
@@ -239,6 +244,7 @@ const apController = {
       }
 
       const invoiceId = await apModel.createInvoice(formattedData);
+      await financeCache.invalidateAging('ap');
       return ResponseHandler.success(res, { id: invoiceId }, '发票创建成功', 201);
     } catch (error) {
       logger.error('创建应付账款发票失败:', error);
@@ -297,6 +303,7 @@ const apController = {
         return ResponseHandler.error(res, '发票不存在或状态更新失败', 'NOT_FOUND', 404);
       }
 
+      await financeCache.invalidateAging('ap');
       return ResponseHandler.success(res, { id: invoiceId, status }, '发票状态更新成功');
     } catch (error) {
       logger.error('更新应付账款发票状态失败:', error);
@@ -372,6 +379,7 @@ const apController = {
         });
 
         if (success) {
+          await financeCache.invalidateAging('ap');
           return ResponseHandler.success(res, { id: invoiceId }, '发票非财务信息更新成功');
         }
         return ResponseHandler.error(res, '发票更新失败', 'SERVER_ERROR', 500);
@@ -400,6 +408,7 @@ const apController = {
       const success = await apModel.updateInvoice(formattedData);
 
       if (success) {
+        await financeCache.invalidateAging('ap');
         return ResponseHandler.success(res, { id: invoiceId }, '发票更新成功');
       } else {
         return ResponseHandler.error(res, '发票更新失败', 'SERVER_ERROR', 500);
@@ -421,7 +430,10 @@ const apController = {
    */
   getPayments: async (req, res) => {
     try {
-      const { page = 1, limit = 20 } = req.query;
+      const pagination = parsePagination(req.query.page, req.query.limit ?? req.query.pageSize, {
+        defaultPageSize: 20,
+        maxPageSize: 100,
+      });
 
       // HTTP query(camel) → 模型 filters(snake)
       const filters = fromPaymentListQuery(req.query);
@@ -430,7 +442,7 @@ const apController = {
         ownerAlias: 'ap_payment_owner_scope',
       });
 
-      const result = await apModel.getPayments(filters, parseInt(page), parseInt(limit));
+      const result = await apModel.getPayments(filters, pagination.page, pagination.pageSize);
       const mappedData = (result.payments || []).map((payment) => toPaymentApi(payment));
 
       return ResponseHandler.paginated(
@@ -635,6 +647,7 @@ const apController = {
           )
         : await apModel.createPayment(completePaymentData, paymentItems);
       if (settlementRequest) await settlementRequest.commit();
+      await financeCache.invalidateAging('ap');
 
       ResponseHandler.success(
         res,
@@ -704,6 +717,7 @@ const apController = {
         req.body?.remark || '',
         req
       );
+      await financeCache.invalidateAging('ap');
       return ResponseHandler.success(res, result, '付款审批已通过');
     } catch (error) {
       return BusinessError.handleError(res, error, '付款审批失败', ResponseHandler);
@@ -806,6 +820,7 @@ const apController = {
         voided_by: userId,
         void_reason: void_reason.trim(),
       });
+      await financeCache.invalidateAging('ap');
 
       return ResponseHandler.success(res, null, '付款记录已成功作废');
     } catch (error) {
@@ -966,24 +981,44 @@ const apController = {
   getPayablesAging: async (req, res) => {
     try {
       const { reportDate, supplierName, supplierType } = req.query;
-      const asOf = toLocalDateString(reportDate || currentDateString());
-      const connection = await db.pool.getConnection();
+      const today = currentDateString();
+      const defaultAsOf =
+        !reportDate && req.dataYear?.endDate && req.dataYear.endDate < today
+          ? req.dataYear.endDate
+          : today;
+      const asOf = toLocalDateString(reportDate || defaultAsOf);
+      const nextAsOf = addDaysToDateString(asOf, 1);
+      const hasPaging =
+        req.query.page !== undefined ||
+        req.query.pageSize !== undefined ||
+        req.query.limit !== undefined;
+      const cacheKey = financeCache.buildAgingKey('ap', {
+        asOf,
+        supplierName,
+        supplierType,
+        dataYear: financeCache.getRequestDataYear(req),
+      });
 
-      try {
-        let whereClause = '';
-        const params = [asOf, asOf, asOf, asOf, asOf, asOf, asOf, asOf, asOf, asOf];
+      const payload = await financeCache.getOrSet(
+        cacheKey,
+        async () => {
+          const connection = await db.pool.getConnection();
 
-        if (supplierType) {
-          if (String(supplierType).trim() !== '供应商') {
-            whereClause += ' AND 1 = 0';
-          }
-        }
-        if (supplierName) {
-          whereClause += ' AND s.name LIKE ?';
-          params.push(`%${supplierName}%`);
-        }
+          try {
+            let whereClause = '';
+            const params = [asOf, asOf, asOf, asOf, asOf, asOf, nextAsOf, asOf, nextAsOf, asOf];
 
-        const buildAgingSql = (useSettlementHistory) => `
+            if (supplierType) {
+              if (String(supplierType).trim() !== '供应商') {
+                whereClause += ' AND 1 = 0';
+              }
+            }
+            if (supplierName) {
+              whereClause += ' AND s.name LIKE ?';
+              params.push(`%${supplierName}%`);
+            }
+
+            const buildAgingSql = (useSettlementHistory) => `
           SELECT
             s.id AS supplierId,
             s.name AS supplierName,
@@ -1018,7 +1053,7 @@ const apController = {
                 FROM ap_payments p_lp
                WHERE p_lp.supplier_id = s.id
                  AND p_lp.payment_date <= ?
-                 AND (COALESCE(p_lp.status, 'normal') <> 'void' OR DATE(p_lp.voided_at) > ?)
+                 AND (COALESCE(p_lp.status, 'normal') <> 'void' OR p_lp.voided_at >= ?)
             )`
                 : 'NULL'
             } AS lastPaymentDate,
@@ -1042,7 +1077,7 @@ const apController = {
                       JOIN ap_payments p ON p.id = pi.payment_id
                      WHERE pi.invoice_id = i.id
                        AND p.payment_date <= ?
-                       AND (COALESCE(p.status, 'normal') <> 'void' OR DATE(p.voided_at) > ?)
+                       AND (COALESCE(p.status, 'normal') <> 'void' OR p.voided_at >= ?)
                   ), 0)`
                       : 'i.balance_amount'
                   }
@@ -1065,46 +1100,72 @@ const apController = {
           ORDER BY
             totalAmount DESC
         `;
-        let payables;
-        try {
-          [payables] = await connection.execute(buildAgingSql(true), params);
-        } catch (sqlErr) {
-          if (!/no such table:\s*ap_payment/i.test(String(sqlErr?.message || ''))) throw sqlErr;
-          const fallbackParams = [asOf, asOf, asOf, asOf, asOf, asOf, ...params.slice(10)];
-          [payables] = await connection.execute(buildAgingSql(false), fallbackParams);
-        }
+            let payables;
+            try {
+              [payables] = await connection.execute(buildAgingSql(true), params);
+            } catch (sqlErr) {
+              if (!/no such table:\s*ap_payment/i.test(String(sqlErr?.message || ''))) throw sqlErr;
+              const fallbackParams = [asOf, asOf, asOf, asOf, asOf, asOf, ...params.slice(10)];
+              [payables] = await connection.execute(buildAgingSql(false), fallbackParams);
+            }
 
-        const formattedData = payables.map((item) => ({
-          supplierId: item.supplierId,
-          supplierName: item.supplierName,
-          supplierType: item.supplierType || '供应商',
-          currencyCode: Number(item.currencyCount || 0) > 1 ? 'CNY' : item.singleCurrencyCode || 'CNY',
-          hasMixedCurrencies: Number(item.currencyCount || 0) > 1,
-          amountBasis: 'CNY',
-          totalAmount: parseFloat(item.totalAmount || 0),
-          currentAmount: parseFloat(item.currentAmount || 0),
-          within30Days: parseFloat(item.within30Days || 0),
-          within60Days: parseFloat(item.within60Days || 0),
-          within90Days: parseFloat(item.within90Days || 0),
-          over90Days: parseFloat(item.over90Days || 0),
-          lastPaymentDate: item.lastPaymentDate || null,
-          contactPerson: item.contactPerson,
-          contactPhone: item.contactPhone,
-        }));
+            const formattedData = payables.map((item) => ({
+              supplierId: item.supplierId,
+              supplierName: item.supplierName,
+              supplierType: item.supplierType || '供应商',
+              currencyCode: Number(item.currencyCount || 0) > 1 ? 'CNY' : item.singleCurrencyCode || 'CNY',
+              hasMixedCurrencies: Number(item.currencyCount || 0) > 1,
+              amountBasis: 'CNY',
+              totalAmount: parseFloat(item.totalAmount || 0),
+              currentAmount: parseFloat(item.currentAmount || 0),
+              within30Days: parseFloat(item.within30Days || 0),
+              within60Days: parseFloat(item.within60Days || 0),
+              within90Days: parseFloat(item.within90Days || 0),
+              over90Days: parseFloat(item.over90Days || 0),
+              lastPaymentDate: item.lastPaymentDate || null,
+              contactPerson: item.contactPerson,
+              contactPhone: item.contactPhone,
+            }));
 
-        return ResponseHandler.success(
-          res,
-          {
-            data: formattedData,
-            reportDate: asOf,
-            hasMixedCurrencies: formattedData.some((row) => row.hasMixedCurrencies),
-            amountBasis: 'CNY',
-          },
-          '获取应付账款账龄分析成功'
+            return {
+              data: formattedData,
+              reportDate: asOf,
+              hasMixedCurrencies: formattedData.some((row) => row.hasMixedCurrencies),
+              amountBasis: 'CNY',
+            };
+          } finally {
+            connection.release();
+          }
+        },
+        financeCache.TTL.AGING
+      );
+
+      if (hasPaging) {
+        const pagination = parsePagination(req.query.page, req.query.pageSize ?? req.query.limit, {
+          defaultPageSize: 20,
+          maxPageSize: 100,
+        });
+        const total = payload.data.length;
+        const pagedList = payload.data.slice(
+          pagination.offset,
+          pagination.offset + pagination.limit
         );
-      } finally {
-        connection.release();
+        return ResponseHandler.paginated(
+          res,
+          pagedList,
+          total,
+          pagination.page,
+          pagination.pageSize,
+          '获取应付账款账龄分析成功',
+          {
+            reportDate: payload.reportDate,
+            hasMixedCurrencies: payload.hasMixedCurrencies,
+            amountBasis: payload.amountBasis,
+          }
+        );
       }
+
+      return ResponseHandler.success(res, payload, '获取应付账款账龄分析成功');
     } catch (error) {
       logger.error('获取应付账款账龄分析失败:', error);
       return ResponseHandler.error(res, '获取应付账款账龄分析失败', 'SERVER_ERROR', 500, error);
@@ -1118,6 +1179,7 @@ const apController = {
     try {
       const supplierId = req.params.id;
       const asOf = toLocalDateString(req.query?.reportDate || currentDateString());
+      const nextAsOf = addDaysToDateString(asOf, 1);
 
       // 从数据库获取指定供应商的账龄分析
       const connection = await db.pool.getConnection();
@@ -1173,7 +1235,7 @@ const apController = {
                       JOIN ap_payments p ON p.id = pi.payment_id
                      WHERE pi.invoice_id = i.id
                        AND p.payment_date <= ?
-                       AND (COALESCE(p.status, 'normal') <> 'void' OR DATE(p.voided_at) > ?)
+                       AND (COALESCE(p.status, 'normal') <> 'void' OR p.voided_at >= ?)
                   ), 0)`
                       : 'i.balance_amount'
                   }
@@ -1199,7 +1261,7 @@ const apController = {
             asOf,
             asOf,
             asOf,
-            asOf,
+            nextAsOf,
             asOf,
             supplierId,
           ]);
@@ -1249,7 +1311,7 @@ const apController = {
                   JOIN ap_payments p ON p.id = pi.payment_id
                  WHERE pi.invoice_id = i.id
                    AND p.payment_date <= ?
-                   AND (COALESCE(p.status, 'normal') <> 'void' OR DATE(p.voided_at) > ?)
+                   AND (COALESCE(p.status, 'normal') <> 'void' OR p.voided_at >= ?)
               ), 0)`
                   : 'COALESCE(i.paid_amount, 0)'
               } AS paidAmount,
@@ -1261,7 +1323,7 @@ const apController = {
                   JOIN ap_payments p ON p.id = pi.payment_id
                  WHERE pi.invoice_id = i.id
                    AND p.payment_date <= ?
-                   AND (COALESCE(p.status, 'normal') <> 'void' OR DATE(p.voided_at) > ?)
+                   AND (COALESCE(p.status, 'normal') <> 'void' OR p.voided_at >= ?)
               ), 0)`
                   : 'COALESCE(i.balance_amount, 0)'
               } AS balance,
@@ -1282,9 +1344,9 @@ const apController = {
         try {
           [invoices] = await connection.execute(buildInvoicesSql(true), [
             asOf,
+            nextAsOf,
             asOf,
-            asOf,
-            asOf,
+            nextAsOf,
             asOf,
             supplierId,
             asOf,
@@ -1389,7 +1451,41 @@ const apController = {
 
   getUnpaidInvoices: async (req, res) => {
     try {
-      const invoices = await apModel.getUnpaidInvoices();
+      const supplierId = req.query?.supplierId;
+      const keyword = req.query?.keyword;
+      if (keyword !== undefined && typeof keyword !== 'string') {
+        return ResponseHandler.validationError(res, '发票搜索条件无效');
+      }
+      if (
+        supplierId !== undefined &&
+        (!/^\d+$/.test(String(supplierId)) ||
+          !Number.isSafeInteger(Number(supplierId)) ||
+          Number(supplierId) <= 0)
+      ) {
+        return ResponseHandler.validationError(res, '供应商编号无效');
+      }
+      const paged =
+        req.query?.page !== undefined ||
+        req.query?.pageSize !== undefined ||
+        req.query?.limit !== undefined;
+      const hasFilter = Boolean(supplierId || (typeof keyword === 'string' && keyword.trim()));
+      const pagination = parsePagination(req.query?.page, req.query?.pageSize ?? req.query?.limit, {
+        maxPageSize: 100,
+      });
+      if (paged && !Number.isSafeInteger(pagination.offset)) {
+        return ResponseHandler.validationError(res, '页码无效');
+      }
+      const raw =
+        paged || hasFilter
+          ? await apModel.getUnpaidInvoices({
+              ...(supplierId ? { supplierId: Number(supplierId) } : {}),
+              ...(typeof keyword === 'string' && keyword.trim()
+                ? { keyword: keyword.trim() }
+                : {}),
+              ...(paged ? { page: pagination.page, pageSize: pagination.pageSize } : {}),
+            })
+          : await apModel.getUnpaidInvoices();
+      const invoices = Array.isArray(raw) ? raw : raw?.data || [];
       // 统一 camel；兼容前端 balance / amount 别名
       const mapped = (invoices || []).map((inv) => {
         const api = toInvoiceApi(
@@ -1414,6 +1510,11 @@ const apController = {
         api.balance = api.balanceAmount;
         return api;
       });
+
+      if (paged) {
+        const total = Array.isArray(raw) ? mapped.length : Number(raw?.total ?? mapped.length);
+        return ResponseHandler.paginated(res, mapped, total, pagination.page, pagination.pageSize);
+      }
 
       return ResponseHandler.success(res, mapped, '获取未付清发票列表成功');
     } catch (error) {

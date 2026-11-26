@@ -14,6 +14,7 @@
  */
 
 const { logger } = require('../utils/logger');
+const { currentDateString } = require('../utils/dateUtils');
 
 /**
  * 默认财务配置
@@ -172,6 +173,7 @@ const DEFAULT_FINANCE_CONFIG = {
     voucherWords: ['记', '收', '付', '转'],
     // 单据类型（包含业务源单据与财务单据）
     documentTypes: [
+      '记账凭证',
       '收款凭证',
       '付款凭证',
       '转账凭证',
@@ -180,12 +182,19 @@ const DEFAULT_FINANCE_CONFIG = {
       'sales_outbound',
       'purchase_receipt',
       'purchase_invoice',
+      'sales_invoice',
+      'sales_collection',
+      'invoice',
+      'collection',
+      'payment',
+      'expense',
       'outsourced_issue',
       'outsourced_receipt',
       'inventory_transfer',
       'inventory_check',
       'profit_loss_transfer',
       'year_end_transfer',
+      'production_cost_transfer',
     ],
     // 凭证状态
     entryStatuses: [
@@ -194,6 +203,12 @@ const DEFAULT_FINANCE_CONFIG = {
     ],
   },
 };
+
+function mergeGlDocumentTypes(configuredTypes) {
+  const defaults = DEFAULT_FINANCE_CONFIG.gl?.documentTypes || [];
+  const extras = Array.isArray(configuredTypes) ? configuredTypes.filter(Boolean) : [];
+  return Array.from(new Set([...defaults, ...extras]));
+}
 
 /**
  * 财务配置管理类
@@ -240,6 +255,9 @@ class FinanceConfig {
           const dbConfig = JSON.parse(cleanValue);
           // 深度合并配置
           this.config = this.deepMerge(DEFAULT_FINANCE_CONFIG, dbConfig);
+          if (this.config.gl) {
+            this.config.gl.documentTypes = mergeGlDocumentTypes(this.config.gl.documentTypes);
+          }
           this.cache = this.config;
           this.cacheTime = Date.now();
           logger.info('[FinanceConfig] 已从数据库加载财务配置');
@@ -369,7 +387,7 @@ class FinanceConfig {
 
       // 如果启用了自动获取当前期间
       if (this.get('period.autoGetCurrentPeriod', true)) {
-        const currentDate = new Date().toISOString().split('T')[0];
+        const currentDate = currentDateString();
         const [periods] = await db.pool.execute(
           `SELECT id FROM gl_periods
            WHERE start_date <= ? AND end_date >= ? AND is_closed = false
@@ -397,4 +415,5 @@ module.exports = {
   DEFAULT_FINANCE_CONFIG,
   FinanceConfig,
   financeConfig,
+  mergeGlDocumentTypes,
 };

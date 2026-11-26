@@ -20,6 +20,7 @@
 
   const pageConfig = computed(() => ({
     title: '部门管理',
+    showDataYear: false,
     searchPlaceholder: '搜索部门名称',
 
     fields: {

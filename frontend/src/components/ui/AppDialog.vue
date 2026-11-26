@@ -40,15 +40,27 @@
     @close="onDialogClose"
     @closed="$emit('closed')"
   >
-    <template v-if="$slots.header || mode === 'preview'" #header>
+    <template v-if="$slots.header || mode === 'preview' || showLayoutConfigAction" #header>
       <div class="app-dialog__header">
         <div class="app-dialog__title">
           <slot name="header">
             <span>{{ title }}</span>
           </slot>
         </div>
-        <div v-if="mode === 'preview'" class="app-dialog__header-actions">
+        <div v-if="mode === 'preview' || showLayoutConfigAction" class="app-dialog__header-actions">
           <el-button
+            v-if="showLayoutConfigAction"
+            :icon="Setting"
+            size="small"
+            text
+            class="app-dialog__layout-config-btn"
+            @click="openLayoutConfig"
+          >
+            字段设置
+            <span v-if="hasCustomDialogLayout" class="app-dialog__config-dot" aria-hidden="true" />
+          </el-button>
+          <el-button
+            v-if="mode === 'preview'"
             :icon="previewFullscreen ? Close : FullScreen"
             circle
             size="small"
@@ -63,7 +75,7 @@
     <div :class="['app-dialog__content', bodyClass]" :aria-busy="detailBusy">
       <div v-if="detailBusy" class="app-dialog__progress" role="progressbar" aria-label="正在加载" />
       <div :inert="detailBusy ? true : undefined">
-        <slot />
+        <CustomDialogBody />
       </div>
     </div>
 
@@ -98,11 +110,28 @@
       </div>
     </template>
   </el-dialog>
+  <ViewLayoutConfigDialog
+    v-if="customizable && mode !== 'preview' && layoutConfigVisible"
+    v-model="layoutConfigVisible"
+    :title="`${title || '弹窗'} - 字段显示与排序`"
+    :scope-key="resolvedScopeKey"
+    :sections="layoutConfigSections"
+    :saving="layoutConfigSaving"
+    @save="handleSaveDialogLayout"
+    @reset="handleResetDialogLayout"
+  />
 </template>
 
 <script setup>
-import { computed, defineComponent, ref, useSlots, watch } from 'vue'
-import { Close, FullScreen } from '@element-plus/icons-vue'
+import { computed, defineAsyncComponent, defineComponent, getCurrentInstance, ref, useSlots, watch } from 'vue'
+import { Close, FullScreen, Setting } from '@element-plus/icons-vue'
+import { ElMessage } from 'element-plus/es/components/message/index'
+import { getSafeUiPreferenceAccess } from '@/stores/uiPreferences'
+import { buildScopeKey, processDialogSlotVNodes } from '@/utils/uiLayoutCustomizer'
+
+const ViewLayoutConfigDialog = defineAsyncComponent(() =>
+  import('@/components/common/ViewLayoutConfigDialog.vue')
+)
 
 defineOptions({ inheritAttrs: false })
 
@@ -142,9 +171,45 @@ const props = defineProps({
   /** Explicit list adapter: navigation and the same permission-aware row actions. */
   detailSource: { type: Object, default: null },
   detailRecord: { type: Object, default: null },
-  detailLoading: { type: Boolean, default: false }
+  detailLoading: { type: Boolean, default: false },
+  customizable: { type: Boolean, default: true },
+  preferenceKey: { type: String, default: '' }
 })
 const slots = useSlots()
+const appInstance = getCurrentInstance()
+const preferenceStore = getSafeUiPreferenceAccess()
+
+const routePath = computed(() => {
+  const gp = appInstance?.appContext?.config?.globalProperties
+  if (gp && Object.hasOwn(gp, '$route')) {
+    return appInstance.proxy?.$route?.path || '/global'
+  }
+  return typeof window !== 'undefined' ? window.location.pathname : '/global'
+})
+const resolvedScopeKey = computed(() =>
+  buildScopeKey({
+    routePath: routePath.value,
+    kind: 'dialog',
+    title: props.title,
+    mode: props.mode,
+    preferenceKey: props.preferenceKey
+  })
+)
+const activePreferenceConfig = computed(() =>
+  props.customizable && props.mode !== 'preview'
+    ? preferenceStore.getScopeConfig(resolvedScopeKey.value)
+    : null
+)
+const hasCustomDialogLayout = computed(() =>
+  Boolean(
+    activePreferenceConfig.value?.sections &&
+      Object.keys(activePreferenceConfig.value.sections).length > 0
+  )
+)
+
+const layoutConfigVisible = ref(false)
+const layoutConfigSaving = ref(false)
+const layoutConfigSections = ref([])
 
 // Render the existing table slot in a component render effect so status and
 // permission changes stay reactive in both the list and the detail dialog.
@@ -168,6 +233,50 @@ watch([() => props.modelValue, detailBusy], ([open, busy]) => {
   if (open && !busy) hasPresented.value = true
 }, { immediate: true, flush: 'post' })
 const dialogVisible = computed(() => props.modelValue && hasPresented.value)
+const showLayoutConfigAction = computed(() => {
+  if (!dialogVisible.value || !props.customizable || props.mode === 'preview') return false
+  const nodes = slots.default?.() || []
+  const scanned = processDialogSlotVNodes(nodes, activePreferenceConfig.value)
+  return scanned.sectionsMeta.length > 0
+})
+const CustomDialogBody = () => {
+  const nodes = slots.default?.() || []
+  if (!props.customizable || props.mode === 'preview' || !activePreferenceConfig.value) {
+    return nodes
+  }
+  return processDialogSlotVNodes(nodes, activePreferenceConfig.value).vnodes
+}
+const openLayoutConfig = () => {
+  const nodes = slots.default?.() || []
+  layoutConfigSections.value = processDialogSlotVNodes(nodes, activePreferenceConfig.value).sectionsMeta
+  layoutConfigVisible.value = true
+}
+const handleSaveDialogLayout = async ({ scopeKey, config }) => {
+  layoutConfigSaving.value = true
+  try {
+    await preferenceStore.saveScopeConfig(scopeKey, config)
+    layoutConfigVisible.value = false
+    ElMessage.success('表单字段配置已保存')
+  } catch (error) {
+    ElMessage.warning(error?.response?.data?.message || '云端同步失败，已在当前浏览器缓存生效')
+    layoutConfigVisible.value = false
+  } finally {
+    layoutConfigSaving.value = false
+  }
+}
+const handleResetDialogLayout = async ({ scopeKey }) => {
+  layoutConfigSaving.value = true
+  try {
+    await preferenceStore.resetScopeConfig(scopeKey)
+    layoutConfigVisible.value = false
+    ElMessage.success('已恢复默认字段布局')
+  } catch (error) {
+    ElMessage.warning(error?.response?.data?.message || '云端重置失败，已恢复本地默认')
+    layoutConfigVisible.value = false
+  } finally {
+    layoutConfigSaving.value = false
+  }
+}
 const pendingOpen = computed(() => props.modelValue && !hasPresented.value)
 const pendingRef = ref(null)
 watch(pendingOpen, (pending, _, onCleanup) => {
@@ -475,5 +584,19 @@ const cancelPendingOpen = () => {
 .app-dialog-form-body {
   min-height: var(--app-dialog-content-min-height, 200px);
   box-sizing: border-box;
+}
+
+.app-dialog__layout-config-btn {
+  font-size: 12px;
+}
+
+.app-dialog__config-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 4px;
+  border-radius: 50%;
+  background: var(--color-primary);
+  vertical-align: middle;
 }
 </style>

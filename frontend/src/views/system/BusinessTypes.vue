@@ -75,7 +75,7 @@
         <el-table-column prop="description" label="描述" min-width="150" show-overflow-tooltip />
         <el-table-column label="图标" width="80">
           <template #default="{ row }">
-            <el-icon v-if="row.icon" :style="{ color: row.color || 'var(--color-primary)' }">
+            <el-icon v-if="row.icon" :style="{ color: /^#([0-9a-fA-F]{3,8})$/.test(String(row.color || '').trim()) ? row.color : '#409eff' }">
               <component :is="getIconComponent(row.icon)" />
             </el-icon>
           </template>
@@ -261,11 +261,11 @@ import { getApiErrorMessage } from '@/utils/errorHandler'
 import { handleTableRowView } from '@/utils/tableRowView'
 import { ref, reactive, onMounted, computed } from 'vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
-import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { Plus, Check, Close, Edit, Delete } from '@element-plus/icons-vue'
 import { systemApi } from '@/api'
 import { useDictionaryStore } from '@/stores/dictionary'
 import { useAuthStore } from '@/stores/auth'
+import { getIconComponent } from '@/utils/menuIcons'
 import {
   BUSINESS_TYPE_CATEGORY_OPTIONS,
   getBusinessTypeCategoryName,
@@ -323,7 +323,7 @@ const getInitialFormData = () => ({
   tagType: 'info',
   description: '',
   icon: '',
-  color: 'var(--color-primary)',
+  color: '#409eff',
   sortOrder: 0,
   status: 1,
   isSystem: 0
@@ -352,11 +352,6 @@ const formRules = {
   name: [
     { required: true, message: '请输入业务名称', trigger: 'blur' }
   ]
-}
-
-// 获取图标组件（简化处理）
-const getIconComponent = () => {
-  return 'Document'
 }
 
 // 加载数据
@@ -416,7 +411,10 @@ const handleCreate = () => {
 const handleEdit = (row) => {
   if (submitting.value || detailActionLoading.value || !authStore.hasPermission('system:business-types:update')) return
   dialogType.value = 'edit'
-  Object.assign(form, { ...row })
+  Object.assign(form, {
+    ...row,
+    color: /^#([0-9a-fA-F]{3,8})$|^rgba?\(/i.test(String(row.color || '').trim()) ? row.color : '#409eff'
+  })
   dialogVisible.value = true
 }
 
@@ -484,7 +482,7 @@ const handleStatusChange = async (row, newStatus) => {
   }
 }
 
-// 删除
+// 删除（由列表 el-popconfirm 完成二次确认后执行）
 const handleDelete = async (row) => {
   if (detailActionLoading.value || submitting.value || !authStore.hasPermission('system:business-types:delete')) return
   if (row.isSystem) {
@@ -495,12 +493,6 @@ const handleDelete = async (row) => {
   const id = row.id
   detailActionLoading.value = true
   try {
-    await ElMessageBox.confirm('确定要删除该业务类型吗？', '提示', {
-      confirmButtonText: '确定',
-      cancelButtonText: '取消',
-      type: 'warning'
-    })
-
     await systemApi.deleteBusinessType(id)
     ElMessage.success('删除成功')
     if (dialogType.value === 'view' && form.id === id) dialogVisible.value = false
@@ -508,10 +500,8 @@ const handleDelete = async (row) => {
     loadBusinessGroups()
     loadTableData()
   } catch (error) {
-    if (error !== 'cancel' && error !== 'close') {
-      console.error('删除失败:', error)
-      ElMessage.error(getApiErrorMessage(error, '删除失败'))
-    }
+    console.error('删除失败:', error)
+    ElMessage.error(getApiErrorMessage(error, '删除失败'))
   } finally { detailActionLoading.value = false }
 }
 

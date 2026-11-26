@@ -212,7 +212,7 @@
           <el-table-column prop="receiptDate" label="收款日期" width="110" align="center"></el-table-column>
           <el-table-column prop="invoiceNumber" label="对应发票" width="180">
             <template #default="scope">
-              <el-link v-if="scope.row.invoiceNumber" type="primary" :underline="false" @click.stop="jumpToInvoice(scope.row)">
+              <el-link v-if="scope.row.invoiceNumber" type="primary" underline="never" @click.stop="jumpToInvoice(scope.row)">
                 {{ scope.row.invoiceNumber }}
               </el-link>
               <span v-else class="text-gray-300">-</span>
@@ -247,7 +247,7 @@
 
       <div class="journal-totals">
         <span>本页合计（CNY）</span>
-        <span>收款金额 <strong>{{ formatCurrency(pageTotals.totalAmount) }}</strong></span>
+        <span>收款原币 <strong>{{ pageTotals.currencySummary }}</strong></span>
         <span>本位币合计 <strong>{{ formatCurrency(pageTotals.baseAmount) }}</strong></span>
       </div>
 
@@ -450,7 +450,7 @@
           <el-link
             v-if="detailData.invoiceNumber"
             type="primary"
-            :underline="false"
+            underline="never"
             @click="jumpToInvoiceFromDetail"
             title="查看对应应收发票"
           >
@@ -574,6 +574,7 @@
         <span class="dialog-footer">
           <el-button :disabled="voidLoading" @click="voidDialogVisible = false">取消</el-button>
           <el-button
+            v-permission="'finance:ar:receive'"
             type="danger"
             @click="confirmVoid"
             :loading="voidLoading"
@@ -586,7 +587,8 @@
 
     <!-- 打印对话框组件 -->
     <PrintDialog
-      v-model:visible="printDialogVisible"
+      v-model="printDialogVisible"
+      module="finance"
       :data="printData"
       template-type="receipt"
     />
@@ -605,14 +607,14 @@ import { loadSettlementBankAccounts } from '../components/loadSettlementBankAcco
 import SettlementCurrencyInfo from '../components/SettlementCurrencyInfo.vue';
 import { useSettlementRequest } from '../components/useSettlementRequest';
 import SettlementRecoveryDialog from '../components/SettlementRecoveryDialog.vue';
-import { formatSettlementAmount, matchingSettlementBanks, settlementCurrency, settlementCurrencyFields, settlementValidationError } from '../components/settlementCurrency';
+import { formatSettlementAmount, matchingSettlementBanks, settlementCurrency, settlementCurrencyFields, settlementValidationError, toBaseCnyAmount } from '../components/settlementCurrency';
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination';
 import { getThemeDefaultPageSize } from '@/utils/themePageSize';
 import { getApiErrorMessage } from '@/utils/errorHandler';
 import { getCommonStatusText, getCommonStatusColor } from '@/constants/systemConstants';
 import { formatCurrency, formatLocalDate } from '@/utils/format';
 import PrintDialog from '@/components/common/PrintDialog.vue';
-import { ref, reactive, computed, onMounted, nextTick, watch } from 'vue';
+import { ref, reactive, computed, onMounted, onActivated, nextTick, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus/es/components/message/index';
 import { Plus, View, Refresh, Printer, } from '@element-plus/icons-vue';
@@ -685,18 +687,22 @@ const receiptStats = computed(() => {
 
 const pageTotals = computed(() => {
   const list = receiptList.value || [];
-  return list.reduce(
-    (acc, row) => ({
-      totalAmount: acc.totalAmount + (Number(row.totalAmount) || 0),
-      baseAmount:
-        acc.baseAmount +
-        (Number(
-          row.baseAmount ??
-            (settlementCurrency(row) === 'CNY' ? row.totalAmount ?? row.amount : 0)
-        ) || 0),
-    }),
-    { totalAmount: 0, baseAmount: 0 }
-  );
+  const byCurrency = new Map();
+  let baseAmount = 0;
+  for (const row of list) {
+    const amt = Number(row.totalAmount ?? row.amount) || 0;
+    const currency = settlementCurrency(row);
+    byCurrency.set(currency, (byCurrency.get(currency) || 0) + amt);
+    baseAmount += toBaseCnyAmount(amt, row, row.baseAmount);
+  }
+  const currencySummary = [...byCurrency.entries()]
+    .map(([currency, amt]) => formatSettlementAmount(amt, currency))
+    .join(' + ');
+  return {
+    totalAmount: byCurrency.size === 1 ? [...byCurrency.values()][0] : 0,
+    currencySummary: currencySummary || formatCurrency(0),
+    baseAmount,
+  };
 });
 
 // 行点击与双击
@@ -852,7 +858,10 @@ const handlePrint = (row) => {
   printDialogVisible.value = true;
 };
 
+let receiptsRequestSeq = 0;
+
 const loadReceipts = async () => {
+  const requestSeq = ++receiptsRequestSeq;
   loading.value = true;
   try {
     const params = {
@@ -874,6 +883,7 @@ const loadReceipts = async () => {
     }
 
     const response = await financeApi.getReceipts(params);
+    if (requestSeq !== receiptsRequestSeq) return;
     const parsed = parsePaginatedData(response);
     receiptList.value = parsed.list;
     total.value = parsed.total;
@@ -889,10 +899,13 @@ const loadReceipts = async () => {
       selectedReceipt.value = null;
     }
   } catch (error) {
+    if (requestSeq !== receiptsRequestSeq) return;
     console.error('获取收款记录列表失败:', error);
     ElMessage.error(getApiErrorMessage(error, '获取收款记录列表失败'));
   } finally {
-    loading.value = false;
+    if (requestSeq === receiptsRequestSeq) {
+      loading.value = false;
+    }
   }
 };
 
@@ -1124,7 +1137,11 @@ const showAddDialog = async () => {
 };
 
 const saveReceipt = async () => {
-  if (!receiptFormRef.value || saveLoading.value) return;
+  if (!receiptFormRef.value || saveLoading.value || invoiceLoading.value) return;
+  if (!loadedInvoiceId.value || loadedInvoiceId.value !== receiptForm.invoiceId) {
+    ElMessage.warning('请重新选择发票并等待详情加载完成');
+    return;
+  }
 
   const settlementError = settlementValidationError(receiptForm, bankAccounts.value);
   if (settlementError) {
@@ -1202,6 +1219,7 @@ const resetReceiptForm = () => {
 
 const handleSizeChange = (val) => {
   pageSize.value = val;
+  currentPage.value = 1;
   loadReceipts();
 };
 
@@ -1209,6 +1227,8 @@ const handleCurrentChange = (val) => {
   currentPage.value = val;
   loadReceipts();
 };
+
+let activatedOnce = false;
 
 onMounted(() => {
   try {
@@ -1220,6 +1240,13 @@ onMounted(() => {
     currentInvoiceFilter.value = route.query.invoiceNumber;
   }
   loadReceipts();
+  activatedOnce = true;
+});
+
+onActivated(() => {
+  if (activatedOnce) {
+    loadReceipts();
+  }
 });
 
 const { checkedRows, batchBusy, onBatchSelectionChange, onBatchBusyChange, handleBatchComplete } = useFinanceBatchSelection(receiptList, receiptTableRef)

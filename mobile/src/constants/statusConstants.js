@@ -7,6 +7,7 @@ export const getInboundStatusText = (status) => {
     draft: '草稿',
     confirmed: '已确认',
     completed: '已完成',
+    reversed: '已冲销',
     cancelled: '已取消'
   };
   return map[status] || status || '未知';
@@ -17,6 +18,7 @@ export const getInboundStatusColor = (status) => {
     draft: 'default',
     confirmed: 'primary',
     completed: 'success',
+    reversed: 'default',
     cancelled: 'danger'
   };
   return map[status] || 'default';
@@ -26,6 +28,10 @@ export const getInboundTypeText = (type) => {
   const map = {
     purchase: '采购入库',
     production: '生产入库',
+    production_return: '生产退料',
+    defective_return: '不良退回',
+    outsourced: '委外入库',
+    sales_return: '销售退货',
     transfer: '调拨入库',
     return: '退货入库',
     other: '其他入库'
@@ -37,7 +43,9 @@ export const getOutboundStatusText = (status) => {
   const map = {
     draft: '草稿',
     confirmed: '已确认',
+    partial_completed: '部分完成',
     completed: '已完成',
+    reversed: '已冲销',
     cancelled: '已取消'
   };
   return map[status] || status || '未知';

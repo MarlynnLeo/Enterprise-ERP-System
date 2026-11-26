@@ -186,6 +186,7 @@ class AuditService {
     try {
       const {
         module,
+        activityCategory,
         action,
         entityType,
         entityId,
@@ -201,6 +202,26 @@ class AuditService {
       let whereClause = '1=1';
       const params = [];
 
+      if (activityCategory) {
+        const loginCond =
+          "(UPPER(COALESCE(action, '')) IN ('LOGIN', 'LOGOUT', 'AUTH_LOGIN', 'AUTH_LOGOUT') OR LOWER(COALESCE(path, '')) LIKE '%/auth/login%' OR LOWER(COALESCE(path, '')) LIKE '%/auth/logout%')";
+        const profileCond =
+          "(LOWER(COALESCE(module, '')) IN ('user', 'profile', 'users') OR LOWER(COALESCE(path, '')) LIKE '%/profile%' OR LOWER(COALESCE(path, '')) LIKE '%/users%')";
+        const taskCond =
+          "(LOWER(COALESCE(module, '')) IN ('task', 'todo', 'todos', 'tasks') OR LOWER(COALESCE(path, '')) LIKE '%/todo%' OR LOWER(COALESCE(path, '')) LIKE '%/task%')";
+        if (activityCategory === 'login') {
+          whereClause += ` AND ${loginCond}`;
+        } else if (activityCategory === 'profile') {
+          whereClause += ` AND NOT ${loginCond} AND ${profileCond}`;
+        } else if (activityCategory === 'task') {
+          whereClause += ` AND NOT ${loginCond} AND NOT ${profileCond} AND ${taskCond}`;
+        } else if (activityCategory === 'system') {
+          whereClause += ` AND NOT ${loginCond} AND NOT ${profileCond} AND NOT ${taskCond}`;
+        } else {
+          whereClause += ' AND module = ?';
+          params.push(activityCategory);
+        }
+      }
       if (module) {
         whereClause += ' AND module = ?';
         params.push(module);

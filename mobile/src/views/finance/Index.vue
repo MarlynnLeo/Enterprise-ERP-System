@@ -20,14 +20,14 @@
     <template #stats-feedback>
       <div v-if="statisticsStatus" class="statistics-feedback" role="status">
         <span>{{ statisticsStatus }}</span>
-        <Button v-if="statisticsErrors.length" size="small" plain :loading="statisticsLoading" @click="getFinanceStatistics">重试统计</Button>
+        <Button v-if="statisticsErrors.length" size="small" plain :loading="statisticsLoading" @click="retryStatistics">重试统计</Button>
       </div>
     </template>
   </ModuleIndexPage>
 </template>
 
 <script setup>
-  import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+  import { ref, computed, onMounted, onBeforeUnmount, onActivated, onDeactivated } from 'vue'
   import { Button } from 'vant'
   import { useRouter } from 'vue-router'
 
@@ -35,9 +35,12 @@
   import { financeApi } from '@/api'
   import { useAuthStore } from '@/stores/auth'
   import { extractApiData } from '@/utils/apiHelper'
+  import { getMutationRevision, runFreshRead } from '@/utils/apiReadCache'
   import { normalizeBalanceSheet, normalizeIncomeStatement } from '@/utils/financeReports'
   import { apApprovalReadPermissions } from '@/utils/apPaymentApproval'
   import dayjs from 'dayjs'
+
+  defineOptions({ name: 'FinanceIndex' })
 
   const router = useRouter()
   const authStore = useAuthStore()
@@ -268,6 +271,19 @@
     } catch { statisticsErrors.value.push('本月经营统计加载失败') }
     statisticsLoading.value = false
   }
+
+  const retryStatistics = () => runFreshRead(() => getFinanceStatistics())
+
+  let deactivatedAtRevision = null
+  onDeactivated(() => {
+    deactivatedAtRevision = getMutationRevision()
+  })
+  onActivated(() => {
+    if (deactivatedAtRevision !== null && deactivatedAtRevision !== getMutationRevision()) {
+      deactivatedAtRevision = null
+      void runFreshRead(() => getFinanceStatistics())
+    }
+  })
 
   onMounted(() => {
     getFinanceStatistics()

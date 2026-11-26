@@ -57,22 +57,6 @@
                 ></el-option>
               </el-select>
             </el-form-item>
-            <el-form-item label="操作人">
-              <el-select
-                v-model="searchForm.operator"
-                placeholder="请选择操作人"
-                clearable
-                filterable
-                @change="handleSearch"
-              >
-                <el-option
-                  v-for="item in operators"
-                  :key="item.username"
-                  :label="item.realName || item.username"
-                  :value="item.username"
-                ></el-option>
-              </el-select>
-            </el-form-item>
             <el-form-item label="日期范围">
               <el-date-picker
                 v-model="searchForm.date_range"
@@ -302,7 +286,7 @@
                 v-model="orderForm.supplierId"
                 filterable
                 remote
-                :remote-method="searchSuppliers"
+                :remote-method="debouncedSearchSuppliers"
                 :loading="supplierLoading"
                 placeholder="搜索并选择供应商"
                 class="w-full"
@@ -826,6 +810,7 @@
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { handleTableRowView } from '@/utils/tableRowView'
 import { ref, reactive, computed, onMounted, onActivated, watch } from 'vue'
+import { createDebouncedRemoteSearch } from '@/utils/debouncedSearch'
 import { useRoute } from 'vue-router'
 import { useAiBusinessHandoff } from '@/utils/aiBusinessHandoff'
 import { usePageRequestScope } from '@/composables/usePageRequestScope'
@@ -838,7 +823,6 @@ import { Plus, Select, Promotion, Close } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth'
 import { PURCHASE_STATUS_OPTIONS } from '@/constants/systemConstants'
 import { parseListData } from '@/utils/responseParser'
-import { loadUserListOptions } from '@/utils/optionLoaders'
 const route = useRoute()
 const authStore = useAuthStore()
 // ========== 组合式函数导入 ==========
@@ -850,7 +834,6 @@ const searchForm = reactive({
   keyword: String(route.query.orderNo || route.query.keyword || '').trim(),
   status: '',
   supplierId: '',
-  operator: '',
   date_range: [],
 })
 const pagination = reactive({ current: 1, size: 10, total: 0 })
@@ -858,7 +841,6 @@ useAiBusinessHandoff((query, reload) => {
   searchForm.keyword = query.keyword
   searchForm.status = query.status
   searchForm.supplierId = query.supplierId
-  searchForm.operator = query.operator
   searchForm.date_range = query.dateRange
   pagination.current = query.page
   if (query.pageSize) pagination.size = query.pageSize
@@ -867,7 +849,6 @@ useAiBusinessHandoff((query, reload) => {
 const loading = ref(false)
 const listRequests = usePageRequestScope({ onLeave: () => { loading.value = false } })
 const orderList = ref([])
-const operators = ref([])
 // 状态选项
 const statusOptions = PURCHASE_STATUS_OPTIONS
 // ========== 解构表单组合式函数 ==========
@@ -882,6 +863,7 @@ const {
   searchRequisitions, openRequisitionDialog,
   handleMaterialSelectionChange, confirmMaterialSelection
 } = usePurchaseOrderForm(refreshSavedOrder)
+const debouncedSearchSuppliers = createDebouncedRemoteSearch(searchSuppliers)
 // ========== 解构操作组合式函数 ==========
 const {
   detailLoading, viewDialogVisible, viewData, actionLoadingId,
@@ -994,12 +976,6 @@ async function loadOrders() {
     if (isCurrent()) loading.value = false
   }
 }
-// 加载操作人列表
-const loadOperators = async () => {
-  try {
-    operators.value = await loadUserListOptions()
-  } catch (error) { console.error('加载操作人列表失败:', error); operators.value = [] }
-}
 // 搜索
 const { approvalDialog, openApprovalDialog, handleApproval } = useBusinessApproval({
   businessType: 'purchase_order',
@@ -1017,7 +993,7 @@ const orderApprovalSummary = computed(() => {
 })
 const handleSearch = async () => { pagination.current = 1; await loadOrders() }
 const resetSearch = () => {
-  searchForm.keyword = ''; searchForm.status = ''; searchForm.supplierId = ''; searchForm.operator = ''; searchForm.date_range = []
+  searchForm.keyword = ''; searchForm.status = ''; searchForm.supplierId = ''; searchForm.date_range = []
   pagination.current = 1; loadOrders()
 }
 const handleSizeChange = (val) => { pagination.size = val; pagination.current = 1; loadOrders() }
@@ -1039,13 +1015,17 @@ onMounted(async () => {
     await Promise.allSettled([
       loadOrders(), loadSuppliers(),
       financeStore.loadSettings(),
-      // 资料确认会更新选项缓存所属会话，操作人选项需在确认完成后读取。
-      authStore.fetchUserProfile(false).then(loaded => loaded && loadOperators())
+      authStore.fetchUserProfile(false)
     ])
   } catch (error) { console.error('页面初始化失败:', error) }
   finally { loading.value = false }
 })
+let activatedOnce = false
 onActivated(async () => {
+  if (!activatedOnce) {
+    activatedOnce = true
+    return
+  }
   try { await loadOrders() }
   catch (error) { console.error('页面激活刷新失败:', error) }
 })

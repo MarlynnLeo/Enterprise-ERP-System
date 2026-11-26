@@ -742,6 +742,8 @@ class InventoryPostingService {
         purchase_inbound: ['inbound', 'purchase_inbound'],
         outbound: ['outbound', 'production_outbound'],
         production_outbound: ['outbound', 'production_outbound'],
+        outsourced_receipt: ['outsourced_receipt', 'outsourced_processing_receipt'],
+        outsourced_processing_receipt: ['outsourced_receipt', 'outsourced_processing_receipt'],
       }[referenceType] || [referenceType];
       const legacyPurchase = ['inbound', 'purchase_inbound'].includes(referenceType)
         ? " OR (d.source_type = 'batch_create' AND l.transaction_type = 'purchase_inbound')"

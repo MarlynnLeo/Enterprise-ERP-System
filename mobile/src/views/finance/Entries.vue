@@ -16,6 +16,8 @@
   import UniversalListPage from '@/components/common/UniversalListPage.vue'
   import { financeApi } from '@/api'
 
+  defineOptions({ name: 'FinanceEntries' })
+
   const router = useRouter()
 
   // 页面配置

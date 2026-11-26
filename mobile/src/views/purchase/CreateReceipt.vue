@@ -256,7 +256,7 @@
 </template>
 
 <script setup>
-  import { extractApiData, extractApiList, extractApiTotal } from '@/utils/apiHelper'
+  import { extractApiData, extractApiList, extractApiTotal, collectApiPages } from '@/utils/apiHelper'
   import { ref, reactive, computed, onMounted } from 'vue'
   import { useRouter, useRoute } from 'vue-router'
   import {
@@ -466,12 +466,10 @@
   // 获取仓库列表
   const fetchWarehouses = async () => {
     try {
-      const response = await inventoryApi.getWarehouses({
-        page: 1,
-        pageSize: 50,
-        status: 1 // 只获取启用的仓库
-      })
-      warehouseList.value = extractApiList(response)
+      warehouseList.value = await collectApiPages(
+        (params) => inventoryApi.getWarehouses(params),
+        { status: 1 }
+      )
     } catch (error) {
       console.error('获取仓库列表失败:', error)
       showToast('获取仓库列表失败')

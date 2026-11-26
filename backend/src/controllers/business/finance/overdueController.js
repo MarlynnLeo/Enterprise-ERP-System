@@ -11,6 +11,7 @@ const { getAuthenticatedUserId } = require('../../../utils/authContext');
 const { currentDateString } = require('../../../utils/dateUtils');
 const { safeParseId } = require('../../../utils/safeParseId');
 const BusinessError = require('../../../utils/BusinessError');
+const financeCache = require('../../../utils/finance/financeCache');
 
 function isBusinessError(error) {
   return (
@@ -107,6 +108,7 @@ const reverseReceipt = async (req, res) => {
       voided_by: voidedBy,
       void_reason: normalizeReverseReason(reason),
     });
+    await financeCache.invalidateAging('ar');
 
     ResponseHandler.success(res, null, '收款记录已冲销');
   } catch (error) {
@@ -139,6 +141,7 @@ const reversePayment = async (req, res) => {
       voided_by: voidedBy,
       void_reason: normalizeReverseReason(reason),
     });
+    await financeCache.invalidateAging('ap');
 
     ResponseHandler.success(res, null, '付款记录已冲销');
   } catch (error) {

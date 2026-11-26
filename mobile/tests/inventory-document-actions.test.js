@@ -10,7 +10,7 @@ import TransferList from '@/views/inventory/Transfer.vue'
 import CheckList from '@/views/inventory/Check.vue'
 
 const mocks = vi.hoisted(() => ({
-  api: Object.fromEntries(['getInboundDetail', 'updateInboundStatus', 'getOutboundDetail', 'updateOutboundStatus', 'cancelOutbound', 'deleteOutbound', 'getTransferDetail', 'updateTransferStatus', 'getCheckDetail', 'updateCheckStatus', 'submitCheckResult', 'adjustInventory', 'getTransferList', 'getCheckList', 'getCheckStatistics'].map(key => [key, vi.fn()])),
+  api: Object.fromEntries(['getInboundDetail', 'updateInboundStatus', 'deleteInbound', 'getOutboundDetail', 'updateOutboundStatus', 'cancelOutbound', 'deleteOutbound', 'getTransferDetail', 'updateTransferStatus', 'getCheckDetail', 'updateCheckStatus', 'submitCheckResult', 'adjustInventory', 'getTransferList', 'getCheckList', 'getCheckStatistics'].map(key => [key, vi.fn()])),
   toast: vi.fn(), confirm: vi.fn(), push: vi.fn(), back: vi.fn(),
 }))
 vi.mock('@/api', () => ({ inventoryApi: mocks.api }))
@@ -166,4 +166,34 @@ test.each([
   expect(mocks.confirm).toHaveBeenCalledTimes(1)
   confirmation.resolve(); await running
   expect(mocks.api[entry.write]).toHaveBeenCalledTimes(1)
+})
+
+test('inbound detail supports draft deletion, approved reversal, rejected resubmission, and hides progression for other/purchase', async () => {
+  await open({ ...cases[0], status: 'draft' })
+  await click('删除'); await flushPromises()
+  expect(mocks.api.deleteInbound).toHaveBeenCalledExactlyOnceWith(1)
+  expect(mocks.back).toHaveBeenCalledTimes(1)
+  wrapper.unmount()
+
+  records[1].inboundType = 'other'
+  await open({ ...cases[0], status: 'draft' })
+  expect(wrapper.findAll('button').some(item => item.text() === '确认入库')).toBe(false)
+  wrapper.unmount()
+
+  records[1].inboundType = 'production'
+  records[1].financeStatus = 'approved'
+  await open({ ...cases[0], status: 'completed' })
+  await click('撤销入库'); await flushPromises()
+  expect(mocks.api.updateInboundStatus).toHaveBeenCalledWith(1, 'reversed')
+  wrapper.unmount()
+
+  records[1].financeStatus = 'rejected'
+  await open({ ...cases[0], status: 'completed' })
+  await click('重新提交审核'); await flushPromises()
+  expect(mocks.api.updateInboundStatus).toHaveBeenCalledWith(1, 'completed')
+  wrapper.unmount()
+
+  records[1].financeStatus = null
+  await open({ ...cases[0], status: 'reversed' })
+  expect(wrapper.text()).toContain('已冲销')
 })

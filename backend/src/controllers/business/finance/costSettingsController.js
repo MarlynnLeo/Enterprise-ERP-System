@@ -171,8 +171,8 @@ module.exports = {
         // 创建新设置
         await db.pool.execute(
           `INSERT INTO cost_settings
-                     (setting_name, overhead_rate, labor_rate, costing_method, wage_payment_method, piece_rate, overhead_allocation_rules, is_active, description, created_at, updated_at)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, NOW(), NOW())`,
+                     (setting_name, overhead_rate, labor_rate, costing_method, wage_payment_method, piece_rate, overhead_allocation_rules, fallback_material_ratio, fallback_labor_ratio, fallback_overhead_ratio, is_active, description, created_at, updated_at)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, NOW(), NOW())`,
           [
             '默认成本配置',
             parseFloat(overheadRate),
@@ -181,6 +181,9 @@ module.exports = {
             wagePaymentMethod || 'hourly',
             parseFloat(pieceRate) || 0,
             JSON.stringify(overheadAllocationRules || []),
+            mr,
+            lr,
+            or,
             description || '',
           ]
         );

@@ -104,10 +104,10 @@
         <el-descriptions-item label="附件" :span="2">
           <template v-if="viewData.attachments && viewData.attachments.length">
             <div v-for="(file, index) in viewData.attachments" :key="index" class="mb-xs">
-              <el-link v-if="isImageAttachment(file)" type="primary" :underline="false" @click="previewImage(file)">
+              <el-link v-if="isImageAttachment(file)" type="primary" underline="never" @click="previewImage(file)">
                 <el-icon class="mr-sm"><Document /></el-icon>{{ file.fileName || file.name || '附件' + (index + 1) }}
               </el-link>
-              <el-link v-else type="primary" :href="file.url || file.filePath" target="_blank" :underline="false">
+              <el-link v-else type="primary" :href="attachmentUrl(file)" target="_blank" underline="never">
                 <el-icon class="mr-sm"><Document /></el-icon>{{ file.fileName || file.name || '附件' + (index + 1) }}
               </el-link>
             </div>
@@ -133,6 +133,7 @@
 import { ref, watch } from 'vue'
 import { formatCurrency, formatDate } from '@/utils/format'
 import { formatMaskedPrice } from '@/utils/priceVisibility'
+import { buildResourceUrl } from '@/config/app'
 import { Document } from '@element-plus/icons-vue'
 import { getMaterialTypeLabel } from '@/utils/materialTypes'
 
@@ -155,8 +156,9 @@ const isImageAttachment = file => {
   const name = file.fileName || file.name || file.url || file.filePath || ''
   return type.startsWith('image/') || /\.(jpe?g|png|gif|webp|bmp|svg|avif)(?:[?#].*)?$/i.test(name)
 }
+const attachmentUrl = (file) => buildResourceUrl(file?.url || file?.filePath || '')
 const previewImage = file => {
-  imagePreviewUrl.value = file.url || file.filePath || ''
+  imagePreviewUrl.value = attachmentUrl(file)
   imagePreviewTitle.value = file.fileName || file.name || '图片预览'
   imagePreviewVisible.value = true
 }

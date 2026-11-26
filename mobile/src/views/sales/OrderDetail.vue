@@ -19,7 +19,7 @@
                     </div>
                     <div class="status-info">
                         <h2 class="status-text">{{ getStatusText(order.status) }}</h2>
-                        <p class="order-code">{{ order.code }}</p>
+                        <p class="order-code">{{ order.orderNo }}</p>
                     </div>
                     <div class="status-date">
                         {{ formatDate(order.createdAt) }}

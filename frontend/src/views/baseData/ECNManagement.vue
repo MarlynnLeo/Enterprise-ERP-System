@@ -60,7 +60,7 @@
           <el-button v-if="row.status === 'draft'" size="small" type="warning" v-permission="'basedata:ecn:update'" @click="submitForApproval(row)">
             <el-icon><Promotion /></el-icon> 提交审批
           </el-button>
-          <el-button v-if="row.status === 'pending_approval'" size="small" type="warning" v-permission="'basedata:ecn:approve'" @click="openApprovalDialog(row)">
+          <el-button v-if="row.status === 'pending_approval'" size="small" type="warning" v-permission="'basedata:ecn:approve'" @click="openEcnApproval(row)">
             审批
           </el-button>
           <!-- 已批准 → 开始实施 -->
@@ -136,7 +136,7 @@
         <el-table v-if="formData.items && formData.items.length" :data="formData.items" border size="small">
           <el-table-column label="变更类型" width="150">
             <template #default="{ row }">
-              <el-select v-if="isEditable" v-model="row.changeType" size="small" class="w-full">
+              <el-select v-if="isEditable" v-model="row.changeType" size="small" class="w-full" @change="onChangeTypeChange(row)">
                 <el-option label="BOM新增物料" value="bom_add" />
                 <el-option label="BOM移除物料" value="bom_remove" />
                 <el-option label="BOM修改" value="bom_modify" />
@@ -153,28 +153,28 @@
                 filterable
                 remote
                 reserve-keyword
-                :remote-method="searchBom"
-                :loading="bomSearching"
+                :remote-method="(q) => searchBom(q, row)"
+                :loading="Boolean(row._bomSearching)"
                 placeholder="搜索产品/BOM版本"
                 size="small"
                 class="w-full"
                 @change="(val) => onBomSelect(row, val)"
-                @focus="() => searchBom('')"
+                @focus="() => searchBom('', row)"
               >
                 <el-option
-                  v-if="row.bomId && !bomOptions.find(o => o.id === row.bomId)"
+                  v-if="row.bomId && !(row._bomOptions || []).find(o => o.id === row.bomId)"
                   :key="row.bomId"
-                  :label="row.bomLabel || '未命名BOM'"
+                  :label="row.bomLabel || `BOM #${row.bomId}`"
                   :value="row.bomId"
                 />
                 <el-option
-                  v-for="b in bomOptions"
+                  v-for="b in (row._bomOptions || [])"
                   :key="b.id"
                   :label="b.label"
                   :value="b.id"
                 />
               </el-select>
-              <span v-else>{{ row.bomLabel || (row.bomId ? '未命名BOM' : '-') }}</span>
+              <span v-else>{{ row.bomLabel || (row.bomId ? `BOM #${row.bomId}` : '-') }}</span>
             </template>
           </el-table-column>
           <!-- 物料搜索选择器 -->
@@ -186,8 +186,8 @@
                 filterable
                 remote
                 reserve-keyword
-                :remote-method="(q) => searchMaterial(q)"
-                :loading="materialSearching"
+                :remote-method="(q) => searchMaterial(q, row)"
+                :loading="Boolean(row._materialSearching)"
                 placeholder="搜索编码/名称"
                 size="small"
                 class="w-full"
@@ -195,13 +195,13 @@
               >
                 <!-- 如果已选但不在搜索结果中，保留已选项 -->
                 <el-option
-                  v-if="row.materialId && !materialOptions.find(o => o.id === row.materialId)"
+                  v-if="row.materialId && !(row._materialOptions || []).find(o => o.id === row.materialId)"
                   :key="row.materialId"
                   :label="`${row.materialCode} ${row.materialName}`"
                   :value="row.materialId"
                 />
                 <el-option
-                  v-for="m in materialOptions"
+                  v-for="m in (row._materialOptions || [])"
                   :key="m.id"
                   :label="`${m.code} ${m.name}`"
                   :value="m.id"
@@ -264,8 +264,8 @@
       :loading="approvalDialog.loading"
       v-model:comment="approvalDialog.comment"
       :summary-items="ecnApprovalSummary"
-      @approve="handleApproval('approve')"
-      @reject="handleApproval('reject')"
+      @approve="handleEcnDecision('approve')"
+      @reject="handleEcnDecision('reject')"
     />
   </div>
 </template>
@@ -281,6 +281,7 @@ import { useBusinessApproval } from '@/composables/useBusinessApproval'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { ecnApi, baseDataApi, bomApi } from '@/api'
+import { workflowApi } from '@/api/workflow'
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import { searchBomOptions as fetchBomOptions } from '@/utils/optionLoaders'
 import { Promotion, VideoPlay, CircleCheck, RefreshLeft, Delete } from '@element-plus/icons-vue'
@@ -296,6 +297,53 @@ const { approvalDialog, openApprovalDialog, handleApproval } = useBusinessApprov
     return fetchList()
   }
 })
+const directApprovalMode = ref(false)
+const openEcnApproval = async (row) => {
+  if (!row?.id || actionLoading.value || saving.value) return
+  directApprovalMode.value = false
+  try {
+    const res = await workflowApi.getByBusiness('ecn', row.id)
+    const instance = res?.data || res
+    if (instance && instance.id) {
+      await openApprovalDialog(row)
+      return
+    }
+  } catch (error) {
+    if (error?.response?.status && error.response.status !== 404) {
+      ElMessage.error(getApiErrorMessage(error, '查询审批流程失败'))
+      return
+    }
+  }
+  // 无活跃工作流模板时直接走 ECN 审批接口
+  directApprovalMode.value = true
+  approvalDialog.row = row
+  approvalDialog.comment = ''
+  approvalDialog.instanceId = null
+  approvalDialog.nodeId = null
+  approvalDialog.loading = false
+  approvalDialog.visible = true
+}
+const handleEcnDecision = async (action) => {
+  if (!directApprovalMode.value) {
+    return handleApproval(action)
+  }
+  const row = approvalDialog.row
+  if (!row?.id || approvalDialog.loading) return
+  const targetStatus = action === 'approve' ? 'approved' : 'rejected'
+  approvalDialog.loading = true
+  try {
+    await ecnApi.updateStatus(row.id, targetStatus)
+    ElMessage.success(action === 'approve' ? 'ECN已审批通过' : 'ECN已驳回')
+    approvalDialog.visible = false
+    directApprovalMode.value = false
+    closeCurrentDetail(row.id)
+    await fetchList()
+  } catch (error) {
+    ElMessage.error(getApiErrorMessage(error, '审批操作失败'))
+  } finally {
+    approvalDialog.loading = false
+  }
+}
 const ecnApprovalSummary = computed(() => {
   const row = approvalDialog.row || {}
   return [
@@ -329,76 +377,91 @@ const closeCurrentDetail = id => {
   if (formVis.value && String(formData.value.id) === String(id)) formVis.value = false
 }
 
-// 物料搜索相关
-const materialSearching = ref(false)
-const materialOptions = ref([])
-const bomSearching = ref(false)
-const bomOptions = ref([])
-let searchTimer = null
-let bomSearchTimer = null
-
 const normalizeList = (response) => {
   const data = response?.data || response || {}
   return data.list || data.data || data || []
 }
 
-const searchBom = (query = '') => {
-  if (bomSearchTimer) clearTimeout(bomSearchTimer)
-  bomSearchTimer = setTimeout(async () => {
-    bomSearching.value = true
+const onChangeTypeChange = (row) => {
+  row.fieldName = ''
+  if (row.changeType === 'material_modify') {
+    row.bomId = null
+    row.bomLabel = ''
+  }
+}
+
+const searchBom = (query = '', targetRow = null) => {
+  if (!targetRow) return
+  if (targetRow._bomSearchTimer) clearTimeout(targetRow._bomSearchTimer)
+  const req = (targetRow._bomSearchSeq = (targetRow._bomSearchSeq || 0) + 1)
+  targetRow._bomSearchTimer = setTimeout(async () => {
+    targetRow._bomSearching = true
     try {
-      bomOptions.value = await fetchBomOptions(query)
+      const list = await fetchBomOptions(query)
+      if (req === targetRow._bomSearchSeq) {
+        targetRow._bomOptions = list
+      }
     } catch {
-      bomOptions.value = []
+      if (req === targetRow._bomSearchSeq) targetRow._bomOptions = []
     } finally {
-      bomSearching.value = false
+      if (req === targetRow._bomSearchSeq) targetRow._bomSearching = false
     }
   }, 250)
 }
 
 const onBomSelect = async (row, bomId) => {
-  const bom = bomOptions.value.find(o => o.id === bomId)
+  const bom = (row._bomOptions || []).find(o => o.id === bomId)
   if (bom) {
     row.bomLabel = bom.label
   }
   row.materialId = null
   row.materialCode = ''
   row.materialName = ''
+  row._materialOptions = []
   if (!bomId) return
+  const req = (row._materialSearchSeq = (row._materialSearchSeq || 0) + 1)
   try {
     const res = await bomApi.getBomDetails(bomId)
+    if (req !== row._materialSearchSeq) return
     const details = normalizeList(res)
-    materialOptions.value = details.map(d => ({
+    row._materialOptions = details.map(d => ({
       id: d.materialId,
       code: d.materialCode,
       name: d.materialName
     })).filter(m => m.id)
   } catch {
-    materialOptions.value = []
+    if (req === row._materialSearchSeq) row._materialOptions = []
   }
 }
 
-// 物料远程搜索
-const searchMaterial = (query) => {
-  if (searchTimer) clearTimeout(searchTimer)
-  if (!query || query.length < 1) { materialOptions.value = []; return }
-  searchTimer = setTimeout(async () => {
-    materialSearching.value = true
+// 物料远程搜索（行级选项与请求序号隔离，防止多行串写）
+const searchMaterial = (query, targetRow = null) => {
+  if (!targetRow) return
+  if (targetRow._materialSearchTimer) clearTimeout(targetRow._materialSearchTimer)
+  const req = (targetRow._materialSearchSeq = (targetRow._materialSearchSeq || 0) + 1)
+  if (!query || query.length < 1) { targetRow._materialOptions = []; return }
+  targetRow._materialSearchTimer = setTimeout(async () => {
+    targetRow._materialSearching = true
     try {
       const res = await baseDataApi.getMaterials({ keyword: query, page: 1, pageSize: 20 })
-      materialOptions.value = normalizeList(res).map(m => ({
-        id: m.id,
-        code: m.code,
-        name: m.name
-      }))
-    } catch { materialOptions.value = [] }
-    finally { materialSearching.value = false }
+      if (req === targetRow._materialSearchSeq) {
+        targetRow._materialOptions = normalizeList(res).map(m => ({
+          id: m.id,
+          code: m.code,
+          name: m.name
+        }))
+      }
+    } catch {
+      if (req === targetRow._materialSearchSeq) targetRow._materialOptions = []
+    } finally {
+      if (req === targetRow._materialSearchSeq) targetRow._materialSearching = false
+    }
   }, 300)
 }
 
 // 选中物料后自动填充编码和名称
 const onMaterialSelect = (row, materialId) => {
-  const m = materialOptions.value.find(o => o.id === materialId)
+  const m = (row._materialOptions || []).find(o => o.id === materialId)
   if (m) {
     row.materialCode = m.code
     row.materialName = m.name
@@ -430,7 +493,6 @@ const openForm = () => {
   detailRequest++
   detailLoading.value = false
   formData.value = { type: 'ecn', priority: 'medium', title: '', reason: '', items: [] }
-  searchBom()
   formVis.value = true
   detailReady = true
 }
@@ -455,6 +517,11 @@ const viewDetail = async (row) => {
   } finally { if (request === detailRequest) detailLoading.value = false }
 }
 
+const cleanEcnPayload = (raw = {}) => ({
+  ...raw,
+  items: (raw.items || []).map(({ _bomOptions, _bomSearching, _bomSearchSeq, _bomSearchTimer, _materialOptions, _materialSearching, _materialSearchSeq, _materialSearchTimer, ...item }) => item)
+})
+
 // 保存新建
 const handleSave = async () => {
   if (saving.value || detailLoading.value || actionLoading.value) return
@@ -462,11 +529,11 @@ const handleSave = async () => {
   if (!formData.value.reason) { ElMessage.warning('请输入变更原因'); return }
   saving.value = true
   try {
-    await ecnApi.create(formData.value)
+    await ecnApi.create(cleanEcnPayload(formData.value))
     ElMessage.success('ECN创建成功')
     formVis.value = false
     fetchList()
-  } catch { ElMessage.error('创建失败') }
+  } catch (error) { ElMessage.error(getApiErrorMessage(error, '创建失败')) }
   finally { saving.value = false }
 }
 
@@ -477,11 +544,11 @@ const handleUpdate = async () => {
   if (!formData.value.reason) { ElMessage.warning('请输入变更原因'); return }
   saving.value = true
   try {
-    await ecnApi.update(formData.value.id, formData.value)
+    await ecnApi.update(formData.value.id, cleanEcnPayload(formData.value))
     ElMessage.success('保存成功')
     formVis.value = false
     fetchList()
-  } catch { ElMessage.error('保存失败') }
+  } catch (error) { ElMessage.error(getApiErrorMessage(error, '保存失败')) }
   finally { saving.value = false }
 }
 
@@ -530,7 +597,7 @@ const handleDelete = async (id) => {
     ElMessage.success('删除成功')
     closeCurrentDetail(id)
     await fetchList()
-  } catch { ElMessage.error('删除失败') }
+  } catch (error) { ElMessage.error(getApiErrorMessage(error, '删除失败')) }
   finally { actionLoading.value = false }
 }
 
@@ -558,10 +625,12 @@ const removeItem = (index) => {
 
 onBeforeUnmount(() => {
   detailRequest++
-  if (searchTimer) clearTimeout(searchTimer)
-  if (bomSearchTimer) clearTimeout(bomSearchTimer)
+  for (const row of formData.value?.items || []) {
+    if (row._bomSearchTimer) clearTimeout(row._bomSearchTimer)
+    if (row._materialSearchTimer) clearTimeout(row._materialSearchTimer)
+  }
 })
-onDeactivated(() => { formVis.value = false; detailRequest++ })
+onDeactivated(() => { formVis.value = false; directApprovalMode.value = false; detailRequest++ })
 
 onMounted(fetchList)
 const batchActions = [

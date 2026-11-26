@@ -179,11 +179,14 @@ const getReturns = async (req, res) => {
       pageSize = 10,
       returnNo,
       receiptNo,
+      keyword: rawKeyword,
+      search,
       supplierId,
       startDate,
       endDate,
       status,
     } = req.query;
+    const keyword = String(rawKeyword || search || '').trim();
     const pagination = parsePagination(page, pageSize, { defaultPageSize: 10, maxPageSize: 100 });
 
     const ScopeGuard = require('../../../authorization/ScopeGuard');
@@ -219,12 +222,21 @@ const getReturns = async (req, res) => {
         COALESCE(SUM(r.status='cancelled'), 0) AS cancelledCount,
         COALESCE(SUM(CASE WHEN r.status <> 'cancelled' THEN r.total_amount ELSE 0 END), 0) AS totalAmount
       FROM purchase_returns r
+      LEFT JOIN suppliers s ON r.supplier_id = s.id AND s.deleted_at IS NULL
       ${scopeClause.join}
       WHERE r.deleted_at IS NULL
     `;
 
     const queryParams = [];
     const countParams = [];
+
+    if (keyword) {
+      const condition = ' AND (r.return_no LIKE ? OR s.name LIKE ?)';
+      dataQuery += condition;
+      countQuery += condition;
+      queryParams.push(`%${keyword}%`, `%${keyword}%`);
+      countParams.push(`%${keyword}%`, `%${keyword}%`);
+    }
 
     if (returnNo) {
       const condition = ' AND r.return_no LIKE ?';
@@ -711,7 +723,7 @@ const updateReturnStatus = async (req, res) => {
     await connection.beginTransaction();
 
     const { id } = req.params;
-    const { newStatus } = req.body;
+    const newStatus = req.body?.newStatus ?? req.body?.status;
 
     // 检查状态值是否有效
     const validStatuses = ['draft', 'confirmed', 'completed', 'cancelled'];
@@ -1052,43 +1064,55 @@ const getReturnById = async (id) => {
 // 获取采购退货统计信息
 const getReturnStats = async (req, res) => {
   try {
+    const ScopeGuard = require('../../../authorization/ScopeGuard');
+    const scopeClause = await ScopeGuard.applyListScope(req, 'purchase_return', {
+      tableAlias: 'pr',
+      ownerAlias: 'purchase_return_stats_scope',
+      accessMode: 'read',
+    });
     const { buildDateRangeSql } = require('../../../middleware/dataYearScope');
-    const dateRange = buildDateRangeSql('return_date', req.query?.startDate, req.query?.endDate);
+    const dateRange = buildDateRangeSql('pr.return_date', req.query?.startDate, req.query?.endDate);
     const statsQuery = `
       SELECT
         COUNT(*) as total_count,
-        COUNT(CASE WHEN status = '${STATUS.PURCHASE_RETURN.DRAFT}' THEN 1 ELSE NULL END) as draft_count,
-        COUNT(CASE WHEN status = '${STATUS.PURCHASE_RETURN.CONFIRMED}' THEN 1 ELSE NULL END) as confirmed_count,
-        COUNT(CASE WHEN status = '${STATUS.PURCHASE_RETURN.COMPLETED}' THEN 1 ELSE NULL END) as completed_count,
-        COUNT(CASE WHEN status = '${STATUS.PURCHASE_RETURN.CANCELLED}' THEN 1 ELSE NULL END) as cancelled_count,
-        IFNULL(SUM(CASE WHEN status <> 'cancelled' THEN total_amount ELSE 0 END), 0) as total_amount
-      FROM purchase_returns
-      WHERE deleted_at IS NULL${dateRange.sql}
+        COUNT(CASE WHEN pr.status = '${STATUS.PURCHASE_RETURN.DRAFT}' THEN 1 ELSE NULL END) as draft_count,
+        COUNT(CASE WHEN pr.status = '${STATUS.PURCHASE_RETURN.CONFIRMED}' THEN 1 ELSE NULL END) as confirmed_count,
+        COUNT(CASE WHEN pr.status = '${STATUS.PURCHASE_RETURN.COMPLETED}' THEN 1 ELSE NULL END) as completed_count,
+        COUNT(CASE WHEN pr.status = '${STATUS.PURCHASE_RETURN.CANCELLED}' THEN 1 ELSE NULL END) as cancelled_count,
+        IFNULL(SUM(CASE WHEN pr.status <> 'cancelled' THEN pr.total_amount ELSE 0 END), 0) as total_amount
+      FROM purchase_returns pr
+      ${scopeClause.join}
+      WHERE pr.deleted_at IS NULL${scopeClause.where}${dateRange.sql}
     `;
 
-    const [statsResult] = await pool.query(statsQuery, dateRange.params);
+    const [statsResult] = await pool.query(statsQuery, [
+      ...scopeClause.params,
+      ...dateRange.params,
+    ]);
 
     // 计算本月和上月的退货总额
     const currentMonthQuery = `
-      SELECT IFNULL(SUM(total_amount), 0) as current_month_amount
-      FROM purchase_returns
-      WHERE return_date >= DATE_FORMAT(CURRENT_DATE, '%Y-%m-01')
-        AND return_date < DATE_FORMAT(DATE_ADD(CURRENT_DATE, INTERVAL 1 MONTH), '%Y-%m-01')
-        AND status <> 'cancelled'
-        AND deleted_at IS NULL
+      SELECT IFNULL(SUM(pr.total_amount), 0) as current_month_amount
+      FROM purchase_returns pr
+      ${scopeClause.join}
+      WHERE pr.return_date >= DATE_FORMAT(CURRENT_DATE, '%Y-%m-01')
+        AND pr.return_date < DATE_FORMAT(DATE_ADD(CURRENT_DATE, INTERVAL 1 MONTH), '%Y-%m-01')
+        AND pr.status <> 'cancelled'
+        AND pr.deleted_at IS NULL${scopeClause.where}
     `;
 
     const lastMonthQuery = `
-      SELECT IFNULL(SUM(total_amount), 0) as last_month_amount
-      FROM purchase_returns
-      WHERE return_date >= DATE_FORMAT(DATE_SUB(CURRENT_DATE, INTERVAL 1 MONTH), '%Y-%m-01')
-        AND return_date < DATE_FORMAT(CURRENT_DATE, '%Y-%m-01')
-        AND status <> 'cancelled'
-        AND deleted_at IS NULL
+      SELECT IFNULL(SUM(pr.total_amount), 0) as last_month_amount
+      FROM purchase_returns pr
+      ${scopeClause.join}
+      WHERE pr.return_date >= DATE_FORMAT(DATE_SUB(CURRENT_DATE, INTERVAL 1 MONTH), '%Y-%m-01')
+        AND pr.return_date < DATE_FORMAT(CURRENT_DATE, '%Y-%m-01')
+        AND pr.status <> 'cancelled'
+        AND pr.deleted_at IS NULL${scopeClause.where}
     `;
 
-    const [currentMonthResult] = await pool.query(currentMonthQuery);
-    const [lastMonthResult] = await pool.query(lastMonthQuery);
+    const [currentMonthResult] = await pool.query(currentMonthQuery, scopeClause.params);
+    const [lastMonthResult] = await pool.query(lastMonthQuery, scopeClause.params);
 
     const stats = {
       totalCount: parseInt(statsResult[0].total_count) || 0,

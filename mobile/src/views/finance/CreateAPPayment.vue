@@ -331,19 +331,23 @@
     const current = () => active() && session === sessionKey() && path === pagePath()
     prefilling.value = true
     try {
-      const response = await financeApi.getAPInvoice(query.invoiceId)
+      const shouldPrefillApproval = !approvalMode.value && positiveApprovalId(query.approvalId)
+      const [invoiceResult, approvalDetailResult] = await Promise.allSettled([
+        financeApi.getAPInvoice(query.invoiceId),
+        shouldPrefillApproval ? financeApi.getAPPaymentApprovalById(query.approvalId) : Promise.resolve(null)
+      ])
       if (!current()) return
-      const invoice = extractApiData(response, null)
+      if (invoiceResult.status === 'rejected') throw invoiceResult.reason
+      const invoice = extractApiData(invoiceResult.value, null)
       if (Number(invoice?.id) !== Number(query.invoiceId)) throw new Error('关联发票不存在或数据不完整')
       applyInvoice(invoice)
       if (validSettlementAmount(query.amount) && Number(query.amount) <= Number(invoice.balanceAmount)) form.amount = String(query.amount)
       const value = await refreshApproval()
       if (!current()) return
       if (!value) throw new Error(approvalError.value || '付款审批条件加载失败')
-      if (!approvalMode.value && positiveApprovalId(query.approvalId) && value.required) {
-        const approvalResponse = await financeApi.getAPPaymentApprovalById(query.approvalId)
-        if (!current()) return
-        const record = extractApiData(approvalResponse, null)
+      if (shouldPrefillApproval && value.required) {
+        if (approvalDetailResult.status === 'rejected') throw approvalDetailResult.reason
+        const record = extractApiData(approvalDetailResult.value, null)
         if (Number(record?.id) !== Number(query.approvalId) || !matchesAPApproval(record, value)) throw new Error('关联审批与当前付款不匹配，请核对付款金额后重新选择')
         approval.select(record)
       }

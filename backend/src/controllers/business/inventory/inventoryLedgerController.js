@@ -12,14 +12,87 @@ const { parsePagination } = require('../../../utils/safePagination');
 const db = require('../../../config/db');
 const InventoryService = require('../../../services/InventoryService');
 const BusinessTypeService = require('../../../services/BusinessTypeService');
+const DataScopeService = require('../../../services/DataScopeService');
 const Precision = require('../../../utils/precision');
+const { toLocalDateString } = require('../../../utils/dateUtils');
+
+async function resolveLedgerTransactionTypeFilter(transactionType, tableAlias = 'inventory_ledger') {
+  const raw = String(transactionType || '').trim();
+  if (!raw) return null;
+  const rules = await BusinessTypeService.getTypesByGroup('inventory_transaction');
+  const categoryAliases = {
+    inbound: 'in',
+    in: 'in',
+    outbound: 'out',
+    out: 'out',
+    transfer: 'transfer',
+  };
+  const category = categoryAliases[raw.toLowerCase()];
+  if (category) {
+    const codes = rules.filter((item) => item.category === category).map((item) => item.code);
+    const matchedCodes = codes.length > 0 ? codes : [raw];
+    return {
+      isValid: true,
+      codes: matchedCodes,
+      sql: `${tableAlias}.transaction_type IN (${matchedCodes.map(() => '?').join(', ')})`,
+      params: matchedCodes,
+    };
+  }
+  if (raw.toLowerCase() === 'check') {
+    const checkCodes = [
+      ...new Set([
+        'check',
+        '盘点',
+        ...rules
+          .filter((item) =>
+            ['check', '盘点', 'inventory_check', 'check_adjust'].includes(
+              String(item.code || '').toLowerCase()
+            )
+          )
+          .map((item) => item.code),
+      ]),
+    ];
+    return {
+      isValid: true,
+      codes: checkCodes,
+      sql: `${tableAlias}.transaction_type IN (${checkCodes.map(() => '?').join(', ')})`,
+      params: checkCodes,
+    };
+  }
+  const isValid = await BusinessTypeService.isValidCode(raw);
+  return {
+    isValid,
+    codes: [raw],
+    sql: `${tableAlias}.transaction_type = ?`,
+    params: [raw],
+  };
+}
 
 // 统一库存查询子查询（基于 inventory_ledger 单表架构聚合计算当前库存）
 const STOCK_SUBQUERY = `(SELECT material_id, location_id, COALESCE(SUM(quantity), 0) as quantity, MAX(created_at) as updated_at FROM inventory_ledger GROUP BY material_id, location_id)`;
 // DRY: 两处引用相同子查询，统一使用 STOCK_SUBQUERY
 const SIMPLE_STOCK_SUBQUERY = STOCK_SUBQUERY;
 
-async function appendLedgerLocationScope() {
+async function appendLedgerLocationScope(req, locationColumn, requestedLocationId, conditions, params) {
+  const scope = await DataScopeService.getRequestScope(req);
+  if (DataScopeService.isAllScope(scope)) return undefined;
+
+  if (Number(scope?.type) === DataScopeService.DATA_SCOPE.CUSTOM) {
+    const allowedIds = Array.isArray(scope.locationIds)
+      ? scope.locationIds.map(Number).filter((id) => Number.isInteger(id) && id > 0)
+      : [];
+    if (!allowedIds.length) {
+      conditions.push('1 = 0');
+      return undefined;
+    }
+    if (requestedLocationId && !allowedIds.includes(Number(requestedLocationId))) {
+      conditions.push('1 = 0');
+      return undefined;
+    }
+    const placeholders = allowedIds.map(() => '?').join(', ');
+    conditions.push(`${locationColumn} IN (${placeholders})`);
+    params.push(...allowedIds);
+  }
   return undefined;
 }
 
@@ -133,9 +206,7 @@ const _getStockStatistics = async (req, res) => {
             LEFT JOIN (
               SELECT il.material_id, il.location_id, SUM(il.quantity) as quantity
               FROM inventory_stock_balances il
-              JOIN materials mat ON il.material_id = mat.id
-              WHERE il.batch_number <> '__LOCATION_LOCK__'
-                AND (mat.location_id IS NULL OR il.location_id = mat.location_id)${ledgerScope}
+              WHERE COALESCE(il.batch_number, '') <> '__LOCATION_LOCK__'${ledgerScope}
               GROUP BY il.material_id, il.location_id
             ) s ON m.id = s.material_id
             WHERE 1 = 1${materialScope}
@@ -149,9 +220,7 @@ const _getStockStatistics = async (req, res) => {
           FROM (
             SELECT il.material_id, SUM(il.quantity) as quantity
             FROM inventory_stock_balances il
-            JOIN materials mat ON il.material_id = mat.id
-            WHERE il.batch_number <> '__LOCATION_LOCK__'
-              AND (mat.location_id IS NULL OR il.location_id = mat.location_id)${ledgerScope}
+            WHERE COALESCE(il.batch_number, '') <> '__LOCATION_LOCK__'${ledgerScope}
             GROUP BY il.material_id
             HAVING SUM(il.quantity) > 0
           ) current_stock
@@ -166,9 +235,7 @@ const _getStockStatistics = async (req, res) => {
           FROM (
             SELECT il.material_id, SUM(il.quantity) as quantity
             FROM inventory_stock_balances il
-            JOIN materials mat ON il.material_id = mat.id
-            WHERE il.batch_number <> '__LOCATION_LOCK__'
-              AND (mat.location_id IS NULL OR il.location_id = mat.location_id)${ledgerScope}
+            WHERE COALESCE(il.batch_number, '') <> '__LOCATION_LOCK__'${ledgerScope}
             GROUP BY il.material_id
             HAVING SUM(il.quantity) > 0
           ) current_stock
@@ -280,12 +347,13 @@ const getTransactionList = async (req, res) => {
       return ResponseHandler.error(res, '物料名称过长', 'BAD_REQUEST', 400);
     }
 
-    // 验证交易类型 - 动态从数据库获取
-    if (transactionType) {
-      const isValid = await BusinessTypeService.isValidCode(transactionType);
-      if (!isValid) {
-        return ResponseHandler.error(res, '无效的交易类型', 'BAD_REQUEST', 400);
-      }
+    // 验证交易类型 - 支持分类别名（inbound/outbound/transfer/check）与细分业务类型
+    const transactionTypeFilter = await resolveLedgerTransactionTypeFilter(
+      transactionType,
+      'inventory_ledger'
+    );
+    if (transactionTypeFilter && !transactionTypeFilter.isValid) {
+      return ResponseHandler.error(res, '无效的交易类型', 'BAD_REQUEST', 400);
     }
 
     // 验证位置ID
@@ -297,9 +365,14 @@ const getTransactionList = async (req, res) => {
     const conditions = [];
     const params = [];
 
-    if (startDate && endDate) {
-      conditions.push('inventory_ledger.transaction_date BETWEEN ? AND ?');
-      params.push(startDate, endDate);
+    if (startDate) {
+      conditions.push('inventory_ledger.transaction_date >= ?');
+      params.push(startDate);
+    }
+
+    if (endDate) {
+      conditions.push('inventory_ledger.transaction_date <= ?');
+      params.push(endDate);
     }
 
     if (materialName) {
@@ -314,9 +387,9 @@ const getTransactionList = async (req, res) => {
       }
     }
 
-    if (transactionType) {
-      conditions.push('inventory_ledger.transaction_type = ?');
-      params.push(transactionType);
+    if (transactionTypeFilter) {
+      conditions.push(transactionTypeFilter.sql);
+      params.push(...transactionTypeFilter.params);
     }
 
     if (locationId) {
@@ -368,6 +441,12 @@ const getTransactionList = async (req, res) => {
         inventory_ledger.before_quantity as beforeQuantity,
         inventory_ledger.after_quantity as afterQuantity,
         inventory_ledger.transaction_no as transactionNo,
+        COALESCE(
+          NULLIF(inventory_ledger.total_value, 0),
+          ABS(COALESCE(inventory_ledger.quantity, 0)) *
+            COALESCE(NULLIF(inventory_ledger.unit_cost, 0), materials.cost_price, 0),
+          0
+        ) as amount,
         DATE_FORMAT(COALESCE(inventory_ledger.transaction_date, DATE(inventory_ledger.created_at)), '%Y-%m-%d') as transactionDate,
         DATE_FORMAT(inventory_ledger.created_at, '%Y-%m-%d %H:%i:%s') as transactionTime,
         inventory_ledger.created_at as createdAt,
@@ -416,7 +495,7 @@ const getTransactionList = async (req, res) => {
         quantity: parseFloat(trans.quantity || 0),
         beforeQuantity,
         afterQuantity,
-        amount: 0,
+        amount: parseFloat(trans.amount || 0),
         transactionTypeText: transactionTypeName,
         transactionNo: trans.transactionNo || trans.referenceNo || '未知', // 优先使用transaction_no，其次使用reference_no
       };
@@ -426,31 +505,43 @@ const getTransactionList = async (req, res) => {
     // 直接使用 SQL 查询结果，不再逐物料查全量历史重算（消除 N+1 查询）。
 
     // 获取统计信息 - 重新计算正确的统计数据
-    // 修改统计查询条件，移除materials表的引用，只保留inventory_ledger表的条件
     const statsConditions = [];
     const statsParams = [];
 
-    if (startDate && endDate) {
-      statsConditions.push('transaction_date BETWEEN ? AND ?');
-      statsParams.push(startDate, endDate);
+    if (startDate) {
+      statsConditions.push('inventory_ledger.transaction_date >= ?');
+      statsParams.push(startDate);
+    }
+
+    if (endDate) {
+      statsConditions.push('inventory_ledger.transaction_date <= ?');
+      statsParams.push(endDate);
     }
 
     if (materialName) {
       statsConditions.push(
-        'material_id IN (SELECT id FROM materials WHERE name LIKE ? OR code LIKE ?)'
+        'inventory_ledger.material_id IN (SELECT id FROM materials WHERE name LIKE ? OR code LIKE ?)'
       );
       statsParams.push(`%${materialName}%`, `%${materialName}%`);
     }
 
-    if (transactionType) {
-      statsConditions.push('transaction_type = ?');
-      statsParams.push(transactionType);
+    if (transactionTypeFilter) {
+      statsConditions.push(transactionTypeFilter.sql);
+      statsParams.push(...transactionTypeFilter.params);
     }
 
     if (locationId) {
-      statsConditions.push('location_id = ?');
+      statsConditions.push('inventory_ledger.location_id = ?');
       statsParams.push(locationId);
     }
+
+    await appendLedgerLocationScope(
+      req,
+      'inventory_ledger.location_id',
+      locationId,
+      statsConditions,
+      statsParams
+    );
 
     const whereClauseForStats =
       statsConditions.length > 0 ? 'WHERE ' + statsConditions.join(' AND ') : '';
@@ -480,24 +571,36 @@ const getTransactionList = async (req, res) => {
       `SELECT
          COUNT(*) as totalTransactions,
          SUM(CASE
-           WHEN ${increasePlaceholders ? `transaction_type IN (${increasePlaceholders})` : '1=0'} THEN 1
+           WHEN ${increasePlaceholders ? `inventory_ledger.transaction_type IN (${increasePlaceholders})` : '1=0'} THEN 1
            ELSE 0
          END) as inboundCount,
          SUM(CASE
-           WHEN ${decreasePlaceholders ? `transaction_type IN (${decreasePlaceholders})` : '1=0'} THEN 1
+           WHEN ${decreasePlaceholders ? `inventory_ledger.transaction_type IN (${decreasePlaceholders})` : '1=0'} THEN 1
            ELSE 0
          END) as outboundCount,
          SUM(CASE
-           WHEN ${transferPlaceholders ? `transaction_type IN (${transferPlaceholders})` : '1=0'} THEN 1
+           WHEN ${transferPlaceholders ? `inventory_ledger.transaction_type IN (${transferPlaceholders})` : '1=0'} THEN 1
            ELSE 0
          END) as transferCount,
          SUM(CASE
-           WHEN LOWER(transaction_type) = 'check' OR LOWER(transaction_type) = '盘点' THEN 1
+           WHEN LOWER(inventory_ledger.transaction_type) = 'check' OR LOWER(inventory_ledger.transaction_type) = '盘点' THEN 1
            ELSE 0
          END) as checkCount,
-         SUM(ABS(quantity)) as totalQuantity,
-         COUNT(DISTINCT operator) as uniqueOperators
+         SUM(ABS(inventory_ledger.quantity)) as totalQuantity,
+         COALESCE(
+           SUM(
+             COALESCE(
+               NULLIF(inventory_ledger.total_value, 0),
+               ABS(COALESCE(inventory_ledger.quantity, 0)) *
+                 COALESCE(NULLIF(inventory_ledger.unit_cost, 0), m_stats.cost_price, 0),
+               0
+             )
+           ),
+           0
+         ) as totalAmount,
+         COUNT(DISTINCT inventory_ledger.operator) as uniqueOperators
        FROM inventory_ledger
+       LEFT JOIN materials m_stats ON inventory_ledger.material_id = m_stats.id
        ${whereClauseForStats}`,
       statsQueryParams
     );
@@ -505,9 +608,9 @@ const getTransactionList = async (req, res) => {
     // 处理统计数据
     // 如果有交易类型筛选，在这里进行过滤
     let _filteredTransactions = formattedTransactions;
-    if (transactionType) {
-      _filteredTransactions = formattedTransactions.filter(
-        (trans) => trans.transactionType === transactionType
+    if (transactionTypeFilter) {
+      _filteredTransactions = formattedTransactions.filter((trans) =>
+        transactionTypeFilter.codes.includes(trans.transactionType)
       );
     }
 
@@ -519,7 +622,7 @@ const getTransactionList = async (req, res) => {
       checkCount: parseInt(statsResult[0].checkCount || 0),
       totalQuantity: parseFloat(statsResult[0].totalQuantity || 0),
       uniqueOperators: parseInt(statsResult[0].uniqueOperators || 0),
-      totalAmount: 0,
+      totalAmount: Number(Number(statsResult[0].totalAmount || 0).toFixed(2)),
     };
 
     // 返回处理后的数据
@@ -591,9 +694,14 @@ const getTransactionStats = async (req, res) => {
     const conditions = [];
     const params = [];
 
-    if (startDate && endDate) {
-      conditions.push('t.transaction_date BETWEEN ? AND ?');
-      params.push(startDate, endDate);
+    if (startDate) {
+      conditions.push('t.transaction_date >= ?');
+      params.push(startDate);
+    }
+
+    if (endDate) {
+      conditions.push('t.transaction_date <= ?');
+      params.push(endDate);
     }
 
     if (materialName) {
@@ -601,9 +709,10 @@ const getTransactionStats = async (req, res) => {
       params.push(`%${materialName}%`, `%${materialName}%`);
     }
 
-    if (transactionType) {
-      conditions.push('t.transaction_type = ?');
-      params.push(transactionType);
+    const statsTypeFilter = await resolveLedgerTransactionTypeFilter(transactionType, 't');
+    if (statsTypeFilter) {
+      conditions.push(statsTypeFilter.sql);
+      params.push(...statsTypeFilter.params);
     }
 
     if (locationId) {
@@ -654,7 +763,7 @@ const getTransactionStats = async (req, res) => {
     const currentDate = new Date(startDateObj);
 
     while (currentDate <= endDateObj) {
-      dateRange.push(new Date(currentDate).toISOString().split('T')[0]);
+      dateRange.push(toLocalDateString(currentDate));
       currentDate.setDate(currentDate.getDate() + 1);
     }
 
@@ -692,12 +801,8 @@ const getTransactionStats = async (req, res) => {
         if (typeof item.date === 'string') {
           // 如果已经是字符串，直接使用
           dateStr = item.date.split(' ')[0]; // 去除时间部分
-        } else if (typeof item.date.toISOString === 'function') {
-          // 如果是Date对象
-          dateStr = item.date.toISOString().split('T')[0];
-        } else if (item.date instanceof Date) {
-          // 兼容处理
-          dateStr = item.date.toISOString().split('T')[0];
+        } else if (item.date instanceof Date || typeof item.date.toISOString === 'function') {
+          dateStr = toLocalDateString(item.date);
         }
 
         if (dateStr) {
@@ -777,13 +882,19 @@ const exportInventoryReport = async (req, res) => {
       endDate = '',
     } = req.query;
 
+    const allowedReportTypes = new Set(['summary', 'location', 'value', 'period', 'warning', 'aging']);
+    const normalizedReportType = String(reportType || '').trim() || 'summary';
+    if (!allowedReportTypes.has(normalizedReportType)) {
+      return ResponseHandler.error(res, '不支持的库存报表类型', 'VALIDATION_ERROR', 400);
+    }
+
     // 构建查询条件
     let whereClause = 'WHERE 1=1';
     const params = [];
 
     if (materialName) {
-      whereClause += ' AND (m.name LIKE ? OR m.code LIKE ?)';
-      params.push(`%${materialName}%`, `%${materialName}%`);
+      whereClause += ' AND (m.name LIKE ? OR m.code LIKE ? OR m.specs LIKE ?)';
+      params.push(`%${materialName}%`, `%${materialName}%`, `%${materialName}%`);
     }
 
     if (categoryId) {
@@ -791,7 +902,10 @@ const exportInventoryReport = async (req, res) => {
       params.push(categoryId);
     }
 
-    if (locationId) {
+    const baseMaterialWhereClause = whereClause;
+    const baseMaterialParams = [...params];
+
+    if (locationId && ['summary', 'location', 'value', 'aging'].includes(normalizedReportType)) {
       whereClause += ' AND s.location_id = ?';
       params.push(locationId);
     }
@@ -799,42 +913,86 @@ const exportInventoryReport = async (req, res) => {
     let query = '';
     let reportData = [];
 
-    if (reportType === 'summary') {
-      // 库存汇总报表（字段名使用驼峰命名）
+    if (normalizedReportType === 'summary') {
+      // 库存汇总报表（按真实库位聚合，包含跨仓调拨库存）
       query = `
         SELECT
-          m.code as materialCode,
-          m.name as materialName,
-          m.specs as specification,
-          c.name as categoryName,
-          COALESCE(SUM(s.quantity), 0) as quantity,
-          u.name as unitName,
-          m.cost_price as unitPrice,
-          COALESCE(SUM(s.quantity * m.cost_price), 0) as totalValue,
-          COUNT(DISTINCT s.location_id) as locationCount,
-          m.min_stock as safetyStock
+          m.code as 物料编码,
+          m.name as 物料名称,
+          m.specs as 规格,
+          c.name as 类别,
+          COALESCE(SUM(s.quantity), 0) as 库存数量,
+          u.name as 单位,
+          m.cost_price as 单价,
+          COALESCE(SUM(s.quantity * m.cost_price), 0) as 总价值,
+          COUNT(DISTINCT CASE WHEN s.quantity > 0 THEN s.location_id END) as 库位数量,
+          m.min_stock as 安全库存
         FROM materials m
-        LEFT JOIN ${STOCK_SUBQUERY} s ON m.id = s.material_id
+        LEFT JOIN (
+          SELECT il.material_id, il.location_id, COALESCE(SUM(il.quantity), 0) as quantity
+          FROM inventory_ledger il
+          WHERE COALESCE(il.batch_number, '') <> '__LOCATION_LOCK__'
+          GROUP BY il.material_id, il.location_id
+          HAVING SUM(il.quantity) > 0
+        ) s ON m.id = s.material_id
         LEFT JOIN categories c ON m.category_id = c.id
         LEFT JOIN units u ON m.unit_id = u.id
         ${whereClause}
         GROUP BY m.id, m.code, m.name, m.specs, c.name, m.cost_price, u.name, m.min_stock
+        HAVING COALESCE(SUM(s.quantity), 0) > 0
         ORDER BY m.code
       `;
-    } else if (reportType === 'location') {
-      // 库存分布报表（字段名使用驼峰命名）
+    } else if (normalizedReportType === 'aging') {
       query = `
         SELECT
-          m.code as materialCode,
-          m.name as materialName,
-          m.specs as specification,
-          c.name as categoryName,
-          l.name as locationName,
-          COALESCE(s.quantity, 0) as quantity,
-          u.name as unitName,
-          m.cost_price as unitPrice,
-          COALESCE(s.quantity * m.cost_price, 0) as totalValue,
-          DATE_FORMAT(s.updated_at, '%Y-%m-%d %H:%i:%s') as lastMoveDate
+          m.code as 物料编码,
+          m.name as 物料名称,
+          m.specs as 规格,
+          c.name as 类别,
+          COALESCE(SUM(s.quantity), 0) as 库存数量,
+          u.name as 单位,
+          COALESCE(SUM(s.quantity) * IFNULL(m.cost_price, 0), 0) as 库存金额,
+          DATE_FORMAT(MIN(first_in.date), '%Y-%m-%d') as 首次入库日期,
+          COALESCE(DATEDIFF(NOW(), MIN(first_in.date)), 0) as 库龄天数
+        FROM (
+          SELECT il.material_id, il.location_id, SUM(il.quantity) as quantity
+          FROM inventory_ledger il
+          WHERE COALESCE(il.batch_number, '') <> '__LOCATION_LOCK__'
+          GROUP BY il.material_id, il.location_id
+          HAVING SUM(il.quantity) > 0
+        ) s
+        LEFT JOIN materials m ON s.material_id = m.id
+        LEFT JOIN categories c ON m.category_id = c.id
+        LEFT JOIN units u ON m.unit_id = u.id
+        LEFT JOIN (
+          SELECT material_id, MIN(created_at) as date
+          FROM inventory_ledger
+          WHERE transaction_type IN (
+            'inbound', 'purchase_inbound', 'production_inbound', 'outsourced_inbound',
+            'in', 'return_in', 'other_in',
+            '入库', '采购入库', '生产入库', '委外入库', '归还入库', '其他入库'
+          )
+          GROUP BY material_id
+        ) first_in ON m.id = first_in.material_id
+        ${whereClause}
+        GROUP BY m.id, m.code, m.name, m.specs, c.name, m.cost_price, u.name
+        HAVING COALESCE(SUM(s.quantity), 0) > 0
+        ORDER BY 库龄天数 DESC, m.code
+      `;
+    } else if (normalizedReportType === 'location') {
+      // 库存分布报表
+      query = `
+        SELECT
+          m.code as 物料编码,
+          m.name as 物料名称,
+          m.specs as 规格,
+          c.name as 类别,
+          l.name as 仓库位置,
+          COALESCE(s.quantity, 0) as 库存数量,
+          u.name as 单位,
+          m.cost_price as 单价,
+          COALESCE(s.quantity * m.cost_price, 0) as 总价值,
+          DATE_FORMAT(s.updated_at, '%Y-%m-%d %H:%i:%s') as 最后移动日期
         FROM materials m
         LEFT JOIN ${STOCK_SUBQUERY} s ON m.id = s.material_id
         LEFT JOIN categories c ON m.category_id = c.id
@@ -843,24 +1001,26 @@ const exportInventoryReport = async (req, res) => {
         ${whereClause}
         ORDER BY m.code, l.name
       `;
-    } else if (reportType === 'value') {
-      // 库存价值报表（字段名使用驼峰命名）
+    } else if (normalizedReportType === 'value') {
+      // 库存价值报表
       query = `
         SELECT
-          c.name as categoryName,
-          COUNT(DISTINCT m.id) as materialCount,
-          COALESCE(SUM(s.quantity), 0) as totalQuantity,
-          COALESCE(SUM(s.quantity * m.cost_price), 0) as totalValue,
-          COALESCE(AVG(m.cost_price), 0) as averagePrice
+          c.name as 物料类别,
+          COUNT(DISTINCT m.id) as 物料数量,
+          COALESCE(SUM(s.quantity), 0) as 总库存量,
+          COALESCE(SUM(s.quantity * m.cost_price), 0) as 总价值,
+          COALESCE(AVG(m.cost_price), 0) as 平均单价
         FROM categories c
         LEFT JOIN materials m ON c.id = m.category_id
         LEFT JOIN ${STOCK_SUBQUERY} s ON m.id = s.material_id
         ${whereClause}
         GROUP BY c.id, c.name
-        ORDER BY totalValue DESC
+        ORDER BY 总价值 DESC
       `;
-    } else if (reportType === 'period') {
-      // 期间库存报表（字段名使用驼峰命名）
+    } else if (normalizedReportType === 'period') {
+      // 期间库存报表（不包含无别名 s 的 location 条件，由 calculatePeriodInventoryBatch 按库位计算）
+      params.length = 0;
+      params.push(...baseMaterialParams);
       query = `
         SELECT
           m.id,
@@ -869,25 +1029,19 @@ const exportInventoryReport = async (req, res) => {
           m.specs as specification,
           c.name as categoryName,
           u.name as unitName,
-          m.cost_price as unitPrice,
-          0 as beginningQuantity,
-          0 as beginningValue,
-          0 as inboundQuantity,
-          0 as inboundValue,
-          0 as outboundQuantity,
-          0 as outboundValue,
-          0 as endingQuantity,
-          0 as endingValue,
-          0 as turnoverRate,
-          0 as turnoverDays
+          m.cost_price as unitPrice
         FROM materials m
         LEFT JOIN categories c ON m.category_id = c.id
         LEFT JOIN units u ON m.unit_id = u.id
-        ${whereClause}
+        ${baseMaterialWhereClause}
         ORDER BY m.code
       `;
-    } else if (reportType === 'warning') {
+    } else if (normalizedReportType === 'warning') {
       // 低库存预警报表
+      const warningLocationSql = locationId ? 'WHERE current_stock.location_id = ?' : '';
+      params.length = 0;
+      if (locationId) params.push(locationId);
+      params.push(...baseMaterialParams);
       query = `
         SELECT
           m.code as '物料编码',
@@ -895,28 +1049,39 @@ const exportInventoryReport = async (req, res) => {
           m.specs as '规格',
           c.name as '类别',
           COALESCE(stock_summary.total_quantity, 0) as '当前库存',
-          u.name as '单位',
           m.min_stock as '安全库存',
+          (COALESCE(stock_summary.total_quantity, 0) - m.min_stock) as '差额',
+          (m.min_stock - COALESCE(stock_summary.total_quantity, 0)) as '建议采购',
+          u.name as '单位',
+          DATE_FORMAT(lp.last_purchase_date, '%Y-%m-%d') as '最后采购日期',
           CASE
-            WHEN COALESCE(stock_summary.total_quantity, 0) = 0 THEN '零库存'
-            WHEN COALESCE(stock_summary.total_quantity, 0) < m.min_stock THEN '低库存'
-            ELSE '正常'
-          END as '库存状态'
+            WHEN COALESCE(stock_summary.total_quantity, 0) = 0 THEN '紧急'
+            WHEN COALESCE(stock_summary.total_quantity, 0) < m.min_stock * 0.5 THEN '警告'
+            ELSE '关注'
+          END as '预警等级'
         FROM materials m
         LEFT JOIN (
           SELECT material_id, SUM(quantity) as total_quantity
           FROM ${STOCK_SUBQUERY} as current_stock
+          ${warningLocationSql}
           GROUP BY material_id
         ) stock_summary ON m.id = stock_summary.material_id
+        LEFT JOIN (
+          SELECT material_id, MAX(COALESCE(transaction_date, DATE(created_at))) as last_purchase_date
+          FROM inventory_ledger
+          WHERE quantity > 0 AND transaction_type IN ('purchase_inbound', 'inbound', '采购入库')
+          GROUP BY material_id
+        ) lp ON m.id = lp.material_id
         LEFT JOIN categories c ON m.category_id = c.id
         LEFT JOIN units u ON m.unit_id = u.id
-        ${whereClause}
-        HAVING COALESCE(stock_summary.total_quantity, 0) <= m.min_stock
+        ${baseMaterialWhereClause}
+          AND m.min_stock > 0
+          AND (stock_summary.total_quantity < m.min_stock OR stock_summary.total_quantity IS NULL)
         ORDER BY 当前库存 ASC, m.code
       `;
     }
 
-    const [rows] = await connection.execute(query, params);
+    const [rows] = await connection.query(query, params);
     reportData = rows;
 
     if (reportData.length === 0) {
@@ -924,7 +1089,7 @@ const exportInventoryReport = async (req, res) => {
     }
 
     // 如果是期间库存报表，需要计算实际的期间数据
-    if (reportType === 'period') {
+    if (normalizedReportType === 'period') {
       const periodMap = await calculatePeriodInventoryBatch(
         connection,
         reportData.map((row) => row.id),
@@ -937,7 +1102,12 @@ const exportInventoryReport = async (req, res) => {
         const periodData = periodMap.get(String(id)) || buildEmptyPeriodInventory();
 
         return {
-          ...rest,
+          物料编码: rest.materialCode,
+          物料名称: rest.materialName,
+          规格: rest.specification,
+          类别: rest.categoryName,
+          单位: rest.unitName,
+          单价: rest.unitPrice,
           期初数量: periodData.beginningQuantity,
           期初金额: periodData.beginningValue,
           本期收入数量: periodData.inboundQuantity,
@@ -958,7 +1128,7 @@ const exportInventoryReport = async (req, res) => {
 
     // 根据报表类型设置工作表名称
     let sheetName = '库存报表';
-    switch (reportType) {
+    switch (normalizedReportType) {
       case 'summary':
         sheetName = '库存汇总报表';
         break;
@@ -967,6 +1137,12 @@ const exportInventoryReport = async (req, res) => {
         break;
       case 'value':
         sheetName = '库存价值报表';
+        break;
+      case 'period':
+        sheetName = '期间库存报表';
+        break;
+      case 'aging':
+        sheetName = '库龄分析报表';
         break;
       case 'warning':
         sheetName = '低库存预警报表';
@@ -978,13 +1154,15 @@ const exportInventoryReport = async (req, res) => {
     // 根据报表类型设置列
     const headers = Object.keys(reportData[0] || {});
     const colWidths =
-      reportType === 'summary'
+      normalizedReportType === 'summary'
         ? [15, 30, 20, 15, 12, 8, 12, 15, 10, 12]
-        : reportType === 'location'
+        : normalizedReportType === 'location'
           ? [15, 30, 20, 15, 15, 12, 8, 12, 15, 20]
-          : reportType === 'value'
+          : normalizedReportType === 'value'
             ? [20, 12, 15, 18, 12]
-            : [15, 30, 20, 15, 12, 8, 12, 10];
+            : normalizedReportType === 'aging'
+              ? [15, 30, 20, 15, 12, 8, 15, 14, 12]
+              : [15, 30, 20, 15, 12, 8, 12, 10];
 
     worksheet.columns = headers.map((header, index) => ({
       header,
@@ -1008,7 +1186,7 @@ const exportInventoryReport = async (req, res) => {
 
     // 使用英文文件名避免编码问题
     let fileName = 'inventory_report.xlsx';
-    switch (reportType) {
+    switch (normalizedReportType) {
       case 'summary':
         fileName = 'inventory_summary_report.xlsx';
         break;
@@ -1017,6 +1195,12 @@ const exportInventoryReport = async (req, res) => {
         break;
       case 'value':
         fileName = 'inventory_value_report.xlsx';
+        break;
+      case 'period':
+        fileName = 'inventory_period_report.xlsx';
+        break;
+      case 'aging':
+        fileName = 'inventory_aging_report.xlsx';
         break;
       case 'warning':
         fileName = 'inventory_warning_report.xlsx';
@@ -1048,13 +1232,26 @@ const exportTransactionReport = async (req, res) => {
       locationId = '',
     } = req.query;
 
+    const transactionTypeFilter = await resolveLedgerTransactionTypeFilter(
+      transactionType,
+      'inventory_ledger'
+    );
+    if (transactionTypeFilter && !transactionTypeFilter.isValid) {
+      return ResponseHandler.error(res, '无效的交易类型', 'BAD_REQUEST', 400);
+    }
+
     // 构建查询条件
     const conditions = [];
     const params = [];
 
-    if (startDate && endDate) {
-      conditions.push('inventory_ledger.transaction_date BETWEEN ? AND ?');
-      params.push(startDate, endDate);
+    if (startDate) {
+      conditions.push('inventory_ledger.transaction_date >= ?');
+      params.push(startDate);
+    }
+
+    if (endDate) {
+      conditions.push('inventory_ledger.transaction_date <= ?');
+      params.push(endDate);
     }
 
     if (materialName) {
@@ -1062,9 +1259,9 @@ const exportTransactionReport = async (req, res) => {
       params.push(`%${materialName}%`, `%${materialName}%`);
     }
 
-    if (transactionType) {
-      conditions.push('inventory_ledger.transaction_type = ?');
-      params.push(transactionType);
+    if (transactionTypeFilter) {
+      conditions.push(transactionTypeFilter.sql);
+      params.push(...transactionTypeFilter.params);
     }
 
     if (locationId) {
@@ -1104,7 +1301,10 @@ const exportTransactionReport = async (req, res) => {
         END as operator,
          inventory_ledger.remark,
          inventory_ledger.before_quantity,
-         inventory_ledger.after_quantity
+         inventory_ledger.after_quantity,
+         inventory_ledger.unit_cost,
+         inventory_ledger.total_value,
+         materials.cost_price as material_cost_price
        FROM inventory_ledger
        LEFT JOIN materials ON inventory_ledger.material_id = materials.id
        LEFT JOIN locations ON inventory_ledger.location_id = locations.id
@@ -1152,8 +1352,14 @@ const exportTransactionReport = async (req, res) => {
         // 设置变动后数量
         record.after_quantity = runningTotal;
 
-        // 设置金额为0
-        record.amount = 0;
+        const unitCost =
+          Number(record.unit_cost || 0) > 0
+            ? Number(record.unit_cost)
+            : Number(record.material_cost_price || 0);
+        record.amount =
+          Number(record.total_value || 0) > 0
+            ? Number(record.total_value)
+            : Number((Math.abs(Number(record.quantity || 0)) * unitCost).toFixed(2));
       }
     });
 
@@ -1198,6 +1404,9 @@ const exportTransactionReport = async (req, res) => {
       { header: '规格', key: '规格', width: 20 },
       { header: '流水类型', key: '流水类型', width: 10 },
       { header: '数量', key: '数量', width: 10 },
+      { header: '变动前数量', key: '变动前数量', width: 12 },
+      { header: '变动后数量', key: '变动后数量', width: 12 },
+      { header: '金额', key: '金额', width: 12 },
       { header: '单位', key: '单位', width: 8 },
       { header: '仓库位置', key: '仓库位置', width: 15 },
       { header: '关联单据类型', key: '关联单据类型', width: 15 },
@@ -1256,6 +1465,12 @@ const getInventoryReport = async (req, res) => {
     const pageNum = pagination.page;
     const pageSizeNum = pagination.pageSize;
 
+    const allowedReportTypes = new Set(['summary', 'aging', 'period', 'location', 'value', 'warning']);
+    const normalizedReportType = String(reportType || '').trim() || 'summary';
+    if (!allowedReportTypes.has(normalizedReportType)) {
+      return ResponseHandler.error(res, '不支持的库存报表类型', 'VALIDATION_ERROR', 400);
+    }
+
     // 构建查询条件
     let whereClause = 'WHERE 1=1';
     const params = [];
@@ -1270,7 +1485,10 @@ const getInventoryReport = async (req, res) => {
       params.push(categoryId);
     }
 
-    if (locationId) {
+    const baseMaterialWhereClause = whereClause;
+    const baseMaterialParams = [...params];
+
+    if (locationId && ['location', 'value'].includes(normalizedReportType)) {
       whereClause += ' AND s.location_id = ?';
       params.push(locationId);
     }
@@ -1278,11 +1496,12 @@ const getInventoryReport = async (req, res) => {
     let query = '';
     let countQuery = '';
     let statisticsData = {};
+    let periodAllMaterialsQuery = '';
+    let periodAllMaterialsParams = [];
 
     // 根据报表类型构建不同的查询
-    if (reportType === 'summary') {
-      // 汇总报表 - 按物料汇总，使用与库存管理页面相同的逻辑
-      // 修改WHERE条件以适应新的查询结构
+    if (normalizedReportType === 'summary') {
+      // 汇总报表 - 按物料汇总（不限制默认库位，完整统计跨仓调拨后的库存）
       let reportWhereClause = 'WHERE 1=1';
       const reportParams = [];
 
@@ -1304,15 +1523,20 @@ const getInventoryReport = async (req, res) => {
       countQuery = `
         SELECT COUNT(*) as total
         FROM (
-          SELECT il.material_id, SUM(il.quantity) as total_quantity
-          FROM inventory_ledger il
-          JOIN materials mat ON il.material_id = mat.id
-          GROUP BY il.material_id
-          HAVING total_quantity > 0
+          SELECT current_stock.material_id
+          FROM (
+            SELECT il.material_id, il.location_id, SUM(il.quantity) as quantity
+            FROM inventory_ledger il
+            WHERE COALESCE(il.batch_number, '') <> '__LOCATION_LOCK__'
+            GROUP BY il.material_id, il.location_id
+            HAVING quantity > 0
+          ) current_stock
+          LEFT JOIN materials m ON current_stock.material_id = m.id
+          LEFT JOIN categories c ON m.category_id = c.id
+          ${reportWhereClause}
+          GROUP BY current_stock.material_id
+          HAVING SUM(current_stock.quantity) > 0
         ) stock_summary
-        LEFT JOIN materials m ON stock_summary.material_id = m.id
-        LEFT JOIN categories c ON m.category_id = c.id
-        ${reportWhereClause.replace('current_stock.location_id', 'stock_summary.material_id')}
       `;
 
       query = `
@@ -1331,8 +1555,7 @@ const getInventoryReport = async (req, res) => {
         FROM (
           SELECT il.material_id, il.location_id, SUM(il.quantity) as quantity
           FROM inventory_ledger il
-          JOIN materials mat ON il.material_id = mat.id
-          WHERE mat.location_id IS NULL OR il.location_id = mat.location_id
+          WHERE COALESCE(il.batch_number, '') <> '__LOCATION_LOCK__'
           GROUP BY il.material_id, il.location_id
           HAVING quantity > 0
         ) current_stock
@@ -1346,14 +1569,10 @@ const getInventoryReport = async (req, res) => {
         LIMIT ${limit} OFFSET ${offset}
       `;
 
-      // 更新参数数组
-      // 注意：LIMIT 和 OFFSET 不能使用参数绑定，必须直接嵌入 SQL
       params.length = 0;
       params.push(...reportParams);
-    } else if (reportType === 'aging') {
+    } else if (normalizedReportType === 'aging') {
       // 库龄分析报表 - 按物料最早入库时间计算
-
-      // 构建WHERE条件
       let reportWhereClause = 'WHERE 1=1';
       const reportParams = [];
 
@@ -1375,16 +1594,20 @@ const getInventoryReport = async (req, res) => {
       countQuery = `
         SELECT COUNT(*) as total
         FROM (
-          SELECT il.material_id, SUM(il.quantity) as total_quantity
-          FROM inventory_ledger il
-          JOIN materials mat ON il.material_id = mat.id
-          WHERE mat.location_id IS NULL OR il.location_id = mat.location_id
-          GROUP BY il.material_id
-          HAVING total_quantity > 0
-        ) stock_summary
-        LEFT JOIN materials m ON stock_summary.material_id = m.id
-        LEFT JOIN categories c ON m.category_id = c.id
-        ${reportWhereClause.replace('current_stock.location_id', 'stock_summary.material_id')}
+          SELECT current_stock.material_id
+          FROM (
+            SELECT il.material_id, il.location_id, SUM(il.quantity) as quantity
+            FROM inventory_ledger il
+            WHERE COALESCE(il.batch_number, '') <> '__LOCATION_LOCK__'
+            GROUP BY il.material_id, il.location_id
+            HAVING quantity > 0
+          ) current_stock
+          LEFT JOIN materials m ON current_stock.material_id = m.id
+          LEFT JOIN categories c ON m.category_id = c.id
+          ${reportWhereClause}
+          GROUP BY current_stock.material_id
+          HAVING SUM(current_stock.quantity) > 0
+        ) aging_summary
       `;
 
       query = `
@@ -1403,8 +1626,7 @@ const getInventoryReport = async (req, res) => {
         FROM (
           SELECT il.material_id, il.location_id, SUM(il.quantity) as quantity
           FROM inventory_ledger il
-          JOIN materials mat ON il.material_id = mat.id
-          WHERE mat.location_id IS NULL OR il.location_id = mat.location_id
+          WHERE COALESCE(il.batch_number, '') <> '__LOCATION_LOCK__'
           GROUP BY il.material_id, il.location_id
           HAVING quantity > 0
         ) current_stock
@@ -1428,16 +1650,16 @@ const getInventoryReport = async (req, res) => {
         LIMIT ${limit} OFFSET ${offset}
       `;
 
-      // 更新参数数组
       params.length = 0;
       params.push(...reportParams);
-    } else if (reportType === 'period') {
-      // 期间库存报表 - 新增的财务库存报表
+    } else if (normalizedReportType === 'period') {
+      params.length = 0;
+      params.push(...baseMaterialParams);
       countQuery = `
         SELECT COUNT(DISTINCT m.id) as total
         FROM materials m
         LEFT JOIN categories c ON m.category_id = c.id
-        ${whereClause}
+        ${baseMaterialWhereClause}
       `;
 
       query = `
@@ -1453,14 +1675,18 @@ const getInventoryReport = async (req, res) => {
         FROM materials m
         LEFT JOIN categories c ON m.category_id = c.id
         LEFT JOIN units u ON m.unit_id = u.id
-        ${whereClause}
+        ${baseMaterialWhereClause}
         ORDER BY m.code
         LIMIT ${limit} OFFSET ${offset}
       `;
-
-      // 为period报表添加参数
-      // 注意：LIMIT 和 OFFSET 不能使用参数绑定，必须直接嵌入 SQL
-    } else if (reportType === 'location') {
+      periodAllMaterialsQuery = `
+        SELECT m.id
+        FROM materials m
+        LEFT JOIN categories c ON m.category_id = c.id
+        ${baseMaterialWhereClause}
+      `;
+      periodAllMaterialsParams = [...baseMaterialParams];
+    } else if (normalizedReportType === 'location') {
       // 库存分布报表 - 按物料和库位展开
       countQuery = `
         SELECT COUNT(*) as total
@@ -1495,10 +1721,7 @@ const getInventoryReport = async (req, res) => {
         ORDER BY m.code, l.name
         LIMIT ${limit} OFFSET ${offset}
       `;
-
-      // 为location报表添加参数
-      // 注意：LIMIT 和 OFFSET 不能使用参数绑定，必须直接嵌入 SQL
-    } else if (reportType === 'value') {
+    } else if (normalizedReportType === 'value') {
       // 库存价值报表
       countQuery = `
         SELECT COUNT(DISTINCT c.id) as total
@@ -1516,7 +1739,7 @@ const getInventoryReport = async (req, res) => {
           COALESCE(SUM(s.quantity), 0) as totalQuantity,
           COALESCE(SUM(s.quantity * m.cost_price), 0) as totalValue,
           COALESCE(AVG(m.cost_price), 0) as averagePrice,
-          COALESCE(SUM(s.quantity * m.cost_price) / (SELECT SUM(s2.quantity * m2.cost_price) FROM ${SIMPLE_STOCK_SUBQUERY} as s2 JOIN materials m2 ON s2.material_id = m2.id) * 100, 0) as valuePercent
+          COALESCE(SUM(s.quantity * m.cost_price) / NULLIF((SELECT SUM(s2.quantity * m2.cost_price) FROM ${SIMPLE_STOCK_SUBQUERY} as s2 JOIN materials m2 ON s2.material_id = m2.id), 0) * 100, 0) as valuePercent
         FROM categories c
         LEFT JOIN materials m ON c.id = m.category_id
         LEFT JOIN ${STOCK_SUBQUERY} s ON m.id = s.material_id
@@ -1525,22 +1748,26 @@ const getInventoryReport = async (req, res) => {
         ORDER BY totalValue DESC
         LIMIT ${limit} OFFSET ${offset}
       `;
-
-      // 为value报表添加参数
-      // 注意：LIMIT 和 OFFSET 不能使用参数绑定，必须直接嵌入 SQL
-    } else if (reportType === 'warning') {
+    } else if (normalizedReportType === 'warning') {
       // 低库存预警报表
+      const warningLocationSql = locationId ? 'WHERE current_stock.location_id = ?' : '';
+      params.length = 0;
+      if (locationId) params.push(locationId);
+      params.push(...baseMaterialParams);
+
       countQuery = `
         SELECT COUNT(*) as total
         FROM materials m
         LEFT JOIN (
           SELECT material_id, SUM(quantity) as total_quantity
           FROM ${STOCK_SUBQUERY} as current_stock
+          ${warningLocationSql}
           GROUP BY material_id
         ) s ON m.id = s.material_id
         LEFT JOIN categories c ON m.category_id = c.id
-        WHERE m.min_stock > 0 AND (s.total_quantity < m.min_stock OR s.total_quantity IS NULL)
-        ${whereClause.replace('WHERE 1=1', '')}
+        ${baseMaterialWhereClause}
+          AND m.min_stock > 0
+          AND (s.total_quantity < m.min_stock OR s.total_quantity IS NULL)
       `;
 
       query = `
@@ -1555,6 +1782,7 @@ const getInventoryReport = async (req, res) => {
           (COALESCE(s.total_quantity, 0) - m.min_stock) as gap,
           (m.min_stock - COALESCE(s.total_quantity, 0)) as suggestedPurchase,
           u.name as unitName,
+          DATE_FORMAT(lp.last_purchase_date, '%Y-%m-%d') as lastPurchaseDate,
           CASE
             WHEN COALESCE(s.total_quantity, 0) = 0 THEN 'critical'
             WHEN COALESCE(s.total_quantity, 0) < m.min_stock * 0.5 THEN 'high'
@@ -1564,18 +1792,23 @@ const getInventoryReport = async (req, res) => {
         LEFT JOIN (
           SELECT material_id, SUM(quantity) as total_quantity
           FROM ${STOCK_SUBQUERY} as current_stock
+          ${warningLocationSql}
           GROUP BY material_id
         ) s ON m.id = s.material_id
+        LEFT JOIN (
+          SELECT material_id, MAX(COALESCE(transaction_date, DATE(created_at))) as last_purchase_date
+          FROM inventory_ledger
+          WHERE quantity > 0 AND transaction_type IN ('purchase_inbound', 'inbound', '采购入库')
+          GROUP BY material_id
+        ) lp ON m.id = lp.material_id
         LEFT JOIN categories c ON m.category_id = c.id
         LEFT JOIN units u ON m.unit_id = u.id
-        WHERE m.min_stock > 0 AND (s.total_quantity < m.min_stock OR s.total_quantity IS NULL)
-        ${whereClause.replace('WHERE 1=1', '')}
+        ${baseMaterialWhereClause}
+          AND m.min_stock > 0
+          AND (s.total_quantity < m.min_stock OR s.total_quantity IS NULL)
         ORDER BY gap ASC
         LIMIT ${limit} OFFSET ${offset}
       `;
-
-      // 为warning报表添加参数
-      // 注意：LIMIT 和 OFFSET 不能使用参数绑定，必须直接嵌入 SQL
     }
 
     // 执行查询 - 使用query而不是execute，并确保正确传递参数
@@ -1585,45 +1818,65 @@ const getInventoryReport = async (req, res) => {
     // 处理不同类型的报表数据
     let updatedItems = [];
 
-    if (reportType === 'period') {
-      // 期间库存报表 - 计算期初、期末、收入、发出
-      const periodMap = await calculatePeriodInventoryBatch(
+    if (normalizedReportType === 'period') {
+      const [allMaterialRows] = await connection.query(
+        periodAllMaterialsQuery,
+        periodAllMaterialsParams
+      );
+      const allMaterialIds = allMaterialRows.map((row) => row.id);
+      const fullPeriodMap = await calculatePeriodInventoryBatch(
         connection,
-        items.map((item) => item.id),
+        allMaterialIds,
         startDate,
         endDate,
         locationId
       );
       updatedItems = items.map((item) => ({
         ...item,
-        ...(periodMap.get(String(item.id)) || buildEmptyPeriodInventory()),
+        ...(fullPeriodMap.get(String(item.id)) || buildEmptyPeriodInventory()),
       }));
-
-      // 计算统计数据
-      statisticsData = calculatePeriodStatistics(updatedItems);
+      const allPeriodItems = allMaterialIds.map(
+        (id) => fullPeriodMap.get(String(id)) || buildEmptyPeriodInventory()
+      );
+      statisticsData = calculatePeriodStatistics(allPeriodItems);
     } else {
-      // 对于汇总报表，数据已经在查询中正确计算，无需额外处理
       updatedItems = items;
 
-      // 计算汇总报表的统计数据 - 使用全量数据而非当前页
-      if (['summary', 'aging', 'location', 'value', 'warning'].includes(reportType)) {
-        // 执行全量统计查询
-        const [statsResult] = await connection.query(`
+      if (['summary', 'aging', 'location', 'value', 'warning'].includes(normalizedReportType)) {
+        let statsWhere = 'WHERE 1=1';
+        const statsQueryParams = [];
+        if (materialName) {
+          statsWhere += ' AND (m.name LIKE ? OR m.code LIKE ? OR m.specs LIKE ?)';
+          statsQueryParams.push(`%${materialName}%`, `%${materialName}%`, `%${materialName}%`);
+        }
+        if (categoryId) {
+          statsWhere += ' AND m.category_id = ?';
+          statsQueryParams.push(categoryId);
+        }
+        if (locationId) {
+          statsWhere += ' AND current_stock.location_id = ?';
+          statsQueryParams.push(locationId);
+        }
+
+        const [statsResult] = await connection.query(
+          `
           SELECT
             COUNT(DISTINCT m.id) as totalItems,
             COALESCE(SUM(current_stock.quantity * IFNULL(m.cost_price, 0)), 0) as totalValue,
             COUNT(DISTINCT current_stock.location_id) as totalLocations,
-            SUM(CASE WHEN current_stock.quantity < m.min_stock THEN 1 ELSE 0 END) as lowStock
+            SUM(CASE WHEN IFNULL(m.min_stock, 0) > 0 AND current_stock.quantity < m.min_stock THEN 1 ELSE 0 END) as lowStock
           FROM (
             SELECT il.material_id, il.location_id, SUM(il.quantity) as quantity
             FROM inventory_ledger il
-            JOIN materials mat ON il.material_id = mat.id
-            WHERE mat.location_id IS NULL OR il.location_id = mat.location_id
+            WHERE COALESCE(il.batch_number, '') <> '__LOCATION_LOCK__'
             GROUP BY il.material_id, il.location_id
             HAVING quantity > 0
           ) current_stock
           LEFT JOIN materials m ON current_stock.material_id = m.id
-        `);
+          ${statsWhere}
+        `,
+          statsQueryParams
+        );
 
         statisticsData = {
           totalItems: parseInt(statsResult[0].totalItems) || 0,
@@ -1981,9 +2234,10 @@ const getInventoryLedger = async (req, res) => {
       params.push(...ledgerScopeParams);
     }
 
-    if (transactionType) {
-      whereClause += ' AND t.transaction_type = ?';
-      params.push(transactionType);
+    const ledgerTypeFilter = await resolveLedgerTransactionTypeFilter(transactionType, 't');
+    if (ledgerTypeFilter) {
+      whereClause += ` AND ${ledgerTypeFilter.sql}`;
+      params.push(...ledgerTypeFilter.params);
     }
 
     // 查询总数
@@ -2085,13 +2339,29 @@ const getInventoryLedger = async (req, res) => {
       };
     });
 
-    // 计算汇总统计
+    // 计算全量筛选汇总统计（而非仅对当前分页切片求和）
+    const [ledgerStatsRows] = await connection.query(
+      `
+      SELECT
+        COALESCE(SUM(CASE WHEN t.quantity > 0 THEN t.quantity ELSE 0 END), 0) as totalInQuantity,
+        COALESCE(SUM(CASE WHEN t.quantity > 0 THEN COALESCE(NULLIF(t.total_value, 0), t.quantity * COALESCE(NULLIF(t.unit_cost, 0), m.cost_price, 0)) ELSE 0 END), 0) as totalInValue,
+        COALESCE(SUM(CASE WHEN t.quantity < 0 THEN ABS(t.quantity) ELSE 0 END), 0) as totalOutQuantity,
+        COALESCE(SUM(CASE WHEN t.quantity < 0 THEN COALESCE(NULLIF(t.total_value, 0), ABS(t.quantity) * COALESCE(NULLIF(t.unit_cost, 0), m.cost_price, 0)) ELSE 0 END), 0) as totalOutValue
+      FROM inventory_ledger t
+      LEFT JOIN materials m ON t.material_id = m.id
+      LEFT JOIN categories c ON m.category_id = c.id
+      LEFT JOIN locations l ON t.location_id = l.id
+      ${whereClause}
+    `,
+      params
+    );
+    const ledgerStatsRow = ledgerStatsRows[0] || {};
     const statistics = {
       totalTransactions: countResult[0].total,
-      totalInQuantity: processedItems.reduce((sum, item) => sum + item.inQuantity, 0),
-      totalInValue: processedItems.reduce((sum, item) => sum + item.inValue, 0),
-      totalOutQuantity: processedItems.reduce((sum, item) => sum + item.outQuantity, 0),
-      totalOutValue: processedItems.reduce((sum, item) => sum + item.outValue, 0),
+      totalInQuantity: parseFloat(ledgerStatsRow.totalInQuantity || 0),
+      totalInValue: parseFloat(ledgerStatsRow.totalInValue || 0),
+      totalOutQuantity: parseFloat(ledgerStatsRow.totalOutQuantity || 0),
+      totalOutValue: parseFloat(ledgerStatsRow.totalOutValue || 0),
     };
 
     ResponseHandler.paginated(
@@ -2213,14 +2483,21 @@ const getMovements = async (req, res) => {
   try {
     const {
       page = 1,
-      limit = 20,
+      limit,
+      pageSize,
       materialId,
       locationId,
       transactionType,
       startDate,
       endDate,
     } = req.query;
-    const pagination = parsePagination(page, limit, { defaultPageSize: 20, maxPageSize: 100 });
+    const materialSearch = String(
+      req.query.materialName || req.query.search || req.query.keyword || ''
+    ).trim();
+    const pagination = parsePagination(page, limit ?? pageSize ?? 20, {
+      defaultPageSize: 20,
+      maxPageSize: 100,
+    });
 
     // 构建查询条件
     let whereClause = 'WHERE 1=1';
@@ -2229,6 +2506,11 @@ const getMovements = async (req, res) => {
     if (materialId) {
       whereClause += ' AND l.material_id = ?';
       queryParams.push(materialId);
+    }
+
+    if (materialSearch) {
+      whereClause += ' AND (m.name LIKE ? OR m.code LIKE ?)';
+      queryParams.push(`%${materialSearch}%`, `%${materialSearch}%`);
     }
 
     if (locationId) {
@@ -2250,9 +2532,10 @@ const getMovements = async (req, res) => {
       queryParams.push(...ledgerScopeParams);
     }
 
-    if (transactionType) {
-      whereClause += ' AND l.transaction_type = ?';
-      queryParams.push(transactionType);
+    const detailExportTypeFilter = await resolveLedgerTransactionTypeFilter(transactionType, 'l');
+    if (detailExportTypeFilter) {
+      whereClause += ` AND ${detailExportTypeFilter.sql}`;
+      queryParams.push(...detailExportTypeFilter.params);
     }
 
     if (startDate) {

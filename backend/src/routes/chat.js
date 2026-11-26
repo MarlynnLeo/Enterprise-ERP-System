@@ -20,7 +20,7 @@ router.use(authenticateToken);
 
 const CHAT_ACCESS_PERMISSIONS = ['chat:access', 'system:notifications'];
 const CHAT_SEND_PERMISSIONS = ['chat:send', 'chat:access', 'system:notifications'];
-const CHAT_MANAGE_PERMISSIONS = ['chat:manage', 'chat:access', 'system:notifications'];
+const CHAT_MANAGE_PERMISSIONS = ['chat:manage', 'chat:access'];
 const MAX_GROUP_NAME_LENGTH = 100;
 const MAX_GROUP_MEMBERS = 100;
 

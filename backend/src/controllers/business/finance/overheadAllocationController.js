@@ -1,6 +1,8 @@
 const OverheadAllocationService = require('../../../services/business/OverheadAllocationService');
 const { ResponseHandler } = require('../../../utils/responseHandler');
 const { safeParseId } = require('../../../utils/safeParseId');
+const BusinessError = require('../../../utils/BusinessError');
+const { mapKeysToSnake } = require('../../../utils/fieldMap');
 
 class OverheadAllocationController {
   /**
@@ -8,22 +10,27 @@ class OverheadAllocationController {
    */
   static async getConfigs(req, res) {
     try {
+      const rawIsActive = req.query.is_active ?? req.query.isActive;
+      const rawIsGlobal = req.query.is_global ?? req.query.isGlobal;
       const filters = {
         isActive:
-          req.query.is_active !== undefined
-            ? req.query.is_active === '1' || req.query.is_active === 'true'
+          rawIsActive !== undefined
+            ? rawIsActive === '1' || rawIsActive === 'true' || rawIsActive === true
             : undefined,
-        costCenterId: req.query.cost_center_id,
-        allocationBase: req.query.allocation_base,
-        productId: req.query.product_id,
+        costCenterId: req.query.cost_center_id ?? req.query.costCenterId,
+        allocationBase: req.query.allocation_base ?? req.query.allocationBase,
+        productId: req.query.product_id ?? req.query.productId,
         isGlobal:
-          req.query.is_global !== undefined
-            ? req.query.is_global === '1' || req.query.is_global === 'true'
+          rawIsGlobal !== undefined
+            ? rawIsGlobal === '1' || rawIsGlobal === 'true' || rawIsGlobal === true
             : undefined,
       };
       const configs = await OverheadAllocationService.getConfigs(filters);
       ResponseHandler.success(res, configs, '获取分摊配置列表成功');
     } catch (error) {
+      if (BusinessError.is(error)) {
+        return BusinessError.handleError(res, error, '获取分摊配置列表失败', ResponseHandler);
+      }
       ResponseHandler.error(
         res,
         '获取分摊配置列表失败',
@@ -39,9 +46,13 @@ class OverheadAllocationController {
    */
   static async createConfig(req, res) {
     try {
-      const result = await OverheadAllocationService.createConfig(req.body);
+      const payload = mapKeysToSnake(req.body || {});
+      const result = await OverheadAllocationService.createConfig(payload);
       ResponseHandler.success(res, result, '创建分摊配置成功', 201);
     } catch (error) {
+      if (BusinessError.is(error)) {
+        return BusinessError.handleError(res, error, '创建分摊配置失败', ResponseHandler);
+      }
       ResponseHandler.error(
         res,
         '创建分摊配置失败',
@@ -63,9 +74,13 @@ class OverheadAllocationController {
       } catch {
         return ResponseHandler.error(res, '无效的配置ID', 'VALIDATION_ERROR', 400);
       }
-      const result = await OverheadAllocationService.updateConfig(id, req.body);
+      const payload = mapKeysToSnake(req.body || {});
+      const result = await OverheadAllocationService.updateConfig(id, payload);
       ResponseHandler.success(res, result, '更新分摊配置成功');
     } catch (error) {
+      if (BusinessError.is(error)) {
+        return BusinessError.handleError(res, error, '更新分摊配置失败', ResponseHandler);
+      }
       ResponseHandler.error(
         res,
         '更新分摊配置失败',
@@ -90,6 +105,9 @@ class OverheadAllocationController {
       const result = await OverheadAllocationService.deleteConfig(id);
       ResponseHandler.success(res, result, '删除分摊配置成功');
     } catch (error) {
+      if (BusinessError.is(error)) {
+        return BusinessError.handleError(res, error, '删除分摊配置失败', ResponseHandler);
+      }
       ResponseHandler.error(
         res,
         '删除分摊配置失败',

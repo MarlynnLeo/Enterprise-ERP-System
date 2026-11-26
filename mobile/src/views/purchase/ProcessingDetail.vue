@@ -9,7 +9,7 @@
     <div v-else-if="processing" class="content">
       <div class="hero">
         <div>
-          <div class="code">{{ processing.processingNo || processing.processingCode || processing.processingNo || '-' }}</div>
+          <div class="code">{{ processing.processingNo || '-' }}</div>
           <div class="name">{{ processing.supplierName || '未关联供应商' }}</div>
         </div>
         <Tag :type="statusType(processing.status)">{{ statusText(processing.status) }}</Tag>
@@ -17,7 +17,7 @@
 
       <CellGroup inset title="基本信息">
         <Cell title="加工日期" :value="dateText(processing.processingDate)" />
-        <Cell title="预计交付" :value="dateText(processing.expectedDeliveryDate || processing.expectedDate)" />
+        <Cell title="预计交付" :value="dateText(processing.expectedDeliveryDate)" />
         <Cell title="联系人" :value="processing.contactPerson || '-'" />
         <Cell title="联系电话" :value="processing.contactPhone || '-'" />
         <Cell title="备注" :label="processing.remarks || '-'" />
@@ -30,7 +30,7 @@
               <div class="item-title">{{ item.materialName || item.materialCode || '未命名物料' }}</div>
               <div class="item-subtitle">{{ item.materialCode || item.specification || '-' }}</div>
             </div>
-            <strong>{{ item.quantity || item.plannedQuantity || 0 }} {{ item.unitName || item.unit || item.unitName || '' }}</strong>
+            <strong>{{ item.quantity || item.plannedQuantity || 0 }} {{ item.unitName || item.unit || '' }}</strong>
           </div>
         </div>
         <Empty v-else description="暂无发料明细" />
@@ -43,7 +43,7 @@
               <div class="item-title">{{ item.productName || item.productCode || item.materialName || item.materialCode || '未命名成品' }}</div>
               <div class="item-subtitle">{{ item.productCode || item.specification || '-' }}</div>
             </div>
-            <strong>{{ item.quantity || item.plannedQuantity || 0 }} {{ item.unitName || item.unit || item.unitName || '' }}</strong>
+            <strong>{{ item.quantity || item.plannedQuantity || 0 }} {{ item.unitName || item.unit || '' }}</strong>
           </div>
         </div>
         <Empty v-else description="暂无成品明细" />
@@ -68,7 +68,7 @@
 </template>
 
 <script setup>
-  import { computed, onMounted, ref } from 'vue'
+  import { computed, onMounted, onActivated, ref } from 'vue'
   import { useRoute, useRouter } from 'vue-router'
   import { Button, Cell, CellGroup, Empty, Loading, NavBar, Tag, showConfirmDialog, showToast } from 'vant'
   import { purchaseApi } from '@/api'
@@ -84,8 +84,8 @@
   const materials = computed(() => processing.value?.materials || [])
   const products = computed(() => processing.value?.products || [])
   const nextAction = computed(() => {
-    if (processing.value?.status === 'pending') return { status: 'confirmed', label: '确认发料' }
-    if (processing.value?.status === 'confirmed') return { status: 'completed', label: '完成加工' }
+    if (processing.value?.status === 'pending') return { status: 'in_progress', label: '发料并下推入库' }
+    if (processing.value?.status === 'confirmed') return { status: 'in_progress', label: '确认发料开始加工' }
     return null
   })
 
@@ -126,7 +126,15 @@
     }
   }
 
+  let activatedOnce = false
   onMounted(fetchDetail)
+  onActivated(() => {
+    if (!activatedOnce) {
+      activatedOnce = true
+      return
+    }
+    fetchDetail()
+  })
 </script>
 
 <style lang="scss" scoped>

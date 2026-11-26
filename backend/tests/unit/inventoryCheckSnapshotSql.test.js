@@ -30,12 +30,12 @@ beforeEach(() => {
       id INTEGER PRIMARY KEY, material_id INTEGER, location_id INTEGER, quantity NUMERIC,
       after_quantity NUMERIC, created_at TEXT
     );
-    CREATE TABLE materials (id INTEGER PRIMARY KEY, code TEXT, name TEXT, specs TEXT, unit_id INTEGER, deleted_at TEXT);
+    CREATE TABLE materials (id INTEGER PRIMARY KEY, code TEXT, name TEXT, specs TEXT, cost_price NUMERIC, unit_id INTEGER, deleted_at TEXT);
     CREATE TABLE units (id INTEGER PRIMARY KEY, name TEXT);
     CREATE TABLE users (id INTEGER PRIMARY KEY, real_name TEXT, username TEXT);
     CREATE TABLE locations (id INTEGER PRIMARY KEY, name TEXT, deleted_at TEXT);
     INSERT INTO locations VALUES (1, '仓库一', NULL), (2, '仓库二', NULL);
-    INSERT INTO materials VALUES (1, 'M1', '物料甲', '', 1, NULL), (2, 'M2', '物料乙', '', 1, NULL);
+    INSERT INTO materials (id, code, name, specs, cost_price, unit_id, deleted_at) VALUES (1, 'M1', '物料甲', '', 0, 1, NULL), (2, 'M2', '物料乙', '', 0, 1, NULL);
     INSERT INTO inventory_ledger VALUES
       (1, 1, 1, 10, 10, '2026-10-20 09:00:00'),
       (2, 1, 1, -2, 8, '2026-10-20 10:00:00'),

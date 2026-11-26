@@ -586,7 +586,7 @@
             <el-tag v-else type="info">未启用</el-tag>
           </el-descriptions-item>
           <el-descriptions-item label="创建人">{{
-            getUserRealName(currentTemplate?.created_by)
+            getUserRealName(currentTemplate?.createdBy)
           }}</el-descriptions-item>
           <el-descriptions-item label="创建时间">{{
             formatDate(currentTemplate?.createdAt)
@@ -848,7 +848,7 @@
               size="small"
               background
               layout="total, sizes, prev, pager, next"
-              @size-change="fetchPickerMaterials"
+              @size-change="(val) => { pickerPage = 1; pickerPageSize = val; fetchPickerMaterials() }"
               @current-change="fetchPickerMaterials"
             />
           </div>

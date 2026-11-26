@@ -143,11 +143,11 @@
           :closable="false"
           class="mb-20"
         />
-        <el-form-item label="减值金额" prop="impairment_amount">
-          <el-input-number v-model="impairmentForm.impairment_amount" :min="0.01" :max="assetInfo.netValue" :precision="2" :step="100" class="w-full" />
+        <el-form-item label="减值金额" prop="impairmentAmount">
+          <el-input-number v-model="impairmentForm.impairmentAmount" :min="0.01" :max="assetInfo.netValue" :precision="2" :step="100" class="w-full" />
         </el-form-item>
-        <el-form-item label="减值日期" prop="impairment_date">
-          <el-date-picker v-model="impairmentForm.impairment_date" type="date" value-format="YYYY-MM-DD" class="w-full" />
+        <el-form-item label="减值日期" prop="impairmentDate">
+          <el-date-picker v-model="impairmentForm.impairmentDate" type="date" value-format="YYYY-MM-DD" class="w-full" />
         </el-form-item>
         <el-form-item label="减值原因" prop="reason">
           <el-input v-model="impairmentForm.reason" type="textarea" :rows="3" placeholder="请输入发生减值的原因（如：损坏、技术淘汰等）" />
@@ -167,7 +167,7 @@
 <script setup>
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import { formatLocalDate } from '@/utils/format';
-import { ref, reactive, computed, onMounted } from 'vue';
+import { ref, reactive, computed, onMounted, onActivated, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus/es/components/message/index';
 import { Back, Right } from '@element-plus/icons-vue';
@@ -182,7 +182,11 @@ const route = useRoute();
 const router = useRouter();
 const authStore = useAuthStore();
 const canViewVoucher = computed(() => authStore.hasPermission('finance:entries:view'));
-const assetId = route.params.id;
+const assetId = computed(() => route.params.id);
+let detailLoadSeq = 0;
+let logsLoadSeq = 0;
+let depHistoryLoadSeq = 0;
+let impHistoryLoadSeq = 0;
 const assetCode = ref('');
 
 const activeTab = ref('changelogs');
@@ -232,13 +236,13 @@ const impairmentDialogVisible = ref(false);
 const submitLoading = ref(false);
 const impairmentFormRef = ref(null);
 const impairmentForm = reactive({
-  impairment_amount: 0,
-  impairment_date: '',
+  impairmentAmount: 0,
+  impairmentDate: '',
   reason: ''
 });
 const impairmentRules = {
-  impairment_amount: [{ required: true, message: '请输入减值金额', trigger: 'blur' }],
-  impairment_date: [{ required: true, message: '请选择减值日期', trigger: 'change' }],
+  impairmentAmount: [{ required: true, message: '请输入减值金额', trigger: 'blur' }],
+  impairmentDate: [{ required: true, message: '请选择减值日期', trigger: 'change' }],
   reason: [{ required: true, message: '请输入减值原因', trigger: 'blur' }]
 };
 const canImpairAsset = computed(() => detailLoaded.value && !loading.value && assetInfo.id && assetInfo.auditStatus === 'approved' && ['in_use', 'idle', '在用', '闲置'].includes(assetInfo.status));
@@ -291,116 +295,125 @@ const goBack = () => {
 };
 
 const loadAssetData = async () => {
-  if (!assetId) return;
+  const targetId = assetId.value;
+  if (!targetId) return;
 
+  const requestSeq = ++detailLoadSeq;
   loading.value = true;
   detailLoaded.value = false;
   try {
-    const response = await financeApi.getAsset(assetId);
-    const data = response.data;
+    const response = await financeApi.getAsset(targetId);
+    if (requestSeq !== detailLoadSeq || String(assetId.value) !== String(targetId)) return;
+    const data = response.data || {};
     Object.assign(assetInfo, data);
-    assetCode.value = data.assetCode;
+    assetCode.value = data.assetCode || '';
     detailLoaded.value = true;
   } catch {
-    ElMessage.error('获取资产详情失败');
+    if (requestSeq === detailLoadSeq) {
+      ElMessage.error('获取资产详情失败');
+    }
   } finally {
-    loading.value = false;
+    if (requestSeq === detailLoadSeq) {
+      loading.value = false;
+    }
   }
 };
 
 const loadChangeLogs = async () => {
-  if (!assetId) return;
+  const targetId = assetId.value;
+  if (!targetId) return;
 
+  const requestSeq = ++logsLoadSeq;
   logsLoading.value = true;
   try {
-    const response = await financeApi.getAssetChangeLogs(assetId);
-    changeLogs.value = (response.data?.logs || []).map(log => ({
-      ...log,
-      changeType: log.changeType ?? log.change_type,
-      changeDate: log.changeDate ?? log.change_date,
-      changedBy: log.changedBy ?? log.changed_by,
-      fieldName: log.fieldName ?? log.field_name,
-      oldValue: log.oldValue ?? log.old_value,
-      newValue: log.newValue ?? log.new_value,
-    }));
+    const response = await financeApi.getAssetChangeLogs(targetId);
+    if (requestSeq !== logsLoadSeq || String(assetId.value) !== String(targetId)) return;
+    changeLogs.value = Array.isArray(response.data?.logs) ? response.data.logs : [];
   } catch (error) {
-    console.error('获取变动记录失败:', error);
+    if (requestSeq === logsLoadSeq) {
+      console.error('获取变动记录失败:', error);
+    }
   } finally {
-    logsLoading.value = false;
+    if (requestSeq === logsLoadSeq) {
+      logsLoading.value = false;
+    }
   }
 };
 
 const loadDepreciationHistory = async () => {
-  if (!assetId) return;
+  const targetId = assetId.value;
+  if (!targetId) return;
 
+  const requestSeq = ++depHistoryLoadSeq;
   depHistoryLoading.value = true;
   try {
-    const response = await financeApi.getAssetDepreciationHistory(assetId);
-    depreciationHistory.value = (response.data || []).map(record => ({
-      ...record,
-      depreciationDate: record.depreciationDate ?? record.depreciation_date,
-      depreciationAmount: record.depreciationAmount ?? record.depreciation_amount,
-      bookValueAfter: record.bookValueAfter ?? record.book_value_after,
-      voucherNo: record.voucherNo ?? record.voucher_no,
-      entryId: record.entryId ?? record.entry_id,
-    }));
+    const response = await financeApi.getAssetDepreciationHistory(targetId);
+    if (requestSeq !== depHistoryLoadSeq || String(assetId.value) !== String(targetId)) return;
+    depreciationHistory.value = Array.isArray(response.data) ? response.data : [];
   } catch (error) {
-    console.error('获取折旧历史失败:', error);
+    if (requestSeq === depHistoryLoadSeq) {
+      console.error('获取折旧历史失败:', error);
+    }
   } finally {
-    depHistoryLoading.value = false;
+    if (requestSeq === depHistoryLoadSeq) {
+      depHistoryLoading.value = false;
+    }
   }
 };
 
 const loadImpairmentHistory = async () => {
-  if (!assetId) return;
+  const targetId = assetId.value;
+  if (!targetId) return;
+  const requestSeq = ++impHistoryLoadSeq;
   impLoading.value = true;
   try {
-    const response = await financeApi.getAssetImpairments(assetId);
-    impairmentHistory.value = (response.data || []).map(record => ({
-      ...record,
-      impairmentDate: record.impairmentDate ?? record.impairment_date,
-      impairmentAmount: record.impairmentAmount ?? record.impairment_amount,
-      handledBy: record.handledBy ?? record.handled_by,
-    }));
+    const response = await financeApi.getAssetImpairments(targetId);
+    if (requestSeq !== impHistoryLoadSeq || String(assetId.value) !== String(targetId)) return;
+    impairmentHistory.value = Array.isArray(response.data) ? response.data : [];
   } catch (error) {
-    console.error('获取减值记录失败:', error);
+    if (requestSeq === impHistoryLoadSeq) {
+      console.error('获取减值记录失败:', error);
+    }
   } finally {
-    impLoading.value = false;
+    if (requestSeq === impHistoryLoadSeq) {
+      impLoading.value = false;
+    }
   }
 };
 
 const openImpairmentDialog = () => {
   if (!canImpairAsset.value) return;
-  impairmentForm.impairment_amount = 0;
-  impairmentForm.impairment_date = formatLocalDate(new Date());
+  impairmentForm.impairmentAmount = 0;
+  impairmentForm.impairmentDate = formatLocalDate(new Date());
   impairmentForm.reason = '';
   impairmentDialogVisible.value = true;
 };
 
 const submitImpairment = async () => {
-  if (!impairmentFormRef.value || submitLoading.value || !canImpairAsset.value) return;
+  const targetId = assetId.value;
+  if (!targetId || !impairmentFormRef.value || submitLoading.value || !canImpairAsset.value) return;
   submitLoading.value = true;
   try {
     const valid = await impairmentFormRef.value.validate().catch(() => false);
     if (!valid) return;
-      if (!Number.isFinite(Number(impairmentForm.impairment_amount)) || Number(impairmentForm.impairment_amount) <= 0) {
-        ElMessage.warning('减值金额必须大于0');
-        return;
-      }
-      if (Number(impairmentForm.impairment_amount) > Number(assetInfo.netValue)) {
-        ElMessage.error('减值金额不能大于当前净值');
-        return;
-      }
+    if (!Number.isFinite(Number(impairmentForm.impairmentAmount)) || Number(impairmentForm.impairmentAmount) <= 0) {
+      ElMessage.warning('减值金额必须大于0');
+      return;
+    }
+    if (Number(impairmentForm.impairmentAmount) > Number(assetInfo.netValue)) {
+      ElMessage.error('减值金额不能大于当前净值');
+      return;
+    }
 
-      try {
-        await financeApi.impairAsset(assetId, { ...impairmentForm });
-        ElMessage.success('减值计提成功');
-        impairmentDialogVisible.value = false;
-        // 重新加载所有相关数据
-        await Promise.all([loadAssetData(), loadChangeLogs(), loadImpairmentHistory()]);
-      } catch (error) {
-        ElMessage.error(getApiErrorMessage(error, '减值计提失败'));
-      }
+    try {
+      await financeApi.impairAsset(targetId, { ...impairmentForm });
+      ElMessage.success('减值计提成功');
+      impairmentDialogVisible.value = false;
+      // 重新加载所有相关数据
+      await Promise.all([loadAssetData(), loadChangeLogs(), loadImpairmentHistory()]);
+    } catch (error) {
+      ElMessage.error(getApiErrorMessage(error, '减值计提失败'));
+    }
   } finally {
     submitLoading.value = false;
   }
@@ -414,13 +427,41 @@ const loadCategoryOptions = async () => {
   }
 };
 
-onMounted(() => {
-  loadCategoryOptions().then(() => {
-    loadAssetData();
-  });
+const reloadAllAssetData = () => {
+  if (!assetId.value) return;
+  impairmentDialogVisible.value = false;
+  voucherModalVisible.value = false;
+  assetCode.value = '';
+  changeLogs.value = [];
+  depreciationHistory.value = [];
+  impairmentHistory.value = [];
+  loadAssetData();
   loadChangeLogs();
   loadDepreciationHistory();
   loadImpairmentHistory();
+};
+
+watch(
+  () => route.params.id,
+  (newId, oldId) => {
+    if (newId && newId !== oldId) {
+      reloadAllAssetData();
+    }
+  }
+);
+
+let activatedOnce = false;
+onMounted(() => {
+  // 类别选项、资产详情与各辅助台账页签并发加载，避免等待类别循环结束才请求详情
+  loadCategoryOptions();
+  reloadAllAssetData();
+  activatedOnce = true;
+});
+
+onActivated(() => {
+  if (activatedOnce && assetId.value) {
+    reloadAllAssetData();
+  }
 });
 </script>
 

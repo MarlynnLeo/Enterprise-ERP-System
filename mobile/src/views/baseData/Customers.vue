@@ -32,6 +32,7 @@
   // 页面配置
   const pageConfig = computed(() => ({
     title: '客户管理',
+    showDataYear: false,
     searchPlaceholder: '搜索客户名称或联系人',
     filterField: 'status',
     tags: [

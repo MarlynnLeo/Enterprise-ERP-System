@@ -98,3 +98,15 @@ test('activation on the last day is included without inventing voucher turnover'
     total_credit_balance: 1000,
   });
 });
+
+test('nonZeroOnly omits zero-balance accounts while preserving summary totals and balance status', async () => {
+  database.exec(
+    "INSERT INTO gl_accounts VALUES (3,'1002','Bank','资产',1,1,0,0,'2026-10-01'), (4,'1122','AR','资产',1,1,0,0,'2026-10-01')"
+  );
+  const full = await getTrialBalance(10, connection);
+  const compact = await getTrialBalance(10, connection, null, { nonZeroOnly: true });
+  expect(full.trialBalance.map((item) => item.account_code)).toEqual(['1001', '1002', '1122', '3001']);
+  expect(compact.trialBalance.map((item) => item.account_code)).toEqual(['1001', '3001']);
+  expect(compact.summary).toEqual(full.summary);
+  expect(compact.isBalanced).toBe(full.isBalanced);
+});

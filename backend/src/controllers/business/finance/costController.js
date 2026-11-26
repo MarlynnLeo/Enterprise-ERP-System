@@ -15,7 +15,6 @@
 
 const costController = {
   ...require('./costSettingsController'),
-  ...require('./costCenterController'),
   ...require('./costCalculationController'),
   ...require('./costReportController'),
   ...require('./costVarianceController'),

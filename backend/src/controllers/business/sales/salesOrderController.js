@@ -17,6 +17,8 @@ const ExcelJS = require('exceljs');
 const { softDelete } = require('../../../utils/softDelete');
 const { getAuthenticatedUserId } = require('../../../utils/authContext');
 const { parsePagination, appendPaginationSQL } = require('../../../utils/safePagination');
+const { currentDateString, toLocalDateString } = require('../../../utils/dateUtils');
+const { buildDateRangeSql } = require('../../../middleware/dataYearScope');
 const { desensitizeDataForUser } = require('../../../utils/desensitizer');
 const {
   buildWorkbenchRevision,
@@ -215,15 +217,21 @@ exports.getSalesOrders = async (req, res) => {
   try {
     const {
       page = 1,
-      pageSize = 10,
-      search = '',
+      pageSize,
+      limit,
+      search: rawSearch = '',
+      keyword = '',
       status = '',
       startDate = '',
       endDate = '',
       operator = '',
     } = req.query;
+    const search = rawSearch || keyword || '';
 
-    const pagination = parsePagination(page, pageSize, { maxPageSize: 100, defaultPageSize: 10 });
+    const pagination = parsePagination(page, pageSize ?? limit ?? 10, {
+      maxPageSize: 100,
+      defaultPageSize: 10,
+    });
 
     const connection = await db.pool.getConnection();
 
@@ -290,7 +298,28 @@ exports.getSalesOrders = async (req, res) => {
         COALESCE(NULLIF(TRIM(u.real_name), ''), u.username) as locked_by_name,
         COALESCE(NULLIF(TRIM(creator.real_name), ''), creator.username) as created_by_name,
         creator.real_name as created_by_real_name,
-        (SELECT COUNT(*) FROM sales_outbound WHERE order_id = so.id AND status = 'draft' AND deleted_at IS NULL) > 0 as has_draft_outbound,
+        EXISTS (
+          SELECT 1
+          FROM sales_outbound sob
+          WHERE sob.status = 'draft'
+            AND sob.deleted_at IS NULL
+            AND (
+              sob.order_id = so.id
+              OR (
+                JSON_VALID(sob.related_orders)
+                AND (
+                  JSON_CONTAINS(sob.related_orders, CAST(so.id AS JSON))
+                  OR JSON_CONTAINS(sob.related_orders, JSON_QUOTE(CAST(so.id AS CHAR)))
+                )
+              )
+              OR EXISTS (
+                SELECT 1
+                FROM sales_outbound_items sobi
+                WHERE sobi.outbound_id = sob.id
+                  AND sobi.source_order_id = so.id
+              )
+            )
+        ) as has_draft_outbound,
         COUNT(*) OVER() as total_count
       FROM sales_orders so
       LEFT JOIN customers c ON so.customer_id = c.id
@@ -339,32 +368,14 @@ exports.getSalesOrders = async (req, res) => {
         orderItems = items;
       }
 
-      // 校正订单状态展示（GET 不写库）；出参仅 camel（salesOrderMap）
+      // 出参仅 camel（salesOrderMap），保持持久化状态与实际预留一致
       const { salesOrderMap } = require('../../../utils/sales/salesFieldMap');
 
       const formattedOrders = orders.map((order) => {
         const items = orderItems.filter((item) => item.order_id === order.id);
 
-        let hasShortage = false;
-        for (const item of items) {
-          if ((parseFloat(item.stock_quantity) || 0) < (parseFloat(item.quantity) || 0)) {
-            hasShortage = true;
-            break;
-          }
-        }
-
-        let status = order.status;
-        if (hasShortage) {
-          if (['ready_to_ship', 'can_ship', 'pending', 'confirmed'].includes(status)) {
-            status = 'shortage';
-          }
-        } else if (['confirmed', 'shortage'].includes(status)) {
-          status = 'ready_to_ship';
-        }
-
         return salesOrderMap.toApi({
           ...order,
-          status,
           items,
         });
       });
@@ -403,8 +414,13 @@ exports.getSalesOrders = async (req, res) => {
 exports.getSalesOrderStatistics = async (req, res) => {
   let connection;
   try {
+    const scopeClause = await ScopeGuard.applyListScope(req, 'sales_order', {
+      tableAlias: 'so',
+      ownerAlias: 'sales_order_stats_scope',
+      accessMode: 'read',
+    });
     const { buildDateRangeSql } = require('../../../middleware/dataYearScope');
-    const dateRange = buildDateRangeSql('created_at', req.query?.startDate, req.query?.endDate, {
+    const dateRange = buildDateRangeSql('so.created_at', req.query?.startDate, req.query?.endDate, {
       isDateTime: true,
     });
     connection = await db.pool.getConnection();
@@ -412,16 +428,17 @@ exports.getSalesOrderStatistics = async (req, res) => {
       `
       SELECT
         COUNT(*) as total,
-        SUM(CASE WHEN status IN ('pending', 'draft') THEN 1 ELSE 0 END) as pending,
-        SUM(CASE WHEN status = 'confirmed' THEN 1 ELSE 0 END) as confirmed,
-        SUM(CASE WHEN status IN ('in_production', 'processing') THEN 1 ELSE 0 END) as inProduction,
-        SUM(CASE WHEN status = 'ready_to_ship' THEN 1 ELSE 0 END) as readyToShip,
-        SUM(CASE WHEN status IN ('shipped', 'completed', 'delivered') THEN 1 ELSE 0 END) as shipped,
-        SUM(CASE WHEN status = 'cancelled' THEN 1 ELSE 0 END) as cancelled
-      FROM sales_orders
-      WHERE deleted_at IS NULL${dateRange.sql}
+        SUM(CASE WHEN so.status IN ('pending', 'draft') THEN 1 ELSE 0 END) as pending,
+        SUM(CASE WHEN so.status = 'confirmed' THEN 1 ELSE 0 END) as confirmed,
+        SUM(CASE WHEN so.status IN ('in_production', 'processing') THEN 1 ELSE 0 END) as inProduction,
+        SUM(CASE WHEN so.status = 'ready_to_ship' THEN 1 ELSE 0 END) as readyToShip,
+        SUM(CASE WHEN so.status IN ('shipped', 'completed', 'delivered') THEN 1 ELSE 0 END) as shipped,
+        SUM(CASE WHEN so.status = 'cancelled' THEN 1 ELSE 0 END) as cancelled
+      FROM sales_orders so
+      ${scopeClause.join}
+      WHERE so.deleted_at IS NULL${scopeClause.where}${dateRange.sql}
     `,
-      dateRange.params
+      [...scopeClause.params, ...dateRange.params]
     );
 
     const stats = rows[0] || {};
@@ -553,7 +570,7 @@ exports.updateOrderStatus = async (req, res) => {
     await connection.beginTransaction();
 
     const { id } = req.params;
-    let { newStatus } = req.body; // 使用 let 而不是 const，因为可能需要根据库存情况调整状态
+    let newStatus = req.body?.newStatus ?? req.body?.status; // 使用 let 而不是 const，因为可能需要根据库存情况调整状态
 
     // 验证状态值是否有效（使用统一常量）
     const validStatuses = Object.keys(SALES_STATUS);
@@ -980,10 +997,10 @@ exports.createSalesOrder = async (req, res) => {
       subtotal: mapped.subtotal ?? orderData.subtotal ?? 0,
       paymentTerms: mapped.payment_terms ?? orderData.paymentTerms ?? '',
       deliveryDate: mapped.delivery_date
-        ? mapped.delivery_date
+        ? toLocalDateString(mapped.delivery_date)
         : orderData.deliveryDate
-          ? new Date(orderData.deliveryDate).toISOString().split('T')[0]
-          : new Date().toISOString().split('T')[0],
+          ? toLocalDateString(orderData.deliveryDate)
+          : currentDateString(),
       status: mapped.status || orderData.status || 'draft',
       remarks: mapped.remarks ?? orderData.remarks ?? '',
       createdBy,
@@ -1100,6 +1117,22 @@ exports.createSalesOrder = async (req, res) => {
       if (suggestedStatus && suggestedStatus !== result.status) {
         await SalesDao.updateSalesOrderStatus(result.id, suggestedStatus);
         result.status = suggestedStatus;
+      }
+      if (
+        result.status === 'ready_to_ship' ||
+        (['in_production', 'in_procurement'].includes(result.status) &&
+          Number(followUp?.reservationCount || 0) > 0)
+      ) {
+        await db.pool.execute(
+          `UPDATE sales_orders
+           SET is_locked = TRUE,
+               locked_at = COALESCE(locked_at, NOW()),
+               locked_by = COALESCE(locked_by, ?),
+               lock_reason = COALESCE(lock_reason, 'Auto reserved by fulfillment flow')
+           WHERE id = ? AND deleted_at IS NULL`,
+          [userInfo?.id || createdBy || null, result.id]
+        );
+        result.isLocked = 1;
       }
 
       await desensitizeDataForUser(result, req.user, 'view', req.userPermissions);
@@ -1339,6 +1372,23 @@ exports.updateSalesOrder = async (req, res) => {
         } else if (suggestedStatus && suggestedStatus !== updatedOrder.status) {
           await SalesDao.updateSalesOrderStatus(id, suggestedStatus);
           updatedOrder.status = suggestedStatus;
+        }
+        if (
+          !guardedFollowUp &&
+          (updatedOrder.status === 'ready_to_ship' ||
+            (['in_production', 'in_procurement'].includes(updatedOrder.status) &&
+              Number(followUp?.reservationCount || 0) > 0))
+        ) {
+          await db.pool.execute(
+            `UPDATE sales_orders
+             SET is_locked = TRUE,
+                 locked_at = COALESCE(locked_at, NOW()),
+                 locked_by = COALESCE(locked_by, ?),
+                 lock_reason = COALESCE(lock_reason, 'Auto reserved by fulfillment flow')
+             WHERE id = ? AND deleted_at IS NULL`,
+            [userInfo?.id || null, id]
+          );
+          updatedOrder.isLocked = 1;
         }
 
         logger.info(`订单 ${id} 的库存及生产/采购状态已重新计算: ${updatedOrder.status}`);
@@ -1789,7 +1839,15 @@ exports.getOrderLockStatus = async (req, res) => {
 
 exports.exportOrders = async (req, res) => {
   try {
-    const { search = '', status = '', startDate = '', endDate = '' } = req.body;
+    const {
+      search: rawSearch = '',
+      keyword = '',
+      status = '',
+      operator = '',
+      startDate = '',
+      endDate = '',
+    } = req.body || {};
+    const search = rawSearch || keyword || '';
 
     const scopeClause = await ScopeGuard.applyListScope(req, 'sales_order', {
       tableAlias: 'so',
@@ -1802,8 +1860,8 @@ exports.exportOrders = async (req, res) => {
     const params = [];
 
     if (search) {
-      whereClause += ' AND (so.order_no LIKE ? OR c.name LIKE ?)';
-      params.push(`%${search}%`, `%${search}%`);
+      whereClause += ' AND (so.order_no LIKE ? OR c.name LIKE ? OR so.contract_code LIKE ?)';
+      params.push(`%${search}%`, `%${search}%`, `%${search}%`);
     }
 
     if (status) {
@@ -1811,15 +1869,18 @@ exports.exportOrders = async (req, res) => {
       params.push(status);
     }
 
-    if (startDate) {
-      whereClause += ' AND DATE(so.created_at) >= ?';
-      params.push(startDate);
+    if (operator) {
+      whereClause += ' AND so.created_by = ?';
+      params.push(operator);
     }
 
-    if (endDate) {
-      whereClause += ' AND DATE(so.created_at) <= ?';
-      params.push(endDate);
-    }
+    const effectiveStartDate = startDate || (!endDate && req.dataYear ? req.dataYear.startDate : '');
+    const effectiveEndDate = endDate || (!startDate && req.dataYear ? req.dataYear.endDate : '');
+    const dateRange = buildDateRangeSql('so.created_at', effectiveStartDate, effectiveEndDate, {
+      isDateTime: true,
+    });
+    whereClause += dateRange.sql;
+    params.push(...dateRange.params);
 
     whereClause += scopeClause.where;
     params.push(...scopeClause.params);
@@ -1827,7 +1888,7 @@ exports.exportOrders = async (req, res) => {
     const connection = await db.pool.getConnection();
 
     try {
-      // 获取订单数据
+      // 获取订单数据（使用索引友好的日期范围及数据年份作用域）
       const [orders] = await connection.query(
         `
       SELECT
@@ -1839,7 +1900,11 @@ exports.exportOrders = async (req, res) => {
         CASE so.status
             WHEN 'draft' THEN '草稿'
             WHEN 'confirmed' THEN '已确认'
+            WHEN 'ready_to_ship' THEN '待发货'
+            WHEN 'shortage' THEN '缺货'
             WHEN 'in_production' THEN '生产中'
+            WHEN 'in_procurement' THEN '采购中'
+            WHEN 'partial_shipped' THEN '部分发货'
             WHEN 'completed' THEN '已完成'
             WHEN 'cancelled' THEN '已取消'
             ELSE so.status
@@ -1851,7 +1916,7 @@ exports.exportOrders = async (req, res) => {
         ${scopeClause.join}
         ${whereClause}
         ORDER BY so.created_at DESC
-        LIMIT 1000
+        LIMIT 50000
       `,
         params
       );
@@ -1881,15 +1946,16 @@ exports.exportOrders = async (req, res) => {
       // 生成Excel文件
       const excelBuffer = await workbook.xlsx.writeBuffer();
 
-      // 设置响应头
+      // 设置响应头（符合 RFC 5987 编码规范）
+      const todayStr = currentDateString();
       res.setHeader(
         'Content-Type',
         'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
       );
-      const filename = `sales_orders_${new Date().toISOString().slice(0, 10)}.xlsx`;
+      const filename = `sales_orders_${todayStr}.xlsx`;
       res.setHeader(
         'Content-Disposition',
-        `attachment; filename = "${filename}"; filename *= UTF - 8''${encodeURIComponent('销售订单_' + new Date().toISOString().slice(0, 10) + '.xlsx')} `
+        `attachment; filename="${filename}"; filename*=UTF-8''${encodeURIComponent(`销售订单_${todayStr}.xlsx`)}`
       );
 
       res.send(excelBuffer);
@@ -2465,12 +2531,23 @@ exports.getOrderUnshippedItems = async (req, res) => {
       [order.id]
     );
 
-    // 然后获取已发货数量（支持单订单和多订单出库）
+    // 然后获取已发货数量（支持单订单和多订单出库，并扣减已完成销售退货数量）
     const [shippedItems] = await connection.query(
       `
   SELECT
     sobi.product_id as material_id,
-    SUM(sobi.quantity) as shipped_quantity
+    GREATEST(
+      0,
+      SUM(sobi.quantity) - COALESCE((
+        SELECT SUM(sri.quantity)
+          FROM sales_return_items sri
+          INNER JOIN sales_returns sr ON sri.return_id = sr.id
+         WHERE sr.order_id = ?
+           AND sr.deleted_at IS NULL
+           AND sr.status = 'completed'
+           AND sri.product_id = sobi.product_id
+      ), 0)
+    ) as shipped_quantity
       FROM sales_outbound_items sobi
       INNER JOIN sales_outbound sob ON sobi.outbound_id = sob.id
       WHERE COALESCE(sobi.source_order_id, sob.order_id) = ?
@@ -2478,7 +2555,7 @@ exports.getOrderUnshippedItems = async (req, res) => {
     AND sob.status IN('completed', 'processing')
       GROUP BY sobi.product_id
     `,
-      [order.id]
+      [order.id, order.id]
     );
 
     // 创建已发货数量映射

@@ -129,4 +129,16 @@ describe('InventoryConsistencyService', () => {
     expect(InventoryService.updateStock).not.toHaveBeenCalled();
     expect(connection.commit).toHaveBeenCalled();
   });
+
+  it('normalizes batch_number collation explicitly across UNION and joins in checkBalanceDrift', async () => {
+    db.pool.execute.mockResolvedValueOnce([[]]);
+
+    const rows = await InventoryConsistencyService.checkBalanceDrift();
+
+    expect(rows).toEqual([]);
+    expect(db.pool.execute).toHaveBeenCalledTimes(1);
+    const sql = db.pool.execute.mock.calls[0][0];
+    const matches = sql.match(/CONVERT\(COALESCE\(batch_number,\s*''\)\s*USING utf8mb4\)\s*COLLATE utf8mb4_unicode_ci/g);
+    expect(matches).toHaveLength(6);
+  });
 });

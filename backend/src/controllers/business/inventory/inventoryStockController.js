@@ -52,8 +52,10 @@ const getStockList = async (req, res) => {
     const q = mapKeysToSnake(req.query || {});
     const {
       page = 1,
-      limit = 20,
-      search = '',
+      limit,
+      page_size,
+      search: rawSearch = '',
+      keyword = '',
       material_code = '',
       in_stock = '',
       location_id = '',
@@ -66,7 +68,11 @@ const getStockList = async (req, res) => {
       sort_field = 'updated_at', // 排序字段
       sort_order = 'DESC', // 排序方向: ASC, DESC
     } = { ...req.query, ...q };
-    const pagination = parsePagination(page, limit, { defaultPageSize: 20, maxPageSize: 100 });
+    const search = rawSearch || keyword || '';
+    const pagination = parsePagination(page, limit ?? page_size ?? 20, {
+      defaultPageSize: 20,
+      maxPageSize: 100,
+    });
     if (typeof material_code !== 'string' || material_code.length > 200) {
       return ResponseHandler.error(res, '物料编码格式无效', 'VALIDATION_ERROR', 400);
     }
@@ -156,11 +162,16 @@ const getStockList = async (req, res) => {
     // 构建排序子句
     const allowedSortFields = {
       material_code: 'm.code',
+      materialCode: 'm.code',
       material_name: 'm.name',
+      materialName: 'm.name',
       quantity: 'current_stock.quantity',
       updated_at: 'current_stock.last_updated',
+      updatedAt: 'current_stock.last_updated',
       location_name: 'l.name',
+      locationName: 'l.name',
       category_name: 'c.name',
+      categoryName: 'c.name',
     };
     const sortColumn = allowedSortFields[sort_field] || 'current_stock.last_updated';
     const sortDirection = sort_order.toUpperCase() === 'ASC' ? 'ASC' : 'DESC';
@@ -174,6 +185,9 @@ const getStockList = async (req, res) => {
       in_stock !== '' ||
       (search && search.trim()) ||
       (location_id && location_id !== '') ||
+      (category_id && category_id !== '') ||
+      (start_date && start_date !== '') ||
+      (end_date && end_date !== '') ||
       (min_quantity !== '' && min_quantity !== undefined) ||
       (max_quantity !== '' && max_quantity !== undefined);
     let subqueryHaving = hasActiveFilter ? '' : 'HAVING SUM(quantity) > 0';
@@ -536,8 +550,9 @@ const getMaterialsWithStock = async (req, res) => {
 
 const getMaterialsList = async (req, res) => {
   try {
-    // 从请求中获取参数
-    const { search = '', category_id = '' } = req.query;
+    // 从请求中获取参数（兼容 search/keyword 与 category_id/categoryId）
+    const search = String(req.query.search || req.query.keyword || '').trim();
+    const category_id = req.query.category_id || req.query.categoryId || '';
 
     let whereClause = 'WHERE 1=1';
     const params = [];
@@ -702,6 +717,9 @@ const adjustStock = async (req, res) => {
       res,
       {
         id: result.transactionId,
+        adjustmentNo,
+        postingDocumentId: result.postingDocumentId || null,
+        postingStatus: result.staged ? 'pending' : 'posted',
         materialId,
         locationId,
         beforeQuantity: result.beforeQuantity,
@@ -709,7 +727,7 @@ const adjustStock = async (req, res) => {
         adjustQuantity: Math.abs(changeQuantity),
         adjustType: type,
       },
-      '库存调整成功'
+      '库存调整申请已提交，待财务过账审核后生效'
     );
   } catch (error) {
     await connection.rollback();
@@ -810,7 +828,7 @@ const getMaterialRecords = async (req, res) => {
       };
     });
 
-    return res.json(records);
+    return ResponseHandler.success(res, records, '获取物料库存记录成功');
   } catch (error) {
     logger.error('获取物料库存记录失败:', error);
     ResponseHandler.error(res, '获取物料库存记录失败', 'SERVER_ERROR', 500, error);
@@ -1596,6 +1614,11 @@ const exportStockData = async (req, res) => {
       stockPresence !== '' ||
       (filters.search && filters.search.trim()) ||
       (filters.location_id && filters.location_id !== '') ||
+      (filters.category_id && filters.category_id !== '') ||
+      (filters.start_date && filters.start_date !== '') ||
+      (filters.end_date && filters.end_date !== '') ||
+      (filters.min_quantity !== '' && filters.min_quantity !== undefined) ||
+      (filters.max_quantity !== '' && filters.max_quantity !== undefined) ||
       (filters.material_ids && filters.material_ids.length > 0);
     let subqueryHaving = hasActiveFilter ? '' : 'HAVING SUM(quantity) > 0';
     if (filters.stock_status === 'zero') {
@@ -1848,7 +1871,9 @@ const exportStockData = async (req, res) => {
 
 const getStockByLocation = async (req, res) => {
   try {
-    const { material_id, location_id } = req.query;
+    const q = req.query || {};
+    const material_id = q.material_id ?? q.materialId;
+    const location_id = q.location_id ?? q.locationId;
 
     if (!material_id || !location_id) {
       return ResponseHandler.error(

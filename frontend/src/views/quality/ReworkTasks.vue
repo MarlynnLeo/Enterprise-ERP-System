@@ -63,7 +63,7 @@
         <el-card class="stat-card in-progress">
           <div class="stat-content">
             <div class="stat-label">进行中</div>
-            <div class="stat-value">{{ statistics.in_progress || 0 }}</div>
+            <div class="stat-value">{{ statistics.inProgress || 0 }}</div>
           </div>
         </el-card>
       </el-col>
@@ -148,7 +148,7 @@
         :total="pagination.total"
         :page-sizes="PAGE_SIZE_OPTIONS"
         layout="total, sizes, prev, pager, next, jumper"
-        @size-change="fetchData"
+        @size-change="(val) => { pagination.current = 1; pagination.pageSize = val; fetchData() }"
         @current-change="fetchData"
         class="pagination"
       />

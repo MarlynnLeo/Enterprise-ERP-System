@@ -42,6 +42,7 @@ const productCategoryModel = {
           pc.level,
           pc.sort,
           pc.status,
+          pc.remark,
           pc.created_at,
           pc.updated_at,
           parent.name as parent_name
@@ -128,6 +129,7 @@ const productCategoryModel = {
           pc.level,
           pc.sort,
           pc.status,
+          pc.remark,
           pc.created_at,
           pc.updated_at,
           parent.name as parent_name
@@ -228,7 +230,7 @@ const productCategoryModel = {
   async getProductCategoryById(id) {
     try {
       const query = `
-        SELECT id, parent_id, name, code, level, sort, status, created_at, updated_at
+        SELECT id, parent_id, name, code, level, sort, status, remark, created_at, updated_at
         FROM categories
         WHERE id = ? AND deleted_at IS NULL
       `;

@@ -53,11 +53,14 @@ class InventoryPostingReversalClosureService {
     if (sourceType === 'outsourced_processing_material') {
       return this.closeOutsourcedProcessing(connection, normalizedContext, actor);
     }
-    if (sourceType === 'outsourced_processing_receipt') {
+    if (
+      sourceType === 'outsourced_processing_receipt' ||
+      sourceType === 'outsourced_receipt'
+    ) {
       return this.closeOutsourcedReceipt(connection, normalizedContext, actor);
     }
     if (sourceType === 'manual_transaction') {
-      throw new Error('手工库存事务尚未实现业务与财务反审核闭环，已阻止反审核');
+      return this.closeManualTransaction(connection, normalizedContext, actor);
     }
 
     throw new Error(`库存来源类型 ${sourceType || '未知'} 尚未实现财务补偿，已阻止反审核`);
@@ -461,6 +464,68 @@ class InventoryPostingReversalClosureService {
     };
   }
 
+  static async closeManualTransaction(connection, context, actor = {}) {
+    const sourceId = positiveId(context.sourceId) || 0;
+    const sourceNo = String(context.sourceNo || '').trim();
+    const [rows] = await connection.execute(
+      `SELECT id, transaction_no, approval_status
+         FROM manual_transactions
+        WHERE (id = ? OR transaction_no = ?)
+        ORDER BY CASE WHEN id = ? THEN 0 ELSE 1 END, id ASC
+        LIMIT 1
+        FOR UPDATE`,
+      [sourceId, sourceNo, sourceId]
+    );
+    const manualHeader = rows[0];
+    if (!manualHeader) {
+      throw new Error(`手工出入库单 ${sourceNo || sourceId} 不存在，无法完成反审核收尾`);
+    }
+    if (
+      (sourceId && Number(manualHeader.id) !== Number(sourceId)) ||
+      (sourceNo && String(manualHeader.transaction_no) !== sourceNo)
+    ) {
+      throw Object.assign(new Error('冲销来源的单据 ID 与单号不一致，已阻止业务收尾'), {
+        statusCode: 409,
+        code: 'POSTING_SOURCE_CHANGED',
+      });
+    }
+    const [records] = await connection.execute(
+      `SELECT id
+         FROM manual_transactions
+        WHERE transaction_no = ?
+        FOR UPDATE`,
+      [manualHeader.transaction_no]
+    );
+    if (!records.length) {
+      throw new Error(`手工出入库单 ${manualHeader.transaction_no} 明细缺失，无法完成反审核收尾`);
+    }
+    const reversalNote = String(actor?.remark || `财务反审核 ${manualHeader.transaction_no}`).slice(0, 250);
+    await connection.execute(
+      `UPDATE manual_transactions
+          SET approval_status = 'rejected',
+              approval_remark = ?,
+              updated_at = NOW()
+        WHERE transaction_no = ?`,
+      [reversalNote, manualHeader.transaction_no]
+    );
+    const financeReversal = await this.reverseRelatedVouchers(connection, {
+      sourceType: context.sourceType,
+      sourceId: manualHeader.id,
+      sourceNo: manualHeader.transaction_no,
+      operator: actor.id || actor.label || 'system',
+      reason: `手工出入库反审核 ${manualHeader.transaction_no}`,
+      requireExisting: false,
+      originalPostingDocumentId: context.originalPostingDocumentId,
+    });
+    return {
+      sourceType: context.sourceType,
+      sourceId: manualHeader.id,
+      businessClosed: true,
+      financeReversal,
+      warnings: [],
+    };
+  }
+
   static async closeSalesOutbound(connection, context, actor) {
     const outbound = await this.findByIdOrNo(
       connection,
@@ -767,6 +832,12 @@ class InventoryPostingReversalClosureService {
         'PRODUCTION_MATERIAL',
       ],
       transfer: ['transfer', 'inventory_transfer', 'adjustment'],
+      manual_transaction: [
+        'adjustment',
+        'inventory_inbound',
+        'inventory_outbound',
+        'manual_transaction',
+      ],
     }[sourceType];
     if (!documentTypes) throw new Error(`不支持的库存成本凭证来源: ${sourceType}`);
     const postingSourceTypes = {
@@ -774,6 +845,7 @@ class InventoryPostingReversalClosureService {
       purchase_inbound: ['inbound', 'purchase_inbound'],
       outbound: ['outbound', 'outbound_supplement', 'production_outbound'],
       transfer: ['transfer'],
+      manual_transaction: ['manual_transaction'],
     }[sourceType];
     const [lines] = await connection.execute(
       `SELECT pl.id AS posting_line_id, pl.material_id, pl.reference_no, pd.source_no
@@ -840,7 +912,8 @@ class InventoryPostingReversalClosureService {
       document.outbound_no ??
       document.transfer_no ??
       document.processing_no ??
-      document.receipt_no;
+      document.receipt_no ??
+      document.transaction_no;
     if (
       (sourceId && Number(document.id) !== Number(sourceId)) ||
       (sourceNo && String(documentNo) !== String(sourceNo))

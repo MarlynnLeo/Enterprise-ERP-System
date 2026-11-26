@@ -8,6 +8,7 @@
 const db = require('../../config/db');
 const { logger } = require('../../utils/logger');
 const NotificationService = require('../NotificationService');
+const { currentDateString } = require('../../utils/dateUtils');
 
 class InventoryAlertService {
   /**
@@ -136,7 +137,7 @@ class InventoryAlertService {
       `,
         [
           requisitionNo,
-          new Date().toISOString().split('T')[0],
+          currentDateString(),
           operator,
           '系统自动',
           `库存预警自动生成 - 共${newLowStockItems.length}个物料低于安全库存`,
@@ -235,7 +236,7 @@ class InventoryAlertService {
           priority: 1,
           sourceType: requisitionId ? 'low_stock_requisition' : 'low_stock',
           sourceId:
-            requisitionId || Number(new Date().toISOString().slice(0, 10).replace(/-/g, '')),
+            requisitionId || Number(currentDateString().replace(/-/g, '')),
         },
         { dedupeByDay: true }
       );
@@ -367,7 +368,7 @@ class InventoryAlertService {
           link: '/inventory/stock',
           priority: expired.length > 0 ? 2 : 1,
           sourceType: 'batch_expiry',
-          sourceId: Number(new Date().toISOString().slice(0, 10).replace(/-/g, '')),
+          sourceId: Number(currentDateString().replace(/-/g, '')),
         },
         { dedupeByDay: true }
       );

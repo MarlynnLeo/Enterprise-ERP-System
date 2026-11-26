@@ -507,8 +507,8 @@ async function productCost(args) {
     const hasPrice =
       raw !== null && raw !== undefined && raw !== '' && Number.isFinite(price) && price > 0;
     if (!hasPrice) missingPriceCount += 1;
-    const subtotal = hasPrice ? item.quantity * price : null;
-    if (hasPrice) knownMaterialCost += subtotal;
+    const subtotal = hasPrice ? Precision.mul(item.quantity, price) : null;
+    if (hasPrice) knownMaterialCost = Precision.add(knownMaterialCost, subtotal);
     return { ...item, unitCost: hasPrice ? price : null, subtotal };
   });
   return {

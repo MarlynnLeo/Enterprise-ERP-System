@@ -126,6 +126,7 @@ import { getBusinessDate } from '@/utils/format'
     showToast
   } from 'vant'
   import { inventoryApi } from '@/api'
+  import { collectApiPages } from '@/utils/apiHelper'
   import { getApiErrorMessage } from '@/utils/errorHandler'
   import { createIdempotencyKey } from '@/utils/idempotency'
 
@@ -268,19 +269,13 @@ import { getBusinessDate } from '@/utils/format'
   const getWarehouses = async () => {
     try {
       loadingWarehouses.value = true
-      const response = await inventoryApi.getLocations({ page: 1, pageSize: 50, status: 1 })
-      if (response && response.data) {
-        let items = []
-        if (Array.isArray(response.data)) {
-          items = response.data
-        } else {
-          items = response.data.list || response.data.items || response.data.rows || []
-        }
-        warehouseOptions.value = items
-      }
+      warehouseOptions.value = await collectApiPages(
+        (params) => inventoryApi.getLocations(params),
+        { status: 1 }
+      )
     } catch (error) {
       console.error('获取仓库列表失败:', error)
-      showToast('获取仓库列表失败')
+      showToast(getApiErrorMessage(error, '获取仓库列表失败'))
     } finally {
       loadingWarehouses.value = false
     }

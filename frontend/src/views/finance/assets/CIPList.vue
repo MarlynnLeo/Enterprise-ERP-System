@@ -245,7 +245,7 @@
           :page-sizes="[10, 20, 25, 50]"
           :total="pagination.total"
           layout="total, sizes, prev, pager, next, jumper"
-          @size-change="loadData"
+          @size-change="handleSizeChange"
           @current-change="loadData"
         />
       </div>
@@ -365,34 +365,34 @@
         <el-descriptions-item label="归集成本">{{ formatMoney(currentProject?.accumulatedAmount) }}</el-descriptions-item>
       </el-descriptions>
       <el-form :model="transferForm" :rules="transferRules" ref="transferFormRef" label-width="100px">
-        <el-form-item label="资产编号" prop="asset_code">
-          <el-input v-model="transferForm.asset_code" placeholder="请输入固定资产编号" />
+        <el-form-item label="资产编号" prop="assetCode">
+          <el-input v-model="transferForm.assetCode" placeholder="请输入固定资产编号" />
         </el-form-item>
-        <el-form-item label="资产名称" prop="asset_name">
-          <el-input v-model="transferForm.asset_name" placeholder="请输入固定资产名称" />
+        <el-form-item label="资产名称" prop="assetName">
+          <el-input v-model="transferForm.assetName" placeholder="请输入固定资产名称" />
         </el-form-item>
         <el-row :gutter="16">
           <el-col :span="12">
             <el-form-item label="入账日期">
-              <el-date-picker v-model="transferForm.acquisition_date" type="date" value-format="YYYY-MM-DD"
+              <el-date-picker v-model="transferForm.acquisitionDate" type="date" value-format="YYYY-MM-DD"
                 class="w-full" />
             </el-form-item>
           </el-col>
           <el-col :span="12">
             <el-form-item label="使用年限">
-              <el-input-number v-model="transferForm.useful_life" :min="1" :max="50" class="w-full" />
+              <el-input-number v-model="transferForm.usefulLife" :min="1" :max="50" class="w-full" />
             </el-form-item>
           </el-col>
         </el-row>
         <el-form-item label="折旧方法">
-          <el-select v-model="transferForm.depreciation_method" class="w-full">
+          <el-select v-model="transferForm.depreciationMethod" class="w-full">
             <el-option label="直线法" value="straight_line" />
             <el-option label="双倍余额递减法" value="double_declining" />
             <el-option label="年数总和法" value="sum_of_years" />
           </el-select>
         </el-form-item>
         <el-form-item label="残值">
-          <el-input-number v-model="transferForm.salvage_value" :min="0" :precision="2" :controls="false"
+          <el-input-number v-model="transferForm.salvageValue" :min="0" :precision="2" :controls="false"
             class="w-full" />
         </el-form-item>
       </el-form>
@@ -412,7 +412,7 @@ import { createFinanceBatchActions } from '@/views/finance/composables/financeBa
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import { formatLocalDate } from '@/utils/format';
-import { ref, reactive, computed, onMounted, watch } from 'vue'
+import { ref, reactive, computed, onMounted, onActivated, watch } from 'vue'
 import { usePageRequestScope } from '@/composables/usePageRequestScope'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
@@ -477,17 +477,17 @@ const formRules = {
 }
 
 const transferForm = reactive({
-  asset_code: '',
-  asset_name: '',
-  acquisition_date: formatLocalDate(new Date()),
-  useful_life: 5,
-  depreciation_method: 'straight_line',
-  salvage_value: 0,
+  assetCode: '',
+  assetName: '',
+  acquisitionDate: formatLocalDate(new Date()),
+  usefulLife: 5,
+  depreciationMethod: 'straight_line',
+  salvageValue: 0,
 })
 
 const transferRules = {
-  asset_code: [{ required: true, message: '请输入资产编号', trigger: 'blur' }],
-  asset_name: [{ required: true, message: '请输入资产名称', trigger: 'blur' }],
+  assetCode: [{ required: true, message: '请输入资产编号', trigger: 'blur' }],
+  assetName: [{ required: true, message: '请输入资产名称', trigger: 'blur' }],
 }
 
 // ========== 计算属性与方法 ==========
@@ -560,7 +560,9 @@ const getProgressStatus = (row) => {
 }
 
 // 加载列表数据
+let cipListRequestSeq = 0
 const loadData = async () => {
+  const requestSeq = ++cipListRequestSeq
   loading.value = true
   try {
     const params = {
@@ -572,6 +574,7 @@ const loadData = async () => {
     if (searchForm.status) params.status = searchForm.status
 
     const response = await financeApi.assetCip.getList(params)
+    if (requestSeq !== cipListRequestSeq) return
     const data = response.data
     tableData.value = data?.list || data?.items || data?.data || []
     pagination.total = data?.total || 0
@@ -580,11 +583,17 @@ const loadData = async () => {
       selectedCIP.value = found || null
     }
   } catch (error) {
+    if (requestSeq !== cipListRequestSeq) return
     console.error('加载在建工程列表失败:', error)
     ElMessage.error('加载在建工程列表失败')
   } finally {
-    loading.value = false
+    if (requestSeq === cipListRequestSeq) loading.value = false
   }
+}
+
+const handleSizeChange = () => {
+  pagination.page = 1
+  loadData()
 }
 
 const handleSearch = () => {
@@ -734,12 +743,12 @@ const handleTransfer = (row) => {
   }
   currentProject.value = row
   Object.assign(transferForm, {
-    asset_code: '',
-    asset_name: row.projectName,
-    acquisition_date: formatLocalDate(new Date()),
-    useful_life: 5,
-    depreciation_method: 'straight_line',
-    salvage_value: 0,
+    assetCode: '',
+    assetName: row.projectName,
+    acquisitionDate: formatLocalDate(new Date()),
+    usefulLife: 5,
+    depreciationMethod: 'straight_line',
+    salvageValue: 0,
   })
   transferDialogVisible.value = true
 }
@@ -750,11 +759,11 @@ const submitTransfer = async () => {
   try {
     const valid = await transferFormRef.value?.validate().catch(() => false)
     if (!valid) return
-    if (!Number.isInteger(Number(transferForm.useful_life)) || Number(transferForm.useful_life) <= 0) {
+    if (!Number.isInteger(Number(transferForm.usefulLife)) || Number(transferForm.usefulLife) <= 0) {
       ElMessage.warning('资产使用年限必须为正整数')
       return
     }
-    if (!Number.isFinite(Number(transferForm.salvage_value)) || Number(transferForm.salvage_value) < 0 || Number(transferForm.salvage_value) > Number(currentProject.value.accumulatedAmount)) {
+    if (!Number.isFinite(Number(transferForm.salvageValue)) || Number(transferForm.salvageValue) < 0 || Number(transferForm.salvageValue) > Number(currentProject.value.accumulatedAmount)) {
       ElMessage.warning('资产残值必须介于0和转固成本之间')
       return
     }
@@ -772,8 +781,14 @@ const submitTransfer = async () => {
 }
 
 // ========== 生命周期 ==========
+let activatedOnce = false
 onMounted(() => {
   loadData()
+  activatedOnce = true
+})
+
+onActivated(() => {
+  if (activatedOnce) loadData()
 })
 
 const { checkedRows, batchBusy, onBatchSelectionChange, onBatchBusyChange, handleBatchComplete } = useFinanceBatchSelection(tableData, cipTableRef)

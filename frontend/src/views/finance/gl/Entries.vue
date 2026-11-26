@@ -52,7 +52,7 @@
     >
       <template #basic>
         <el-form-item label="凭证编号">
-          <el-input  v-model="searchForm.entryNumber" placeholder="输入凭证编号" clearable ></el-input>
+          <el-input  v-model="searchForm.entryNumber" placeholder="输入凭证号（如 记-1）或流水号/摘要" clearable ></el-input>
         </el-form-item>
       </template>
       <template #advanced>
@@ -127,7 +127,7 @@
           <TableInteractionHelp content="单击选中分录，双击查看凭证" />
         </div>
         <div class="journal-actions" role="toolbar" aria-label="列表操作" tabindex="0">
-          <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
+          <div v-if="checkedEntryCount < 2 && !batchBusy" class="journal-actions">
             <el-button size="small" :icon="View" :disabled="!selectedEntry || loading" @click="viewEntry(selectedEntry)" v-permission="'finance:entries:view'">查看凭证</el-button>
             <el-button size="small" :icon="Check" :loading="entryAction === 'post'" :disabled="!selectedEntry || loading || !!entryAction || selectedEntry.isPosted || selectedEntry.isReversed" @click="postEntry(selectedEntry)" v-permission="'finance:entries:approve'">过账</el-button>
             <el-button size="small" :icon="RefreshLeft" :title="reversalUnavailableReason(selectedEntry)" :disabled="!selectedEntry || loading || !!entryAction || !canReverseEntry(selectedEntry)" @click="reverseEntry(selectedEntry)" v-permission="'finance:entries:approve'">冲销</el-button>
@@ -135,7 +135,7 @@
             <el-button size="small" :icon="Refresh" :disabled="loading" @click="loadEntries">刷新</el-button>
           </div>
           <BatchActionBar
-            v-show="checkedRows.length > 1"
+            v-show="checkedEntryCount > 1"
             :rows="checkedRows"
             :actions="batchActions"
             :refresh="loadEntries"
@@ -144,7 +144,7 @@
             @busy-change="onBatchBusyChange"
           >
             <template #default="{ busy }">
-              <span>已勾选 {{ checkedRows.length }} 条</span>
+              <span>已勾选 {{ checkedEntryCount }} 张凭证（{{ checkedRows.length }} 条分录）</span>
               <el-button size="small" :disabled="(loading || !!entryAction || reverseSubmitting) || busy" @click="loadEntries">刷新</el-button>
             </template>
           </BatchActionBar>
@@ -161,7 +161,9 @@
       <el-alert v-if="listError" :title="listError" type="error" :closable="false" show-icon>
         <el-button link type="primary" @click="loadEntries">重新加载</el-button>
       </el-alert>
+      <TableSkeleton v-if="loading && journalRows.length === 0" />
       <el-table
+        v-show="!(loading && journalRows.length === 0)"
         ref="journalTable"
         :data="journalRows"
         class="journal-table w-full"
@@ -190,7 +192,7 @@
         >
           <template #default="{ row }">
             <template v-if="row && ['accountCode', 'accountName'].includes(column.prop) && (row.accountId || row.accountCode)">
-              <el-link type="primary" :underline="false" @click.stop="openAccountSubLedger(row)" title="穿透联查该科目明细账">
+              <el-link type="primary" underline="never" @click.stop="openAccountSubLedger(row)" title="穿透联查该科目明细账">
                 {{ journalCellValue(row, column) }}
               </el-link>
             </template>
@@ -268,7 +270,7 @@
         <el-button link type="primary" @click="retryEntryDetail">重新加载凭证</el-button>
       </el-alert>
       <EntryVoucherSheet
-        v-else-if="currentEntry.id"
+        v-else-if="detailDialogEverOpened && currentEntry.id"
         :entry="currentEntry"
         :items="currentEntryItems"
         @open-entry="id => loadEntryDetail({ id })"
@@ -373,6 +375,7 @@
 
     <!-- 录入凭证对话框：业务多选生成 + 手工录入 -->
     <EntryFormDialog
+      v-if="entryDialogEverOpened"
       v-model="entryDialogVisible"
       :default-voucher-word="defaultVoucherWord"
       @success="handleEntryDialogSuccess"
@@ -383,6 +386,7 @@
 <script setup>
 import BatchActionBar from '@/components/common/BatchActionBar.vue'
 import TableInteractionHelp from '@/components/common/TableInteractionHelp.vue'
+import TableSkeleton from '@/components/common/TableSkeleton.vue'
 import { useFinanceBatchSelection } from '@/views/finance/composables/useFinanceBatchSelection'
 import { createFinanceBatchActions } from '@/views/finance/composables/financeBatchActions'
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
@@ -392,7 +396,7 @@ import { voucherStatus, postingMethodLabel, reversalUnavailableReason, isManualV
 import { appendVoucherPrintAudit } from './entries/voucherPrintAudit'
 import { buildVoucherLedgerTarget } from './entries/ledgerNavigation'
 // Vue核心和路由
-import { ref, reactive, computed, onMounted, onActivated, onDeactivated, onBeforeUnmount, watch } from 'vue';
+import { ref, reactive, computed, onMounted, onActivated, onDeactivated, onBeforeUnmount, watch, defineAsyncComponent } from 'vue';
 import { formatDate } from '@/utils/helpers/dateUtils'
 import { useRoute, useRouter } from 'vue-router';
 
@@ -408,7 +412,7 @@ import { storeToRefs } from 'pinia';
 // 项目工具和API
 import { financeApi } from '@/api';
 import printService from '@/services/printService'
-import EntryFormDialog from './entries/EntryFormDialog.vue'
+const EntryFormDialog = defineAsyncComponent(() => import('./entries/EntryFormDialog.vue'))
 import EntryVoucherSheet from './entries/EntryVoucherSheet.vue'
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import { isOperationRowClick } from '@/utils/tableRowView'
@@ -557,6 +561,10 @@ const handleOpenSubLedger = () => {
 
 // 详情对话框相关
 const detailDialogVisible = ref(false);
+const detailDialogEverOpened = ref(false);
+watch(detailDialogVisible, (visible) => {
+  if (visible) detailDialogEverOpened.value = true;
+}, { immediate: true, flush: 'sync' });
 const currentEntry = ref({});
 const currentEntryItems = ref([]);
 const openedRouteEntryId = ref('');
@@ -579,6 +587,10 @@ const reversalForm = reactive({
 
 // 录入凭证对话框（业务多选生成 + 手工录入）
 const entryDialogVisible = ref(false);
+const entryDialogEverOpened = ref(false);
+watch(entryDialogVisible, (visible) => {
+  if (visible) entryDialogEverOpened.value = true;
+}, { immediate: true });
 const entryAction = ref('');
 
 const defaultVoucherWord = computed(() => {
@@ -836,8 +848,9 @@ const loadEntries = async () => {
     };
 
     // 添加筛选条件（HTTP camel）
-    if (searchForm.entryNumber) {
-      params.entryNumber = searchForm.entryNumber;
+    const searchKeyword = String(searchForm.entryNumber || '').trim();
+    if (searchKeyword) {
+      params.search = searchKeyword;
     }
     if (searchForm.dateRange && searchForm.dateRange.length === 2) {
       params.startDate = searchForm.dateRange[0];
@@ -958,6 +971,12 @@ const resetSearch = () => {
 const loadEntryDetail = async (request) => {
   const sequence = ++detailSequence;
   const isCurrent = () => !disposed && sequence === detailSequence;
+  if (String(currentEntry.value?.id ?? '') !== String(request?.id ?? '')) {
+    currentEntry.value = {};
+    currentEntryItems.value = [];
+    currentActiveItem.value = null;
+    setCurrentEntry(null);
+  }
   detailRequest = request;
   detailLoading.value = true;
   detailError.value = '';
@@ -1006,6 +1025,7 @@ const retryEntryDetail = () => { if (detailRequest && !detailLoading.value) retu
 const openRouteEntryDetail = () => {
   const entryId = route.query.entryId;
   if (!entryId || openedRouteEntryId.value === String(entryId)) return;
+  if (detailLoading.value && String(detailRequest?.routeId) === String(entryId)) return;
   const row = entriesList.value.find(item => String(item.id) === String(entryId));
   return loadEntryDetail({ id: entryId, row, routeId: String(entryId) });
 };
@@ -1310,29 +1330,67 @@ const unbindDetailKeydown = () => {
   detailKeydownBound = false;
 };
 
+let isPageActive = true;
+let wasDeactivated = false;
+let pendingRouteEntryClose = false;
+const currentRouteTypeKey = () => `${props.fixedType || ''}::${route.query.type || ''}`;
+let loadedRouteType = '';
+
 // 页面加载时执行
 onMounted(() => {
+  isPageActive = true;
   loadPeriods();
   financeStore.loadSettings();
   bindDetailKeydown();
 });
 
 onActivated(() => {
+  isPageActive = true;
   bindDetailKeydown();
+  if (!wasDeactivated) return;
+  wasDeactivated = false;
+  if (currentRouteTypeKey() !== loadedRouteType) {
+    loadedRouteType = currentRouteTypeKey();
+    currentPage.value = 1;
+    loadPeriods();
+    financeStore.loadSettings();
+    loadEntries();
+  } else {
+    loadPeriods();
+    financeStore.loadSettings();
+    loadEntries();
+  }
+  if (route.query.entryId && openedRouteEntryId.value !== String(route.query.entryId)) {
+    pendingRouteEntryClose = false;
+    openRouteEntryDetail();
+  } else if (pendingRouteEntryClose) {
+    pendingRouteEntryClose = false;
+    detailDialogVisible.value = false;
+  }
 });
 
 onDeactivated(() => {
+  wasDeactivated = true;
+  isPageActive = false;
   unbindDetailKeydown();
 });
 
-// 监听fixedType和路由变化，重新加载数据
+// 监听fixedType和路由变化，重新加载数据（休眠缓存态不响应跨页 query 变化）
 watch(() => [props.fixedType, route.query.type], () => {
+  if (!isPageActive) return;
+  loadedRouteType = currentRouteTypeKey();
   currentPage.value = 1;
   loadEntries();
 }, { immediate: true });
 
 watch(() => route.query.entryId, (entryId, previousId) => {
   openedRouteEntryId.value = '';
+  if (!isPageActive) {
+    if (!entryId && previousId) pendingRouteEntryClose = true;
+    else if (entryId) pendingRouteEntryClose = false;
+    return;
+  }
+  pendingRouteEntryClose = false;
   if (entryId) openRouteEntryDetail();
   else if (previousId) detailDialogVisible.value = false;
 }, { immediate: true });
@@ -1348,6 +1406,7 @@ onBeforeUnmount(() => {
   unbindDetailKeydown(); disposed = true; listSequence++; detailSequence++; });
 
 const { checkedRows, batchBusy, onBatchSelectionChange, onBatchBusyChange, handleBatchComplete } = useFinanceBatchSelection(journalRows, journalTable, { getKey: row => String(row.id) })
+const checkedEntryCount = computed(() => new Set(checkedRows.value.map(row => String(row.id))).size)
 const batchActions = createFinanceBatchActions('entries', financeApi, {
   canReverseEntry, reversalUnavailableReason, chooseDefaultReversalPeriod, formatPeriodLabel, isDateInPeriod,
   getOpenPeriods: () => openPeriods.value,
@@ -1356,7 +1415,13 @@ const batchEntryTargets = computed(() => checkedRows.value.length
   ? [...new Map(checkedRows.value.map(row => [String(row.id), row.entry || row])).values()]
   : entriesList.value)
 watch(checkedRows, rows => {
-  if (rows.length === 1) selectedRowKey.value = rows[0].rowKey
+  if (rows.length === 1 || (rows.length > 1 && checkedEntryCount.value === 1)) {
+    const nextKey = rows[0].rowKey
+    if (selectedRowKey.value !== nextKey) {
+      selectedRowKey.value = nextKey
+      journalTable.value?.setCurrentRow?.(rows[0])
+    }
+  }
 })
 const retainBatchEntryFailures = (selectionSnapshot, requestedIds, data) => {
   const requested = new Set(requestedIds.map(String))

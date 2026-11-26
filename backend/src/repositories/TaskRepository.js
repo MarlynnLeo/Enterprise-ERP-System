@@ -555,12 +555,14 @@ class TaskRepository {
       statusList,
       code,
       product,
-      keyword,
+      keyword: rawKeyword,
+      search,
       keywordStatuses,
       manager,
       startDate,
       endDate,
     } = params;
+    const keyword = rawKeyword || search;
     let whereClause = '';
     const queryParams = [];
 

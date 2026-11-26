@@ -708,6 +708,7 @@ const resetPeriodForm = () => {
 // 分页相关方法
 const handleSizeChange = (size) => {
   pageSize.value = size;
+  currentPage.value = 1;
   loadPeriods();
 };
 

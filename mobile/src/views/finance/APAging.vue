@@ -19,7 +19,9 @@
   import { useRouter } from 'vue-router'
   import UniversalListPage from '@/components/common/UniversalListPage.vue'
   import { financeApi } from '@/api'
-  import { extractApiList, toPagedResponse } from '@/utils/apiHelper'
+  import { extractApiList, extractApiTotal, toPagedResponse } from '@/utils/apiHelper'
+
+  defineOptions({ name: 'FinanceAPAging' })
 
   const router = useRouter()
 
@@ -43,7 +45,7 @@
     const { search, ...query } = params
     if (search?.trim()) query.supplierName = search.trim()
     const response = await financeApi.getAPAging(query)
-    return toPagedResponse(extractApiList(response))
+    return extractApiTotal(response, -1) >= 0 ? response : toPagedResponse(extractApiList(response))
   }
 
   const handleItemClick = (item) => {

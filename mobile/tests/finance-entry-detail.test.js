@@ -7,9 +7,9 @@ import EntryDetail from '@/views/finance/EntryDetail.vue'
 
 const require = createRequire(import.meta.url)
 const { toGlEntryApi, toGlEntryItemApi } = require('../../backend/src/utils/finance/glFieldMap')
-const state = vi.hoisted(() => ({ financeApi: { getEntry: vi.fn(), approveEntry: vi.fn() }, api: { get: vi.fn() }, route: null }))
+const state = vi.hoisted(() => ({ financeApi: { getEntry: vi.fn(), getEntryItems: vi.fn(), approveEntry: vi.fn() }, route: null }))
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ hasPermission: () => true }) }))
-vi.mock('@/api', () => ({ financeApi: state.financeApi, default: state.api }))
+vi.mock('@/api', () => ({ financeApi: state.financeApi }))
 vi.mock('vue-router', () => ({ useRoute: () => state.route }))
 vi.mock('vant', async original => ({ ...await original(), showConfirmDialog: vi.fn(), showToast: vi.fn() }))
 
@@ -30,8 +30,8 @@ beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => {})
   state.route = reactive({ params: { id: '900' } })
   state.financeApi.getEntry.mockImplementation(id => Promise.resolve({ data: { entry: entry(id) } }))
+  state.financeApi.getEntryItems.mockImplementation(id => Promise.resolve({ data: items(id) }))
   state.financeApi.approveEntry.mockResolvedValue({ data: {} })
-  state.api.get.mockImplementation(path => Promise.resolve({ data: items(path.split('/')[3]) }))
   showConfirmDialog.mockResolvedValue(true)
 })
 afterEach(() => wrapper?.unmount())
@@ -73,7 +73,7 @@ test('draft posting locks duplicate clicks and reloads the posted voucher', asyn
 test('a slower previous voucher cannot replace the newly selected header or items', async () => {
   const oldHeader = deferred(), oldItems = deferred()
   state.financeApi.getEntry.mockReturnValueOnce(oldHeader.promise)
-  state.api.get.mockReturnValueOnce(oldItems.promise)
+  state.financeApi.getEntryItems.mockReturnValueOnce(oldItems.promise)
   await open()
   state.route.params.id = '901'
   await flushPromises()
@@ -86,7 +86,7 @@ test('a slower previous voucher cannot replace the newly selected header or item
 
 test('failed replacement items clear the previous voucher and allow retrying the current one', async () => {
   await open()
-  state.api.get.mockRejectedValueOnce(new Error('明细暂时不可用'))
+  state.financeApi.getEntryItems.mockRejectedValueOnce(new Error('明细暂时不可用'))
   state.route.params.id = '901'
   await flushPromises()
   expect(wrapper.find('.entry-hero').exists()).toBe(false)

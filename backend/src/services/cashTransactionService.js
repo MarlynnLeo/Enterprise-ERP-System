@@ -177,7 +177,7 @@ class CashTransactionService {
       };
 
       // 生成文件
-      const fileName = `现金交易记录_${new Date().toISOString().slice(0, 10)}.xlsx`;
+      const fileName = `现金交易记录_${toLocalDateString(new Date())}.xlsx`;
       const buffer = await workbook.xlsx.writeBuffer();
 
       return {

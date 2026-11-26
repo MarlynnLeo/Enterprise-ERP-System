@@ -9,7 +9,7 @@
     <div v-else-if="quotation" class="content">
       <div class="hero">
         <div>
-          <div class="code">{{ quotation.quotationNo || quotation.quotationCode || quotation.quotationNo || '-' }}</div>
+          <div class="code">{{ quotation.quotationNo || '-' }}</div>
           <div class="name">{{ quotation.customerName || '未关联客户' }}</div>
         </div>
         <Tag :type="statusType(quotation.status)">{{ statusText(quotation.status) }}</Tag>
@@ -17,7 +17,7 @@
 
       <CellGroup inset title="基本信息">
         <Cell title="报价金额" :value="money(quotation.totalAmount)" />
-        <Cell title="有效期至" :value="dateText(quotation.validUntil)" />
+        <Cell title="有效期至" :value="dateText(quotation.validityDate)" />
         <Cell title="创建人" :value="quotation.creatorName || '-'" />
         <Cell title="备注" :label="quotation.remarks || quotation.remark || '-'" />
       </CellGroup>
@@ -48,7 +48,7 @@
 </template>
 
 <script setup>
-  import { computed, onMounted, ref } from 'vue'
+  import { computed, onMounted, onActivated, ref } from 'vue'
   import { useRoute, useRouter } from 'vue-router'
   import { Button, Cell, CellGroup, Empty, Loading, NavBar, Tag, showConfirmDialog, showToast } from 'vant'
   import { salesApi } from '@/api'
@@ -105,9 +105,25 @@
   }
   const dateText = (value) => (value ? String(value).slice(0, 10) : '-')
   const statusText = (status) =>
-    ({ draft: '草稿', pending: '待审核', approved: '已审核', rejected: '已拒绝', converted: '已转单' })[status] || status || '-'
+    ({
+      draft: '草稿',
+      sent: '已发送',
+      accepted: '已接受',
+      rejected: '已拒绝',
+      expired: '已过期',
+      cancelled: '已取消',
+      converted: '已转单'
+    })[status] || status || '-'
   const statusType = (status) =>
-    ({ draft: 'default', pending: 'warning', approved: 'success', rejected: 'danger', converted: 'primary' })[status] || 'default'
+    ({
+      draft: 'default',
+      sent: 'warning',
+      accepted: 'success',
+      rejected: 'danger',
+      expired: 'danger',
+      cancelled: 'default',
+      converted: 'primary'
+    })[status] || 'default'
 
   const fetchDetail = async () => {
     loading.value = true
@@ -140,7 +156,15 @@
     }
   }
 
+  let activatedOnce = false
   onMounted(fetchDetail)
+  onActivated(() => {
+    if (!activatedOnce) {
+      activatedOnce = true
+      return
+    }
+    fetchDetail()
+  })
 </script>
 
 <style lang="scss" scoped>

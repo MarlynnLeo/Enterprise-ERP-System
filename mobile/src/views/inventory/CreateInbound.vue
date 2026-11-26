@@ -59,6 +59,11 @@
         />
       </CellGroup>
 
+      <div v-if="inboundTypeNotice" class="type-notice-banner">
+        <Icon name="info-o" size="15" />
+        <span>{{ inboundTypeNotice }}</span>
+      </div>
+
       <CellGroup inset title="入库物料">
         <div v-for="(item, index) in form.items" :key="index" class="material-item">
           <div class="item-header">
@@ -86,6 +91,11 @@
             placeholder="必填"
             type="number"
             :rules="[{ required: true, message: '请输入数量' }]"
+          />
+          <Field
+            v-model="item.batchNo"
+            label="批次号"
+            placeholder="选填（完成入库需提供批次）"
           />
         </div>
         <div class="add-btn-wrapper">
@@ -155,7 +165,7 @@
 </template>
 
 <script setup>
-  import { reactive, ref } from 'vue'
+  import { computed, reactive, ref } from 'vue'
   import { useRouter } from 'vue-router'
   import {
     NavBar,
@@ -180,19 +190,31 @@
   const router = useRouter()
   const showTypePicker = ref(false)
   const typeOptions = [
+    { text: '生产退料', value: 'production_return' },
+    { text: '销售退货', value: 'sales_return' },
+    { text: '不良退回', value: 'defective_return' },
+    { text: '委外入库', value: 'outsourced' },
     { text: '生产入库', value: 'production' },
-    { text: '退货入库', value: 'return' },
-    { text: '其他入库', value: 'other' }
+    { text: '其他入库（仅草稿）', value: 'other' }
   ]
 
   const form = reactive({
-    inboundTypeLabel: '其他入库',
+    inboundTypeLabel: '其他入库（仅草稿）',
     inboundType: 'other',
     locationId: null,
     locationName: '',
     referenceNo: '',
     remarks: '',
-    items: [{ materialId: '', materialName: '', quantity: '', unitId: null }]
+    items: [{ materialId: '', materialName: '', quantity: '', unitId: null, batchNo: '' }]
+  })
+  const inboundTypeNotice = computed(() => {
+    if (form.inboundType === 'other') {
+      return '“其他入库”仅可保存草稿，不可确认入库；独立库存变动请改用其他业务类型或前往电脑端“手工出入库”。'
+    }
+    if (form.inboundType === 'production' || form.inboundType === 'production_return') {
+      return '生产入库 / 生产退料须关联生产任务与终检放行/领料批次，建议在电脑端选单创建或通过质检放行自动生成。'
+    }
+    return '完成入库校验时需提供可追溯批次号，请一并填写明细批次。'
   })
   const {
     submitting,
@@ -236,7 +258,7 @@
 
   const addItem = () => {
     if (formLocked.value) return
-    form.items.push({ materialId: '', materialName: '', quantity: '', unitId: null })
+    form.items.push({ materialId: '', materialName: '', quantity: '', unitId: null, batchNo: '' })
   }
   const removeItem = (index) => {
     if (!formLocked.value) form.items.splice(index, 1)
@@ -260,12 +282,16 @@
       remarks: form.remarks,
       status: 'draft',
       inboundDate: getBusinessDate(),
-      items: form.items.map((item) => ({
-        materialId: Number(item.materialId),
-        quantity: Number(item.quantity),
-        unitId: item.unitId || null,
-        locationId: form.locationId
-      }))
+      items: form.items.map((item) => {
+        const batchNo = String(item.batchNo || '').trim()
+        return {
+          materialId: Number(item.materialId),
+          quantity: Number(item.quantity),
+          unitId: item.unitId || null,
+          locationId: form.locationId,
+          ...(batchNo ? { batchNo } : {})
+        }
+      })
     })
   }
 </script>
@@ -322,5 +348,17 @@
     display: flex;
     justify-content: center;
     padding: 24px;
+  }
+  .type-notice-banner {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    margin: 8px 16px 0;
+    padding: 8px 12px;
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--van-warning-color, #ed6a0c) 12%, transparent);
+    color: var(--van-warning-color, #ed6a0c);
+    font-size: 0.75rem;
+    line-height: 1.4;
   }
 </style>

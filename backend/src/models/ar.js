@@ -2298,7 +2298,7 @@ const arModel = {
       FROM customers c
       LEFT JOIN ar_invoices i ON c.id = i.customer_id
         AND i.status NOT IN ('已付款', '已取消', '草稿', 'void')
-      WHERE CAST(c.status AS CHAR) IN ('1','active') ${whereClause}
+      WHERE c.status IN ('1','active') ${whereClause}
       GROUP BY c.id, c.name, c.contact_person, c.contact_phone, currencyCode`,
       params
     );
@@ -2450,6 +2450,8 @@ const arModel = {
          a.total_amount,
          a.paid_amount,
          a.balance_amount,
+         a.currency_code,
+         a.exchange_rate,
          a.status,
          a.source_type,
          a.source_id,
@@ -2497,6 +2499,8 @@ const arModel = {
         totalAmount: Number(row.total_amount || 0),
         paidAmount: Number(row.paid_amount || 0),
         balanceAmount: Number(row.balance_amount || 0),
+        currencyCode: String(row.currency_code || 'CNY').trim().toUpperCase() || 'CNY',
+        exchangeRate: Number(row.exchange_rate || 1),
         status: row.status,
         sourceType: row.source_type,
         sourceId: row.source_id,

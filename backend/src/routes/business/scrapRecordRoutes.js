@@ -44,7 +44,7 @@ router.put(
 // 审批报废
 router.post(
   '/:id/approve',
-  requirePermission('quality:scrap:update'),
+  requirePermission('quality:scrap:approve'),
   scrapRecordController.approveScrap
 );
 

@@ -48,7 +48,7 @@
         </el-form-item>
       </template>
       <template #actions>
-        <el-button type="success" @click="handleExport">
+        <el-button v-if="canExport" type="success" @click="handleExport">
           <el-icon><Download /></el-icon> 导出
         </el-button>
       </template>
@@ -198,8 +198,8 @@
       </el-form>
       <template #footer>
         <span class="dialog-footer">
-          <el-button @click="dialogVisible = false">{{ dialogReadonly ? '关闭' : '取消' }}</el-button>
-          <el-button v-if="!dialogReadonly" type="primary" @click="submitForm">确定</el-button>
+          <el-button :disabled="submitLoading" @click="dialogVisible = false">{{ dialogReadonly ? '关闭' : '取消' }}</el-button>
+          <el-button v-if="!dialogReadonly" type="primary" :loading="submitLoading" :disabled="submitLoading" @click="submitForm">确定</el-button>
         </span>
       </template>
     </AppDialog>
@@ -219,17 +219,21 @@ import { baseDataApi } from '@/api/baseData';
 import { Plus, Edit, Delete, Download, Check, Close } from '@element-plus/icons-vue';
 import { WAREHOUSE_TYPES, getWarehouseTypeText } from '@/constants/systemConstants'
 import { useAuthStore } from '@/stores/auth';
+import { usePageRequestScope } from '@/composables/usePageRequestScope';
 
 // 权限store
 const authStore = useAuthStore();
 const canCreate = computed(() => authStore.hasPermission('basedata:locations:create'));
 const canUpdate = computed(() => authStore.hasPermission('basedata:locations:update'));
 const canDelete = computed(() => authStore.hasPermission('basedata:locations:delete'));
+const canExport = computed(() => authStore.hasPermission('basedata:locations:export'));
 
 // 数据加载状态
 const loading = ref(false);
 const detailTableRef = ref(null);
 const detailActionLoading = ref(false);
+const submitLoading = ref(false);
+const pageRequests = usePageRequestScope({ onResume: () => fetchData() });
 
 // 表格数据
 const tableData = ref([]);
@@ -331,6 +335,8 @@ const resetSearch = () => {
 
 // 获取库位列表
 const fetchData = async () => {
+  const isCurrent = pageRequests.start('list');
+  if (!isCurrent()) return;
   loading.value = true;
   try {
     const params = {
@@ -343,15 +349,17 @@ const fetchData = async () => {
     };
 
     const response = await baseDataApi.getLocations(params);
+    if (!isCurrent()) return;
     const { list, total } = parsePaginatedData(response, { enableLog: false });
 
     tableData.value = list;
     pagination.total = total;
   } catch (error) {
+    if (!isCurrent()) return;
     console.error('获取库位列表失败:', error);
     ElMessage.error(`获取库位列表失败：${getApiErrorMessage(error, '请稍后重试')}`);
   } finally {
-    loading.value = false;
+    if (isCurrent()) loading.value = false;
   }
 };
 
@@ -483,11 +491,11 @@ const resetForm = () => {
 
 // 提交表单
 const submitForm = async () => {
-  if (!formRef.value) return;
+  if (submitLoading.value || !formRef.value) return;
 
   await formRef.value.validate(async (valid) => {
-    if (valid) {
-      loading.value = true;
+    if (valid && !submitLoading.value) {
+      submitLoading.value = true;
       try {
         const submitData = { ...form };
         delete submitData.createdAt;
@@ -508,7 +516,7 @@ const submitForm = async () => {
         const errorMsg = getApiErrorMessage(error, '操作失败，请重试');
         ElMessage.error(`保存库位失败: ${errorMsg}`);
       } finally {
-        loading.value = false;
+        submitLoading.value = false;
       }
     }
   });

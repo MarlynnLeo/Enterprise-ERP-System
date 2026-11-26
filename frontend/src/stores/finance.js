@@ -89,9 +89,13 @@ export const useFinanceStore = defineStore('finance', () => {
   /** @type {import('vue').Ref<boolean>} */
   const isLoaded = ref(false)
   let settingsGeneration = 0
+  let settingsPromise = null
+  let settingsPromiseGeneration = -1
 
   function resetForSession() {
     settingsGeneration++
+    settingsPromise = null
+    settingsPromiseGeneration = -1
     vatRateOptions.value = [...DEFAULT_VAT_RATES]
     defaultVATRate.value = 0.13
     currencySymbol.value = '¥'
@@ -113,48 +117,66 @@ export const useFinanceStore = defineStore('finance', () => {
    */
   async function loadSettings() {
     if (isLoaded.value) return
+    if (settingsPromise && settingsPromiseGeneration === settingsGeneration) {
+      return settingsPromise
+    }
     const generation = settingsGeneration
+    settingsPromiseGeneration = generation
 
-    try {
-      const response = await financeApi.settings.getOptions()
-      if (generation !== settingsGeneration) return
-      const data = response.data || {}
+    let settled = false
+    let requestPromise = null
+    requestPromise = (async () => {
+      try {
+        const response = await financeApi.settings.getOptions()
+        if (generation !== settingsGeneration) return
+        const data = response.data || {}
 
-      if (data.tax) {
-        vatRateOptions.value = data.tax.vatRateOptions || DEFAULT_VAT_RATES
-        defaultVATRate.value = data.tax.defaultVATRate ?? 0.13
-        taxConfig.value = {
-          returnTypes: data.tax.returnTypes || [],
-          returnStatuses: data.tax.returnStatuses || [],
-          invoiceTypes: data.tax.invoiceTypes || [],
-          invoiceStatuses: data.tax.invoiceStatuses || [],
-          incomeTaxRate: data.tax.incomeTaxRate ?? 0.25,
-          additionalTaxRate: data.tax.additionalTaxRate ?? 0.12
+        if (data.tax) {
+          vatRateOptions.value = data.tax.vatRateOptions || DEFAULT_VAT_RATES
+          defaultVATRate.value = data.tax.defaultVATRate ?? 0.13
+          taxConfig.value = {
+            returnTypes: data.tax.returnTypes || [],
+            returnStatuses: data.tax.returnStatuses || [],
+            invoiceTypes: data.tax.invoiceTypes || [],
+            invoiceStatuses: data.tax.invoiceStatuses || [],
+            incomeTaxRate: data.tax.incomeTaxRate ?? 0.25,
+            additionalTaxRate: data.tax.additionalTaxRate ?? 0.12
+          }
+        }
+
+        if (data.currency) {
+          currencySymbol.value = data.currency.symbol || '¥'
+        }
+
+        if (data.invoice) {
+          paymentTermOptions.value = data.invoice.paymentTermOptions || DEFAULT_PAYMENT_TERMS
+          defaultPaymentTermDays.value = data.invoice.defaultPaymentTermDays || 30
+          pagination.value = data.invoice.pagination || DEFAULT_PAGINATION
+        }
+
+        if (data.bank) {
+          bankConfig.value = data.bank
+        }
+
+        if (data.gl) {
+          glConfig.value = data.gl
+        }
+
+        isLoaded.value = true
+      } catch (error) {
+        logger.error('加载财务配置失败:', error)
+      } finally {
+        settled = true
+        if (requestPromise && settingsPromise === requestPromise) {
+          settingsPromise = null
         }
       }
+    })()
 
-      if (data.currency) {
-        currencySymbol.value = data.currency.symbol || '¥'
-      }
-
-      if (data.invoice) {
-        paymentTermOptions.value = data.invoice.paymentTermOptions || DEFAULT_PAYMENT_TERMS
-        defaultPaymentTermDays.value = data.invoice.defaultPaymentTermDays || 30
-        pagination.value = data.invoice.pagination || DEFAULT_PAGINATION
-      }
-
-      if (data.bank) {
-        bankConfig.value = data.bank
-      }
-
-      if (data.gl) {
-        glConfig.value = data.gl
-      }
-
-      isLoaded.value = true
-    } catch (error) {
-      logger.error('加载财务配置失败:', error)
+    if (!settled) {
+      settingsPromise = requestPromise
     }
+    return requestPromise
   }
 
   /**

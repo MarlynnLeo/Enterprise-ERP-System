@@ -10,7 +10,7 @@
 
     <el-card class="data-card mb-20">
       <div class="task-query">
-        <el-select v-model="selectedTaskId" filterable remote :remote-method="loadSelectableTasks" placeholder="按任务编号或产品搜索" class="task-selector">
+        <el-select v-model="selectedTaskId" filterable remote :remote-method="debouncedLoadSelectableTasks" placeholder="按任务编号或产品搜索" class="task-selector">
           <el-option v-for="task in selectableTasks" :key="task.id" :value="task.id" :label="task.code + ' · ' + task.productName" />
         </el-select>
         <el-button type="primary" :disabled="!selectedTaskId" @click="viewTaskSteps(selectedTaskId)">查看任务工序</el-button>
@@ -161,7 +161,7 @@
         </div>
       </template>
     </AppDialog>
-    <ProcessTemplatePreviewDialog v-model="previewVisible" :doc="previewDoc" />
+    <ProcessTemplatePreviewDialog v-if="previewEverOpened" v-model="previewVisible" :doc="previewDoc" />
   </div>
 </template>
 
@@ -169,6 +169,7 @@
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import { handleTableRowView } from '@/utils/tableRowView'
 import { ref, computed, onMounted, onUnmounted, onBeforeUnmount, onDeactivated, watch, defineAsyncComponent } from 'vue'
+import { createDebouncedRemoteSearch } from '@/utils/debouncedSearch'
 import { useVisibilityInterval } from '@/composables/useVisibilityInterval'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { productionApi } from '@/api/production'
@@ -227,7 +228,9 @@ const loadSelectableTasks = async (keyword = '') => {
   try { selectableTasks.value = parseListData(await productionApi.getProductionTasks({ keyword, pageSize: 100 })) }
   catch (error) { ElMessage.error(getApiErrorMessage(error, '加载任务失败')) }
 }
-const preview = doc => { previewDoc.value = doc; previewVisible.value = true }
+const debouncedLoadSelectableTasks = createDebouncedRemoteSearch(loadSelectableTasks)
+const previewEverOpened = ref(false)
+const preview = doc => { previewEverOpened.value = true; previewDoc.value = doc; previewVisible.value = true }
 const showStep = row => {
   if (executingId.value || verifying.value || stepsLoading.value) return
   currentStep.value = row; scannedBarcode.value = ''; stepInfoVisible.value = true

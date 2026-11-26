@@ -991,7 +991,7 @@ const submitForm = async (submitImmediately = false) => {
       contractCode: requisitionForm.contractCode || null,
       remarks: requisitionForm.remarks,
       materials: processedMaterials,
-      requester: authStore.user?.realName || authStore.realName || '',
+      requester: authStore.user?.username || authStore.username || authStore.user?.realName || authStore.realName || '',
       real_name: authStore.user?.realName || '',
     };
 

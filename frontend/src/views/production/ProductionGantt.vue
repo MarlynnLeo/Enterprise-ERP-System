@@ -311,15 +311,19 @@ function assignLanes(tasks) {
     })
 }
 
+let ganttRequestSeq = 0
+
 async function fetchGanttData() {
   const [startDate, endDate] = dateRange.value || []
   if (!startDate || !endDate) return
 
+  const seq = ++ganttRequestSeq
   loading.value = true
   errorMessage.value = ''
 
   try {
     const response = await productionApi.getSchedulingGanttData({ startDate, endDate })
+    if (seq !== ganttRequestSeq) return
     const data = response.data || response
     ganttData.value = {
       groups: Array.isArray(data.groups) ? data.groups : [],
@@ -327,12 +331,13 @@ async function fetchGanttData() {
       meta: data.meta || {}
     }
   } catch (error) {
+    if (seq !== ganttRequestSeq) return
     console.error('获取排程甘特图数据失败', error)
     errorMessage.value = getApiErrorMessage(error, '获取排程数据失败')
     ElMessage.error(errorMessage.value)
     ganttData.value = { groups: [], dateRange: { start: startDate, end: endDate }, meta: {} }
   } finally {
-    loading.value = false
+    if (seq === ganttRequestSeq) loading.value = false
   }
 }
 

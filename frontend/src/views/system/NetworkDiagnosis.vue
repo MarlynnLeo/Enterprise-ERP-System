@@ -181,7 +181,7 @@ const timedRequest = async (path, options = {}) => {
     return {
       response,
       status: response.status,
-      ok: response.ok,
+      ok: Boolean(response && response.status >= 200 && response.status < 300),
       duration: Math.round(performance.now() - startedAt),
       body
     }

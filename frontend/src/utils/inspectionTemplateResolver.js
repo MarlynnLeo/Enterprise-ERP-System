@@ -1,9 +1,7 @@
-export const isGeneralInspectionTemplate = (template) => (
-  template?.is_general === true ||
-  template?.is_general === 1 ||
-  template?.is_general === '1' ||
-  template?.is_general === 'true'
-)
+export const isGeneralInspectionTemplate = (template) => {
+  const flag = template?.isGeneral
+  return flag === true || flag === 1 || flag === '1' || flag === 'true'
+}
 
 export const getTemplateItems = (template) => {
   if (!template) return []
@@ -54,15 +52,15 @@ export const getDefaultInspectionTemplate = (templates = []) => (
 
 export const mapTemplateItemsToInspectionItems = (items = []) => items.map((item) => ({
   id: item.id,
-  item_name: item.item_name || '',
+  itemName: item.itemName || '',
   standard: item.standard || '',
   method: item.method || '',
   type: item.type || item.typeName || 'other',
-  is_critical: item.is_critical === true || item.is_critical === 1 || item.isCritical === true || item.isCritical === 1,
-  dimension_value: item.dimension_value ?? item.dimensionValue ?? null,
-  tolerance_upper: item.tolerance_upper ?? item.toleranceUpper ?? null,
-  tolerance_lower: item.tolerance_lower ?? item.toleranceLower ?? null,
-  actual_value: '',
+  isCritical: item.isCritical === true || item.isCritical === 1,
+  dimensionValue: item.dimensionValue ?? null,
+  toleranceUpper: item.toleranceUpper ?? null,
+  toleranceLower: item.toleranceLower ?? null,
+  actualValue: '',
   result: '',
   remarks: ''
 }))

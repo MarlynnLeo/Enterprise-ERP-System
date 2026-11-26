@@ -4,6 +4,7 @@ const { softDelete } = require('../utils/softDelete');
 const { paymentTerm, simpleInput, status: enabledStatus } = require('./masterDataInput');
 const masterDataCodeTransaction = require('./masterDataCodeTransaction');
 const { getCustomerStatusValues } = require('./customerStatusStorage');
+const financeCache = require('../utils/finance/financeCache');
 
 function customerRecord(row) {
   return row?.status === undefined ? row : { ...row, status: enabledStatus(row.status) };
@@ -113,7 +114,7 @@ const customerService = {
 
       const now = new Date();
       const prefix = `KH${String(now.getFullYear()).slice(-2)}${String(now.getMonth() + 1).padStart(2, '0')}`;
-      return await masterDataCodeTransaction(
+      const created = await masterDataCodeTransaction(
         { table: 'customers', prefix, width: 4, providedCode: code },
         async (connection, customerCode) => {
           const sql = `
@@ -144,6 +145,8 @@ const customerService = {
           return customerRecord(newCustomer[0]);
         }
       );
+      await financeCache.invalidateEntryOptions();
+      return created;
     } catch (error) {
       logger.error('创建客户失败:', error);
       throw error;
@@ -220,6 +223,7 @@ const customerService = {
         'SELECT id, code, name, contact_person, phone, email, address, credit_limit, status, payment_term_days, created_at, updated_at, contact_phone, remark, customer_type, deleted_at FROM customers WHERE id = ? AND deleted_at IS NULL',
         [id]
       );
+      await financeCache.invalidateEntryOptions();
       return customerRecord(updated[0]);
     } catch (error) {
       logger.error('更新客户失败:', error);
@@ -265,6 +269,7 @@ const customerService = {
 
       // ✅ 软删除替代硬删除
       await softDelete(pool, 'customers', 'id', id);
+      await financeCache.invalidateEntryOptions();
       return true;
     } catch (error) {
       logger.error('删除客户失败:', error);

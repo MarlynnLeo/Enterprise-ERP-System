@@ -250,7 +250,7 @@ class HrService {
     const [salaryRows] = await executor.query(
       `SELECT COUNT(*) AS approved_count
        FROM hr_salary_records
-       WHERE period = ? AND status = 'approved'`,
+       WHERE period = ? AND status IN ('approved', 'paid')`,
       [period]
     );
     const approvedCount = Number(Array.isArray(salaryRows) ? salaryRows[0]?.approved_count : 0);
@@ -267,6 +267,13 @@ class HrService {
    * @returns {string} 安全的表名
    * @throws {Error} 表名不在白名单中
    */
+  static EMPLOYEE_SALARY_FIELDS = EMPLOYEE_SALARY_FIELDS;
+
+  static async hasSalaryPermission(req) {
+    const permissions = await resolveRequesterPermissions(req);
+    return PermissionUtils.hasAnyPermission(permissions, SALARY_PERMISSION_CODES);
+  }
+
   static getWorkflowTable(table) {
     const safeTable = HR_WORKFLOW_TABLES.get(table);
     if (!safeTable) {
@@ -353,7 +360,7 @@ class HrService {
     const unmaskIdCard =
       (req?.query?.unmaskIdCard === 'true' || req?.query?.unmask_id_card === 'true') &&
       PermissionUtils.hasAnyPermission(permissions, [
-        'hr:employee:edit',
+        'hr:employees:update',
         ...SALARY_PERMISSION_CODES,
       ]);
     const safeRows = (rows || []).map((row) =>

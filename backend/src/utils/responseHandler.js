@@ -566,6 +566,21 @@ class ResponseHandler {
    * @param {Error} error - 错误对象（可选）
    */
   static error(res, message = '操作失败', errorCode = 'ERROR', statusCode = 500, error = null) {
+    const BusinessError = require('./BusinessError');
+    if (
+      Number(statusCode) === 500 &&
+      error &&
+      typeof error === 'object' &&
+      BusinessError.is(error)
+    ) {
+      statusCode = BusinessError.statusCodeOf(error, 400);
+      if (['ERROR', 'SERVER_ERROR', 'OPERATION_ERROR'].includes(errorCode)) {
+        errorCode = BusinessError.codeOf(error, 'VALIDATION_ERROR');
+      }
+      if (typeof error.message === 'string' && error.message.trim()) {
+        message = error.message;
+      }
+    }
     const isProduction = process.env.NODE_ENV === 'production';
     const isServerError = Number(statusCode) >= 500;
     const normalizedMessage = normalizeResponseErrorMessage(message, errorCode, statusCode);

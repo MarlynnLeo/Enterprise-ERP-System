@@ -265,14 +265,14 @@
 }
 .workspace-layout .workspace-module.is-selected {
   background: var(--color-bg-base);
-  color: var(--color-primary-dark-2, var(--color-primary));
+  color: var(--shell-sidebar-active-text, var(--color-primary-text, var(--color-primary)));
   font-weight: 500;
   box-shadow: inset 0 0 0 1px var(--color-border-base) !important;
   border-radius: 8px;
 }
 .workspace-layout .workspace-module.is-selected:hover {
   background: var(--color-bg-base);
-  color: var(--color-primary-dark-2, var(--color-primary));
+  color: var(--shell-sidebar-active-text, var(--color-primary-text, var(--color-primary)));
 }
 .workspace-layout .workspace-module:focus-visible { outline: 2px solid var(--workspace-rail-text); outline-offset: -2px; }
 .workspace-layout .workspace-rail__footer { display: none; }
@@ -411,7 +411,7 @@
 .workspace-layout .workspace-panel__menu .app-menu-item.is-active {
   border-left: 0;
   background: var(--color-primary-light-9);
-  color: var(--color-primary-dark-2, var(--color-primary));
+  color: var(--shell-sidebar-active-text, var(--color-primary-text, var(--color-primary)));
   font-weight: 500;
   box-shadow: none !important;
 }

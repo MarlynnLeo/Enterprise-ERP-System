@@ -115,12 +115,7 @@ router.post(
   requirePermission('finance:salary:approve'),
   hrController.batchPaySalary
 );
-router.get(
-  '/salary/export',
-  authenticateToken,
-  requirePermission('hr:salary:view'),
-  hrController.exportSalary
-);
+router.get('/salary/export', salaryRead, hrController.exportSalary);
 
 // 考勤规则配置
 router.get('/attendance/rules', attendanceRead, hrController.getAttendanceRules);

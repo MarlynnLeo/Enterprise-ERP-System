@@ -82,7 +82,25 @@
     'PurchaseRequisitions',
     'SalesOutbound',
     'SalesReturns',
-    'WorkflowApprovals'
+    'WorkflowApprovals',
+    'FinanceIndex',
+    'FinanceAccounts',
+    'FinanceEntries',
+    'FinanceARInvoices',
+    'FinanceARReceipts',
+    'FinanceARAging',
+    'FinanceAPInvoices',
+    'FinanceAPPayments',
+    'FinanceAPPaymentApprovals',
+    'FinanceAPAging',
+    'FinanceAssets',
+    'FinanceCashAccounts',
+    'FinanceBankTransactions',
+    'FinanceCashTransactions',
+    'FinanceReconciliation',
+    'FinanceBalanceSheet',
+    'FinanceIncomeStatement',
+    'FinanceCashFlowReport'
   ]
   const tabbarRouteNames = new Set(['Home', 'Scan', 'Notifications', 'Profile'])
   const pageSessionKey = computed(() => JSON.stringify([

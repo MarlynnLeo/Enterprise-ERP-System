@@ -159,7 +159,7 @@
 
 <script setup>
   defineOptions({ name: 'InventoryCheck' })
-  import { ref, reactive, onMounted, onBeforeUnmount } from 'vue'
+  import { ref, reactive, onMounted, onActivated, onBeforeUnmount } from 'vue'
   import DataYearPicker from '@/components/common/DataYearPicker.vue'
   import { useRouter } from 'vue-router'
   import {
@@ -177,6 +177,7 @@
   } from 'vant'
   import SvgIcon from '@/components/icons/index.vue'
   import { inventoryApi } from '@/api'
+  import { getApiErrorMessage } from '@/utils/errorHandler'
 
   const router = useRouter()
   const searchValue = ref('')
@@ -287,7 +288,7 @@
     } catch (e) {
       if (request !== listGeneration) return
       console.error('获取盘点单列表失败:', e)
-      showToast('获取盘点单列表失败')
+      showToast(getApiErrorMessage(e, '获取盘点单列表失败'))
       finished.value = true
     } finally {
       if (request === listGeneration) {
@@ -321,15 +322,24 @@
       item.status = newStatus
       await loadCheckStats()
     } catch (e) {
-      if (e !== 'cancel' && e !== 'close') showToast('操作失败')
+      if (e !== 'cancel' && e !== 'close') showToast(getApiErrorMessage(e, '操作失败'))
     } finally {
       actionLoadingId.value = null
     }
   }
 
+  let activatedOnce = false
   onMounted(async () => {
     await loadCheckStats()
     await loadCheckList()
+  })
+  onActivated(() => {
+    if (!activatedOnce) {
+      activatedOnce = true
+      return
+    }
+    loadCheckStats()
+    resetAndLoad()
   })
 </script>
 
