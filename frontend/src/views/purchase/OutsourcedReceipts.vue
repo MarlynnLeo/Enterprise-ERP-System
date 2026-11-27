@@ -239,7 +239,7 @@
           <el-descriptions-item label="加工单号">{{ arrivalForm.processingNo || '-' }}</el-descriptions-item>
           <el-descriptions-item label="加工厂">{{ arrivalForm.supplierName || '-' }}</el-descriptions-item>
         </el-descriptions>
-        <el-table :data="arrivalForm.items" border class="w-full" max-height="420px">
+        <el-table :data="arrivalForm.items" data-no-auto-sort border class="w-full" max-height="420px">
           <el-table-column type="index" label="序号" width="55" align="center" />
           <el-table-column prop="productCode" label="成品编码" width="130" show-overflow-tooltip />
           <el-table-column prop="productName" label="成品名称" min-width="150" show-overflow-tooltip />

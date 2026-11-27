@@ -88,7 +88,7 @@
         @clear="clearApprovalSelection"
         @changed="handleApprovalChanged"
       />
-      <BusinessTable title="销售出库管理" :loading="loading" :batch-actions="batchActions" :batch-refresh="() => Promise.all([fetchOutbounds(), fetchStats()])"
+      <BusinessTable title="销售出库管理" :loading="loading" :batch-actions="batchActions" :batch-refresh="refreshBatchOutbounds"
         ref="approvalTableRef"
         :data="outbounds"
         row-key="id"
@@ -583,6 +583,7 @@
 
         <el-table
           :data="customerProducts"
+          data-no-auto-sort
           border
           class="w-full"
           :aria-busy="customerProductsLoading"
@@ -697,6 +698,7 @@ const pageRequests = usePageRequestScope({
 })
 const canResubmitOutbound = row => Boolean(row?.id) && authStore.hasPermission('sales:outbound:update') &&
   row.status === 'completed' && row.financeStatus === 'rejected' && [true, 1].includes(row.canResubmitInventory)
+const refreshBatchOutbounds = () => Promise.all([fetchOutbounds(), fetchStats()])
 const batchActions = [
   { key: 'delete', label: '删除', type: 'danger', permission: 'sales:outbound:delete',
     canRun: row => row.status === 'draft', execute: row => salesApi.deleteOutbound(row.id) },

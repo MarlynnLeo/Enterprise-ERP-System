@@ -85,6 +85,7 @@
               <h3>资产</h3>
               <el-table
                 :data="assetData"
+                data-no-auto-sort
                 class="w-full"
                 :show-header="true"
                 border
@@ -132,6 +133,7 @@
               <h3>负债和所有者权益</h3>
               <el-table
                 :data="liabilityEquityData"
+                data-no-auto-sort
                 class="w-full"
                 :show-header="true"
                 border

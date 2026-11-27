@@ -21,7 +21,26 @@ class NotificationResponsibilityService {
     const [rows] = await pool.query('SELECT value FROM system_settings WHERE `key` = ? LIMIT 1', [
       NOTIFICATION_SETTING_KEYS.RESPONSIBILITIES,
     ]);
-    this.cache = parseObject(rows[0]?.value);
+    const stored = parseObject(rows[0]?.value);
+    if (!stored.system) {
+      const adminRoleResult = await pool.query(
+        'SELECT id FROM roles WHERE status = 1 AND is_super_admin = 1 ORDER BY id'
+      );
+      const adminRoleRows = Array.isArray(adminRoleResult?.[0]) ? adminRoleResult[0] : [];
+      const adminRoleIds = adminRoleRows
+        .map((row) => Number(row.id))
+        .filter((id) => Number.isInteger(id) && id > 0);
+      if (adminRoleIds.length > 0) {
+        stored.system = {
+          code: 'system',
+          name: '系统运维通知责任组',
+          recipient_type: 'role',
+          recipient_config: adminRoleIds,
+          description: '系统备份与运维告警允许触达的管理员范围',
+        };
+      }
+    }
+    this.cache = stored;
     this.expiresAt = Date.now() + CACHE_TTL_MS;
     return this.cache;
   }

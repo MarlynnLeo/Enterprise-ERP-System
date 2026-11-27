@@ -80,7 +80,7 @@
 
     <!-- 数据表格 -->
     <el-card class="data-card journal-card">
-      <BusinessTable title="库存盘点管理" :loading="loading" :batch-actions="batchActions" :batch-loading="checkDetailBusy" :batch-refresh="() => Promise.all([loadCheckList(), loadCheckStats()])"
+      <BusinessTable title="库存盘点管理" :loading="loading" :batch-actions="batchActions" :batch-loading="checkDetailBusy" :batch-refresh="refreshBatchChecks"
         ref="checkTableRef"
         v-loading="loading"
         :data="checkList"
@@ -727,6 +727,7 @@ const editCheck = async (id) => {
     if (isCurrent()) checkDialogLoading.value = false;
   }
 };
+const refreshBatchChecks = () => Promise.all([loadCheckList(), loadCheckStats()]);
 const batchActions = [
   { key: 'delete', label: '删除', type: 'danger', permission: 'inventory:check:delete',
     canRun: row => row.status === 'draft', execute: row => inventoryApi.deleteCheck(row.id) },

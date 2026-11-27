@@ -134,6 +134,7 @@
     <el-card class="data-card">
       <el-table
         :data="pagedAccountList"
+        data-no-auto-sort
         class="w-full"
         border
         v-loading="loading"

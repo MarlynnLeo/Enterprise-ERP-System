@@ -113,7 +113,7 @@
 
     <!-- 数据表格 -->
     <el-card class="data-card journal-card">
-      <BusinessTable title="库存调拨管理" :loading="loading" :batch-actions="batchActions" :batch-loading="transferDetailBusy" :batch-refresh="() => Promise.all([loadTransferList(), loadTransferStats()])"
+      <BusinessTable title="库存调拨管理" :loading="loading" :batch-actions="batchActions" :batch-loading="transferDetailBusy" :batch-refresh="refreshBatchTransfers"
         ref="transferTableRef"
         v-loading="loading"
         :data="transferList"
@@ -820,6 +820,7 @@ const editTransfer = async (id) => {
   }
 };
 
+const refreshBatchTransfers = () => Promise.all([loadTransferList(), loadTransferStats()]);
 const batchActions = [
   { key: 'delete', label: '删除', type: 'danger', permission: 'inventory:transfer:delete',
     canRun: row => row.status === 'draft', executeBatch: rows => inventoryApi.batchDeleteTransfers(rows.map(row => row.id)) },

@@ -100,22 +100,22 @@
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="物料" min-width="200" show-overflow-tooltip>
+        <el-table-column prop="materialNames" label="物料" min-width="200" show-overflow-tooltip>
           <template #default="{ row }">
             {{ row.materialNames || '无' }}
           </template>
         </el-table-column>
-        <el-table-column label="物料编码" min-width="150" show-overflow-tooltip>
+        <el-table-column prop="materialCodes" label="物料编码" min-width="150" show-overflow-tooltip>
           <template #default="{ row }">
             {{ row.materialCodes || '无' }}
           </template>
         </el-table-column>
-        <el-table-column label="型号规格" min-width="150" show-overflow-tooltip>
+        <el-table-column prop="materialSpecs" label="型号规格" min-width="150" show-overflow-tooltip>
           <template #default="{ row }">
             {{ row.materialSpecs || '无规格' }}
           </template>
         </el-table-column>
-        <el-table-column label="明细数" width="80">
+        <el-table-column prop="itemCount" label="明细数" width="80">
           <template #default="{ row }">
             {{ row.itemCount || 0 }}
           </template>
@@ -126,7 +126,7 @@
             {{ row.operatorName || row.operator || '未知' }}
           </template>
         </el-table-column>
-        <el-table-column label="审核状态" width="120">
+        <el-table-column prop="approvalStatus" label="审核状态" width="120">
           <template #default="{ row }">
             <el-tag :type="getManualRowStatusMeta(row).type">
               {{ getManualRowStatusMeta(row).text }}

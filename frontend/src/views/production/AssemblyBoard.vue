@@ -65,7 +65,7 @@
       @row-open="(row, column, event) => handleTableRowView(row, column, event, () => viewTaskSteps(row.taskId))">
         <el-table-column prop="taskCode" label="任务编号" width="140" />
         <el-table-column prop="productName" label="产品" min-width="150" />
-        <el-table-column label="进度" min-width="250">
+        <el-table-column prop="progressPercent" label="进度" min-width="250">
           <template #default="{ row }">
             <div class="flex-row gap-12">
               <el-progress :percentage="row.progressPercent" :stroke-width="18"
@@ -109,13 +109,13 @@
         label-key="stepName">
         <el-table-column prop="sequence" label="序号" width="60" align="center" />
         <el-table-column prop="stepName" label="工序" width="140" />
-        <el-table-column label="工位" width="100">
+        <el-table-column prop="stationName" label="工位" width="100">
           <template #default="{ row }">{{ row.stationName || '-' }}</template>
         </el-table-column>
-        <el-table-column label="操作人" width="100">
+        <el-table-column prop="operatorName" label="操作人" width="100">
           <template #default="{ row }">{{ row.operatorName || '-' }}</template>
         </el-table-column>
-        <el-table-column label="状态" width="90" align="center">
+        <el-table-column prop="status" label="状态" width="90" align="center">
           <template #default="{ row }">
             <el-tag :type="statusType[row.status]" size="small">{{ statusText[row.status] }}</el-tag>
           </template>
@@ -125,10 +125,10 @@
             <span>{{ row.standardTaskMinutes ?? '-' }} / {{ row.actualMinutes || '-' }} 分</span>
           </template>
         </el-table-column>
-        <el-table-column label="开始时间" width="160">
+        <el-table-column prop="startedAt" label="开始时间" width="160">
           <template #default="{ row }">{{ row.startedAt || '-' }}</template>
         </el-table-column>
-        <el-table-column label="完成时间" width="160">
+        <el-table-column prop="completedAt" label="完成时间" width="160">
           <template #default="{ row }">{{ row.completedAt || '-' }}</template>
         </el-table-column>
           <template #actions="{ row }">

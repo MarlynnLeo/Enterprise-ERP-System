@@ -50,7 +50,7 @@
         </div>
         <el-alert v-for="(warning, index) in report.warnings || []" :key="index" :title="warning" type="warning" :closable="false" show-icon class="ledger-warning" />
         <div class="ledger-table-wrap">
-          <el-table :data="report.rows" border :row-class-name="rowClassName" empty-text="所选期间暂无符合条件的账簿记录" max-height="620" class="ledger-table">
+          <el-table :data="report.rows" data-no-auto-sort border :row-class-name="rowClassName" empty-text="所选期间暂无符合条件的账簿记录" max-height="620" class="ledger-table">
             <el-table-column type="selection" width="45" fixed="left" />
             <template v-for="column in report.columns" :key="column.key || column.label">
               <el-table-column v-if="column.children?.length" :label="column.label" align="center">

@@ -123,26 +123,64 @@ async function ensureNotificationRules(knex) {
     const setting = await trx('system_settings')
       .where({ key: 'notification.responsibilities' })
       .first('value');
-    const finance = parse(setting?.value, {}).finance;
-    if (!finance || !(await hasRecipients(trx, finance.recipient_type, finance.recipient_config)))
-      return;
-    for (const event of getEventsByResponsibility('finance')) {
-      // Presence, including disabled/deleted rules, is an explicit configuration.
-      if (await trx('notification_rules').where({ event_type: event.event_type }).first('id'))
+    const responsibilities = parse(setting?.value, {});
+    if (!responsibilities.system) {
+      const adminRoles = await trx('roles')
+        .where({ status: 1, is_super_admin: 1 })
+        .orderBy('id')
+        .select('id');
+      const adminRoleIds = adminRoles
+        .map((role) => Number(role.id))
+        .filter((id) => Number.isInteger(id) && id > 0);
+      if (adminRoleIds.length > 0 && (await hasRecipients(trx, 'role', adminRoleIds))) {
+        responsibilities.system = {
+          code: 'system',
+          name: '系统运维通知责任组',
+          recipient_type: 'role',
+          recipient_config: adminRoleIds,
+          description: '系统备份与运维告警允许触达的管理员范围',
+        };
+        if (setting) {
+          await trx('system_settings')
+            .where({ key: 'notification.responsibilities' })
+            .update({
+              value: JSON.stringify(responsibilities),
+              updated_at: trx.fn.now(),
+            });
+        } else {
+          await trx('system_settings').insert({
+            key: 'notification.responsibilities',
+            value: JSON.stringify(responsibilities),
+            description: '通知事件责任组配置',
+            created_at: trx.fn.now(),
+            updated_at: trx.fn.now(),
+          });
+        }
+      }
+    }
+
+    for (const responsibilityCode of ['finance', 'system']) {
+      const group = responsibilities[responsibilityCode];
+      if (!group || !(await hasRecipients(trx, group.recipient_type, group.recipient_config)))
         continue;
-      await trx('notification_rules').insert({
-        name: `${event.label}通知`,
-        event_type: event.event_type,
-        recipient_type: finance.recipient_type,
-        recipient_config: JSON.stringify(finance.recipient_config),
-        title_template: event.default_title,
-        content_template: event.default_content,
-        link_template: event.default_link,
-        priority: event.event_type === 'FINANCE_AUTOMATION_COMPLETED' ? 1 : 2,
-        is_active: 1,
-        created_at: trx.fn.now(),
-        updated_at: trx.fn.now(),
-      });
+      for (const event of getEventsByResponsibility(responsibilityCode)) {
+        // Presence, including disabled/deleted rules, is an explicit configuration.
+        if (await trx('notification_rules').where({ event_type: event.event_type }).first('id'))
+          continue;
+        await trx('notification_rules').insert({
+          name: `${event.label}通知`,
+          event_type: event.event_type,
+          recipient_type: group.recipient_type,
+          recipient_config: JSON.stringify(group.recipient_config),
+          title_template: event.default_title,
+          content_template: event.default_content,
+          link_template: event.default_link,
+          priority: event.event_type === 'FINANCE_AUTOMATION_COMPLETED' ? 1 : 2,
+          is_active: 1,
+          created_at: trx.fn.now(),
+          updated_at: trx.fn.now(),
+        });
+      }
     }
   });
 }

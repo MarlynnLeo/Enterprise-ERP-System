@@ -242,7 +242,7 @@
             title="这里仅维护成本业务生成总账凭证时使用的科目映射，保存后请到成本关账检查中验证凭证链路。"
           />
 
-          <el-table :data="glMappings" border class="w-full">
+          <el-table :data="glMappings" data-no-auto-sort border class="w-full">
             <el-table-column type="selection" width="45" fixed="left" />
             <el-table-column prop="mappingKey" label="业务类型代码" width="180" />
             <el-table-column prop="mappingName" label="业务名称" width="180" />

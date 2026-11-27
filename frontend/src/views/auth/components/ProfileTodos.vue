@@ -106,7 +106,7 @@
       empty-text="暂无待办事项"
       @row-open="(row, column, event) => handleTableRowView(row, column, event, openTodoDetail)"
     >
-      <el-table-column label="事项" min-width="220">
+      <el-table-column prop="title" label="事项" min-width="220">
         <template #default="{ row }">
           <div class="todo-title-cell">
             <div class="todo-title-line">
@@ -138,19 +138,19 @@
           </div>
         </template>
       </el-table-column>
-      <el-table-column label="优先级" width="104">
+      <el-table-column prop="priority" label="优先级" width="104">
         <template #default="{ row }">
           <el-tag :type="getPriorityTagType(row.priority)" effect="light">
             {{ getPriorityText(row.priority) }}
           </el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="截止时间" width="170">
+      <el-table-column prop="deadline" label="截止时间" width="170">
         <template #default="{ row }">
           <span :class="getDeadlineClass(row)">{{ formatDateTime(row.deadline) }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="状态" width="98">
+      <el-table-column prop="completed" label="状态" width="98">
         <template #default="{ row }">
           <el-tag :type="getStatusTagType(row)" effect="plain">
             {{ getStatusText(row) }}

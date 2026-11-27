@@ -267,7 +267,7 @@
           </el-radio-group>
         </div>
 
-        <el-table :data="filteredItems" border height="400" :aria-busy="detailLoading">
+        <el-table :data="filteredItems" data-no-auto-sort border height="400" :aria-busy="detailLoading">
           <el-table-column prop="assetCode" label="资产编号" width="220"></el-table-column>
           <el-table-column prop="assetName" label="资产名称" min-width="200"></el-table-column>
           <el-table-column prop="categoryName" label="类别" width="110"></el-table-column>

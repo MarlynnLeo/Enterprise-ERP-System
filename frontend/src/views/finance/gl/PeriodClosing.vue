@@ -734,7 +734,7 @@
           </el-descriptions-item>
         </el-descriptions>
 
-        <el-table :data="fxPreview?.items || []" border max-height="360" class="w-full">
+        <el-table :data="fxPreview?.items || []" data-no-auto-sort border max-height="360" class="w-full">
           <template #empty>
             <EmptyState description="当前期间无外币货币资金或未结清外币应收/应付余额" />
           </template>
@@ -1029,7 +1029,7 @@
           </el-descriptions-item>
         </el-descriptions>
 
-        <el-table :data="badDebtPreview?.buckets || []" border class="w-full">
+        <el-table :data="badDebtPreview?.buckets || []" data-no-auto-sort border class="w-full">
           <el-table-column prop="label" label="账龄区间" min-width="150" />
           <el-table-column label="期末应收本位币余额" width="180" align="right">
             <template #default="{ row }">{{ formatMoney(row.amount) }}</template>

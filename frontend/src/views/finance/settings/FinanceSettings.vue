@@ -160,7 +160,7 @@
               <h4>支付方式配置</h4>
               <el-button v-permission="'finance:settings:update'" size="small" type="primary" :icon="Plus" @click="addPaymentMethod">添加</el-button>
             </div>
-            <el-table :data="settings.bank.paymentMethods" border class="w-full" height="400">
+            <el-table :data="settings.bank.paymentMethods" data-no-auto-sort border class="w-full" height="400">
               <el-table-column type="selection" width="45" fixed="left" />
               <el-table-column label="显示名称 (Label)" prop="label">
                 <template #default="scope">

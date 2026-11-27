@@ -274,7 +274,7 @@
             请填写发货数量，系统将自动创建销售出库单
           </template>
         </el-alert>
-        <el-table :data="shippingItems" border max-height="400">
+        <el-table :data="shippingItems" data-no-auto-sort border max-height="400">
           <el-table-column prop="orderNo" label="订单编号" width="120" show-overflow-tooltip />
           <el-table-column prop="materialCode" label="产品编码" width="120" show-overflow-tooltip />
           <el-table-column prop="materialName" label="产品名称" min-width="100" show-overflow-tooltip />

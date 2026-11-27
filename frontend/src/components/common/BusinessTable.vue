@@ -101,6 +101,7 @@ import 'element-plus/es/components/table/style/css'
 import { Setting, View } from '@element-plus/icons-vue'
 import { isOperationRowClick } from '@/utils/tableRowView'
 import { useJournalTableFit } from '@/plugins/journalTableFit'
+import { useTableAutoSort } from '@/plugins/tableAutoSort'
 import { getSafeUiPreferenceAccess } from '@/stores/uiPreferences'
 import {
   applyTableColumnPreferences,
@@ -128,7 +129,8 @@ const props = defineProps({
   batchRefresh: { type: Function, default: undefined },
   batchLoading: { type: Boolean, default: false },
   preferenceKey: { type: String, default: '' },
-  customizable: { type: Boolean, default: true }
+  customizable: { type: Boolean, default: true },
+  autoSort: { type: Boolean, default: true }
 })
 
 const emit = defineEmits(['row-open', 'selection-change', 'batch-complete'])
@@ -137,6 +139,7 @@ const slots = useSlots()
 const instance = getCurrentInstance()
 const tableRef = shallowRef(null)
 useJournalTableFit(tableRef)
+useTableAutoSort(tableRef)
 const noSelection = Symbol('no-selection')
 const selectedKey = shallowRef(noSelection)
 const checkedRows = shallowRef([])
@@ -321,6 +324,7 @@ const TableColumns = () => {
 }
 const tableAttrs = () => {
   const forwarded = { border: true, fit: true, size: 'small', tabindex: 0, ...attrs }
+  if (props.autoSort === false) forwarded['data-no-auto-sort'] = ''
   for (const key of ['onRowClick', 'onRowDblclick', 'onRowDblClick', 'onCurrentChange']) delete forwarded[key]
   return forwarded
 }

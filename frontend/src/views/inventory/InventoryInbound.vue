@@ -611,6 +611,7 @@
         <el-table
           v-else
           :data="taskMaterialRecords"
+          data-no-auto-sort
           :aria-busy="taskMaterialLoading"
           border
           class="w-full"

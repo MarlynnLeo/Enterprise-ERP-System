@@ -273,7 +273,7 @@
         </el-descriptions>
 
         <el-divider content-position="left">考核指标</el-divider>
-        <el-table :data="evaluationEditing ? evaluationForm.items : evaluationData.items || []" border class="w-full">
+        <el-table :data="evaluationEditing ? evaluationForm.items : evaluationData.items || []" data-no-auto-sort border class="w-full">
           <el-table-column prop="indicatorName" label="指标名称" min-width="160" show-overflow-tooltip />
           <el-table-column prop="weight" label="权重(%)" width="90" />
           <el-table-column prop="targetValue" label="目标值" width="100" />

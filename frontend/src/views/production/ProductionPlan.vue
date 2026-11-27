@@ -1738,7 +1738,7 @@ onBeforeUnmount(() => {
             <span v-else>-</span>
           </template>
         </el-table-column>
-        <el-table-column label="开始日期" width="100">
+        <el-table-column prop="startDate" label="开始日期" width="100">
           <template #default="scope">
             <template v-if="scope.row.startDate">
               {{ formatDate(scope.row.startDate) }}
@@ -1746,7 +1746,7 @@ onBeforeUnmount(() => {
             <el-tag v-else size="small" type="warning">待排程</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="结束日期" width="100">
+        <el-table-column prop="endDate" label="结束日期" width="100">
           <template #default="scope">
             <template v-if="scope.row.endDate">
               {{ formatDate(scope.row.endDate) }}
@@ -1754,7 +1754,7 @@ onBeforeUnmount(() => {
             <span v-else>—</span>
           </template>
         </el-table-column>
-        <el-table-column label="客户交期" width="110">
+        <el-table-column prop="deliveryDate" label="客户交期" width="110">
           <template #default="scope">
             <template v-if="scope.row.deliveryDate">
               <span>{{ formatDate(scope.row.deliveryDate) }}</span>
@@ -1776,26 +1776,26 @@ onBeforeUnmount(() => {
             <span v-else class="text-secondary">—</span>
           </template>
         </el-table-column>
-        <el-table-column label="计划数量" width="80">
+        <el-table-column prop="quantity" label="计划数量" width="80">
           <template #default="scope">
             {{ formatQuantity(scope.row.quantity) }}
           </template>
         </el-table-column>
-        <el-table-column label="已下推" width="70">
+        <el-table-column label="已下推" width="70" :sort-by="getPushedQuantity">
           <template #default="scope">
             <span class="text-success">
               {{ getPushedQuantity(scope.row) }}
             </span>
           </template>
         </el-table-column>
-        <el-table-column label="剩余" width="65">
+        <el-table-column label="剩余" width="65" :sort-by="getRemainingQuantity">
           <template #default="scope">
             <span class="text-primary font-weight-600">
               {{ getRemainingQuantity(scope.row) }}
             </span>
           </template>
         </el-table-column>
-        <el-table-column label="状态" width="91">
+        <el-table-column prop="status" label="状态" width="91">
           <template #default="scope">
             <el-tag
               :type="getStatusType(scope.row.status)"
@@ -1805,7 +1805,7 @@ onBeforeUnmount(() => {
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="库存" width="82">
+        <el-table-column prop="materialStockStatus" label="库存" width="82">
           <template #default="scope">
             <div v-if="scope.row.status !== 'completed'">
               <el-tag v-if="scope.row.materialStockStatus === 'shortage'" type="danger">

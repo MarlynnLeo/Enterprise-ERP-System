@@ -307,7 +307,7 @@
     <AppDialog v-model="judgeDialogVisible" title="过程检验逐项判定" width="1000px">
       <el-alert title="逐项记录实测值和判定；合格、不合格数量决定本批次流转。" type="info" :closable="false" />
       <InspectionSamplingFields v-model="inspectionSampling" :quantity="judgeForm.quantity" />
-      <el-table :data="judgeForm.items" border>
+      <el-table :data="judgeForm.items" data-no-auto-sort border>
         <el-table-column prop="itemName" label="检验项目" min-width="130" />
         <el-table-column prop="standard" label="标准" min-width="140" />
         <el-table-column prop="method" label="测量方法" min-width="100" />

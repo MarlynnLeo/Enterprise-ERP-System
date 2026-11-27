@@ -468,6 +468,7 @@ onMounted(() => {
       <div class="confirm-dialog-content">
         <el-table
           :data="confirmMaterialList"
+          data-no-auto-sort
           border
           class="w-full"
           max-height="400"

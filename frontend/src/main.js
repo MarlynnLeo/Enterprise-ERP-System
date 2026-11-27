@@ -46,6 +46,7 @@ import { setupReleaseRecovery } from '@/utils/releaseRecovery'
 import { installNavigationErrorHandler } from '@/utils/navigationError'
 import { startOperationColumnAutoWidth } from '@/plugins/operationColumnAutoWidth'
 import { journalTableFitPlugin } from '@/plugins/journalTableFit'
+import { tableAutoSortPlugin } from '@/plugins/tableAutoSort'
 import { startTableSelectionGuard } from '@/utils/tableRowView'
 
 setupReleaseRecovery()
@@ -155,6 +156,7 @@ app.use(pinia)
 app.use(i18n)
 app.use(router)
 app.use(journalTableFitPlugin)
+app.use(tableAutoSortPlugin)
 
 const languageStore = useLanguageStore(pinia)
 const languageReady = languageStore.initLanguage()

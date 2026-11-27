@@ -302,7 +302,7 @@
           {{ formatCurrency(detail.amountVariance) }}
         </el-descriptions-item>
       </el-descriptions>
-      <el-table v-if="detail" :data="editMode ? editLines : detail.items || []" border size="small">
+      <el-table v-if="detail" :data="editMode ? editLines : detail.items || []" data-no-auto-sort border size="small">
         <el-table-column prop="materialCode" label="物料" width="120" />
         <el-table-column prop="materialName" label="名称" min-width="120" />
         <el-table-column prop="poQty" label="PO数量" width="80" />

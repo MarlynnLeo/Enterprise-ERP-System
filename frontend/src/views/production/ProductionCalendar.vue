@@ -24,10 +24,10 @@
 
       <BusinessTable title="生产日历设置" :loading="loading" :data="calendars" v-loading="loading" border stripe size="small">
         <el-table-column prop="name" label="班次名称" width="120" />
-        <el-table-column label="上班" width="90">
+        <el-table-column prop="workStart" label="上班" width="90">
           <template #default="{ row }">{{ fmtTime(row.workStart) || '-' }}</template>
         </el-table-column>
-        <el-table-column label="下班" width="90">
+        <el-table-column prop="workEnd" label="下班" width="90">
           <template #default="{ row }">{{ fmtTime(row.workEnd) || '-' }}</template>
         </el-table-column>
         <el-table-column label="午休" width="140">
@@ -45,14 +45,14 @@
             <el-tag size="small" type="info">{{ calcWorkHours(row) }}h</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="周末" width="90">
+        <el-table-column prop="excludeWeekends" label="周末" width="90">
           <template #default="{ row }">
             <el-tag :type="row.excludeWeekends ? 'warning' : 'success'" size="small">
               {{ row.excludeWeekends ? '排除' : '不排除' }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="默认" width="70">
+        <el-table-column prop="isDefault" label="默认" width="70">
           <template #default="{ row }">
             <el-tag v-if="row.isDefault" type="success" size="small" effect="dark">是</el-tag>
           </template>

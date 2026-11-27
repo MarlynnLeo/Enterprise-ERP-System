@@ -94,6 +94,7 @@
       <div class="report-body" v-if="reportData.length">
         <el-table
           :data="statementRows"
+          data-no-auto-sort
           class="w-full"
           :show-header="true"
           border

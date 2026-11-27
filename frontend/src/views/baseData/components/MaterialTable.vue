@@ -15,15 +15,15 @@
       <el-table-column prop="name" label="物料名称" width="200" show-overflow-tooltip></el-table-column>
       <el-table-column prop="specs" label="规格型号" width="200" show-overflow-tooltip></el-table-column>
 
-      <el-table-column label="物料类型" width="90" show-overflow-tooltip>
+      <el-table-column prop="materialType" label="物料类型" width="90" show-overflow-tooltip>
         <template #default="{ row }">{{ getMaterialTypeLabel(row.materialType) }}</template>
       </el-table-column>
       <el-table-column prop="categoryName" label="物料分类" width="140" show-overflow-tooltip></el-table-column>
       <el-table-column prop="materialSourceName" label="物料来源" width="90" show-overflow-tooltip></el-table-column>
-      <el-table-column label="供应商" min-width="160" show-overflow-tooltip>
+      <el-table-column prop="supplierName" label="供应商" min-width="160" show-overflow-tooltip>
         <template #default="{ row }">{{ formatSupplierName(row) }}</template>
       </el-table-column>
-      <el-table-column label="生产组" width="110" show-overflow-tooltip>
+      <el-table-column prop="productionGroupName" label="生产组" width="110" show-overflow-tooltip>
         <template #default="{ row }">{{ row.productionGroupName || '—' }}</template>
       </el-table-column>
       <el-table-column prop="unitName" label="单位" width="60" show-overflow-tooltip></el-table-column>

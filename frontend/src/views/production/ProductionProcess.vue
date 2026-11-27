@@ -102,7 +102,7 @@
         <el-table-column prop="code" label="任务编号" min-width="140" />
         <el-table-column prop="productCode" label="物料编码" min-width="140" />
         <el-table-column prop="productName" label="产品名称" min-width="180" />
-        <el-table-column label="关联单据" min-width="140">
+        <el-table-column prop="planCode" label="关联单据" min-width="140">
           <template #default="scope">
             <template v-if="scope.row.planCode">
               {{ scope.row.planCode }}
@@ -110,17 +110,17 @@
             <span v-else>无关联计划</span>
           </template>
         </el-table-column>
-        <el-table-column label="生产数量" min-width="90">
+        <el-table-column prop="quantity" label="生产数量" min-width="90">
           <template #default="scope">
             {{ formatQuantity(scope.row.quantity) }}
           </template>
         </el-table-column>
-        <el-table-column label="开始日期" min-width="120">
+        <el-table-column prop="startDate" label="开始日期" min-width="120">
           <template #default="scope">
             {{ formatDate(scope.row.startDate) }}
           </template>
         </el-table-column>
-        <el-table-column label="预计结束日期" min-width="120">
+        <el-table-column prop="expectedEndDate" label="预计结束日期" min-width="120">
           <template #default="scope">
             {{ formatDate(scope.row.expectedEndDate) }}
           </template>
@@ -136,7 +136,7 @@
           </template>
         </el-table-column>
         <el-table-column prop="manager" label="负责人" min-width="100" />
-        <el-table-column label="状态" min-width="110">
+        <el-table-column prop="status" label="状态" min-width="110">
           <template #default="scope">
             <el-tag
               :type="getTaskStatusType(scope.row.status)"

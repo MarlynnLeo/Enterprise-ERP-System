@@ -23,14 +23,14 @@
           {{ scope.row.productName || '未知' }}
         </template>
       </el-table-column>
-      <el-table-column label="规格型号" min-width="180" show-overflow-tooltip>
+      <el-table-column prop="productSpecs" label="规格型号" min-width="180" show-overflow-tooltip>
         <template #default="scope">
           <span v-if="scope.row.productSpecs">{{ scope.row.productSpecs }}</span>
           <span v-else>-</span>
         </template>
       </el-table-column>
       <el-table-column prop="version" label="版本" width="80" sortable></el-table-column>
-      <el-table-column label="状态" width="100">
+      <el-table-column prop="approved" label="状态" width="100">
         <template #default="scope">
           <el-tag v-if="isHistoryVersion(scope.row)" type="info">历史版本</el-tag>
           <el-tag v-else :type="getStatusType(isApproved(scope.row))">

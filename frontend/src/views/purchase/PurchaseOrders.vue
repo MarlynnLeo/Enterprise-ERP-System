@@ -673,6 +673,7 @@
         <el-table
           ref="receiveTableRef"
           :data="receiveForm.items"
+          data-no-auto-sort
           border
           class="w-full"
           max-height="400px"

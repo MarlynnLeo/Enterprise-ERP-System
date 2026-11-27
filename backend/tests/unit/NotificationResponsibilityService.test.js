@@ -48,4 +48,21 @@ describe('NotificationResponsibilityService', () => {
       recipient_config: [8],
     })).rejects.toThrow('不能排除启用规则');
   });
+
+  test('系统责任组缺失配置时默认回退到启用的超管角色并校验 SYSTEM_BACKUP_FAILED 收件范围', async () => {
+    pool.query
+      .mockResolvedValueOnce([[
+        { value: JSON.stringify({ finance: { recipient_type: 'department', recipient_config: [3] } }) },
+      ]])
+      .mockResolvedValueOnce([[{ id: 1 }]]);
+    recipientService.resolveRecipients
+      .mockResolvedValueOnce([1, 2])
+      .mockResolvedValueOnce([1, 99]);
+
+    await expect(service.validateRuleRecipients(
+      'SYSTEM_BACKUP_FAILED',
+      'user',
+      [1, 99]
+    )).rejects.toThrow('超出事件责任组');
+  });
 });

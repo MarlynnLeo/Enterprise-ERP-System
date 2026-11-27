@@ -135,7 +135,7 @@
             {{ formatCurrency(row.totalAmount) }}
           </template>
         </el-table-column>
-        <el-table-column prop="orderDate" label="下单日期" width="120" sortable="custom" resizable show-overflow-tooltip>
+        <el-table-column prop="orderDate" label="下单日期" width="120" resizable show-overflow-tooltip>
           <template #default="{ row }">
             {{ getOrderDate(row) }}
           </template>
@@ -154,7 +154,7 @@
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="锁定状态" width="100" resizable show-overflow-tooltip>
+        <el-table-column prop="isLocked" label="锁定状态" width="100" resizable show-overflow-tooltip>
           <template #default="{ row }">
             <el-tag
               :type="row.isLocked ? 'danger' : 'success'"

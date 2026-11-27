@@ -1150,6 +1150,7 @@
           </div>
           <el-table
             :data="parsedTemplateData.items"
+            data-no-auto-sort
             border
             size="small"
             max-height="320"
