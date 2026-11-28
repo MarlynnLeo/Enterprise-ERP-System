@@ -98,17 +98,17 @@
           </template>
         </el-table-column>
         <el-table-column prop="reason" label="换货原因" min-width="150" />
-        <el-table-column label="退回金额" width="110">
+        <el-table-column prop="returnAmount" label="退回金额" width="110">
           <template #default="scope">
             <span class="text-success">{{ formatCurrency(scope.row.returnAmount) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="换出金额" width="110">
+        <el-table-column prop="newAmount" label="换出金额" width="110">
           <template #default="scope">
             <span class="text-primary">{{ formatCurrency(scope.row.newAmount) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="差价" width="110">
+        <el-table-column prop="differenceAmount" label="差价" width="110">
           <template #default="scope">
             <span
               class="font-weight-700"

@@ -73,7 +73,7 @@
           height="100%"
         >
           <el-table-column type="selection" width="45" fixed="left" />
-          <el-table-column prop="receiptDate" label="入库日期" width="120" sortable>
+          <el-table-column prop="receiptDate" label="入库日期" width="120">
             <template #default="{ row }">
               <span class="muted-text">{{ row.receiptDate }}</span>
             </template>

@@ -343,7 +343,7 @@ onMounted(() => {
           </template>
         </el-table-column>
 
-        <el-table-column prop="startDate" label="计划开始日期" width="120" sortable>
+        <el-table-column prop="startDate" label="计划开始日期" width="120">
           <template #default="scope">
             {{ formatDate(scope.row.startDate) }}
           </template>

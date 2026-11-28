@@ -72,7 +72,7 @@
           <template #empty>
             <EmptyState description="暂无数据" />
           </template>
-          <el-table-column prop="accountCode" label="科目编码" width="120" sortable />
+          <el-table-column prop="accountCode" label="科目编码" width="120" />
           <el-table-column prop="accountName" label="科目名称" min-width="180" />
           <el-table-column prop="accountType" label="科目类型" width="100" />
           <el-table-column prop="isDebit" label="余额方向" width="100">

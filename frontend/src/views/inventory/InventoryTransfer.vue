@@ -134,7 +134,7 @@
           min-width="100"
           show-overflow-tooltip
         ></el-table-column>
-        <el-table-column label="调拨日期" min-width="100">
+        <el-table-column prop="transferDate" label="调拨日期" min-width="100">
           <template #default="scope">
             {{ formatDate(scope.row.transferDate) }}
           </template>

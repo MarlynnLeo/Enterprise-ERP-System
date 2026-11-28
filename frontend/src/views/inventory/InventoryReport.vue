@@ -418,29 +418,29 @@
         <el-table-column prop="specification" label="规格" width="240" />
         <el-table-column prop="categoryName" label="类别" width="100" />
         <el-table-column prop="unitName" label="单位" width="60" />
-        <el-table-column prop="beginningValue" label="期初金额" width="120" sortable>
+        <el-table-column prop="beginningValue" label="期初金额" width="120">
           <template #default="scope">
             {{ formatCurrency(scope.row.beginningValue) }}
           </template>
         </el-table-column>
-        <el-table-column prop="endingValue" label="期末金额" width="120" sortable>
+        <el-table-column prop="endingValue" label="期末金额" width="120">
           <template #default="scope">
             {{ formatCurrency(scope.row.endingValue) }}
           </template>
         </el-table-column>
-        <el-table-column prop="outboundValue" label="本期金额" width="120" sortable>
+        <el-table-column prop="outboundValue" label="本期金额" width="120">
           <template #default="scope">
             {{ formatCurrency(scope.row.outboundValue) }}
           </template>
         </el-table-column>
-        <el-table-column prop="turnoverRate" label="周转率" width="100" sortable>
+        <el-table-column prop="turnoverRate" label="周转率" width="100">
           <template #default="scope">
             <span :class="getTurnoverRateClass(scope.row.turnoverRate)">
               {{ scope.row.turnoverRate }}
             </span>
           </template>
         </el-table-column>
-        <el-table-column prop="turnoverDays" label="周转天数" width="120" sortable>
+        <el-table-column prop="turnoverDays" label="周转天数" width="120">
           <template #default="scope">
             <span :class="getTurnoverDaysClass(scope.row.turnoverDays)">
               {{ scope.row.turnoverDays }}天
@@ -510,7 +510,7 @@
             {{ formatDate(scope.row.firstInboundDate) }}
           </template>
         </el-table-column>
-        <el-table-column prop="agingDays" label="库龄(天)" width="110" sortable>
+        <el-table-column prop="agingDays" label="库龄(天)" width="110">
           <template #default="scope">
             <span :class="getAgingDaysClass(scope.row.agingDays)">
               {{ scope.row.agingDays }}

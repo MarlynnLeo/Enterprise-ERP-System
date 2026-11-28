@@ -295,4 +295,26 @@ describe('table sorting view source guards', () => {
     const salesOrders = readView('sales/SalesOrders.vue')
     expect(salesOrders).not.toContain('sortable="custom"')
   })
+
+  test('no view declares redundant bare sortable attribute on el-table-column', () => {
+    const walkViews = (dir, out = []) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name)
+        if (entry.isDirectory()) walkViews(full, out)
+        else if (entry.name.endsWith('.vue')) out.push(full)
+      }
+      return out
+    }
+    const offenders = []
+    for (const file of walkViews(path.resolve('src/views'))) {
+      const tpl = (fs.readFileSync(file, 'utf8').match(/<template>([\s\S]*)<\/template>/) || [])[1] || ''
+      for (const colMatch of tpl.matchAll(/<el-table-column\b([^>]*)>/g)) {
+        const attrs = colMatch[1]
+        if (/\bsortable\b/.test(attrs) && !/sortable\s*=\s*['"]custom['"]/.test(attrs) && !/:sortable\s*=\s*['"]false['"]/.test(attrs)) {
+          offenders.push(path.relative(path.resolve('src/views'), file).replace(/\\/g, '/'))
+        }
+      }
+    }
+    expect(offenders).toEqual([])
+  })
 })

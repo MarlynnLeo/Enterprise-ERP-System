@@ -83,18 +83,18 @@
         <el-table-column prop="ncpNo" label="不合格品编号" width="140" />
         <el-table-column prop="materialCode" label="物料编码" width="120" />
         <el-table-column prop="materialName" label="物料名称" width="150" show-overflow-tooltip />
-        <el-table-column label="报废数量" width="100">
+        <el-table-column prop="quantity" label="报废数量" width="100">
           <template #default="{ row }">
             {{ row.quantity }}
           </template>
         </el-table-column>
-        <el-table-column label="报废成本" width="120">
+        <el-table-column prop="scrapCost" label="报废成本" width="120">
           <template #default="{ row }">
             {{ formatMoney(row.scrapCost) }}
           </template>
         </el-table-column>
         <el-table-column prop="scrapDate" label="报废日期" width="120" />
-        <el-table-column label="状态" width="100">
+        <el-table-column prop="status" label="状态" width="100">
           <template #default="{ row }">
             <el-tag :type="getStatusType(row.status)">
               {{ getStatusLabel(row.status) }}

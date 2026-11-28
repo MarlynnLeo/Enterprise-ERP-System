@@ -125,9 +125,9 @@
         <el-table-column type="selection" width="45" fixed="left" />
         <el-table-column type="index" label="排名" width="60" />
         <el-table-column prop="supplierName" label="供应商名称" min-width="200" />
-        <el-table-column prop="ncpCount" label="不合格次数" width="120" sortable />
-        <el-table-column prop="totalDefectQuantity" label="不合格数量" width="120" sortable />
-        <el-table-column prop="affectedMaterials" label="涉及物料数" width="120" sortable />
+        <el-table-column prop="ncpCount" label="不合格次数" width="120" />
+        <el-table-column prop="totalDefectQuantity" label="不合格数量" width="120" />
+        <el-table-column prop="affectedMaterials" label="涉及物料数" width="120" />
         <el-table-column prop="returnCount" label="退货次数" width="100" />
         <el-table-column prop="replacementCount" label="换货次数" width="100" />
         <el-table-column prop="scrapCount" label="报废次数" width="100" />
@@ -142,8 +142,8 @@
         <el-table-column type="index" label="排名" width="60" />
         <el-table-column prop="materialCode" label="物料编码" width="150" />
         <el-table-column prop="materialName" label="物料名称" min-width="200" />
-        <el-table-column prop="ncpCount" label="不合格次数" width="120" sortable />
-        <el-table-column prop="totalDefectQuantity" label="不合格数量" width="120" sortable />
+        <el-table-column prop="ncpCount" label="不合格次数" width="120" />
+        <el-table-column prop="totalDefectQuantity" label="不合格数量" width="120" />
         <el-table-column prop="defectTypes" label="缺陷类型" min-width="200" show-overflow-tooltip />
       </el-table>
     </el-card>

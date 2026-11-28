@@ -77,13 +77,13 @@
             <el-tag :type="getPriorityType(row.priority)" size="small">{{ getPriorityLabel(row.priority) }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="当前阶段" width="100">
+        <el-table-column prop="currentPhase" label="当前阶段" width="100">
           <template #default="{ row }">
             <el-tag v-if="!['completed', 'closed'].includes(row.currentPhase)" :type="getPhaseType(row.currentPhase)" size="small">{{ getPhaseLabel(row.currentPhase) }}</el-tag>
             <span v-else class="text-muted text-md">-</span>
           </template>
         </el-table-column>
-        <el-table-column label="进度" width="130">
+        <el-table-column label="进度" width="130" :sort-by="getProgress">
           <template #default="{ row }">
             <el-progress :percentage="getProgress(row)" :stroke-width="8" :color="getProgressColor(row)" />
           </template>

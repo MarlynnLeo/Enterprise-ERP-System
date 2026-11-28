@@ -86,7 +86,7 @@
         <el-table-column prop="ncpNo" label="不合格品编号" width="140" />
         <el-table-column prop="materialCode" label="物料编码" width="120" />
         <el-table-column prop="materialName" label="物料名称" width="150" show-overflow-tooltip />
-        <el-table-column label="返工数量" width="100">
+        <el-table-column prop="quantity" label="返工数量" width="100">
           <template #default="{ row }">
             {{ row.quantity }}
           </template>
@@ -94,12 +94,12 @@
         <el-table-column prop="assignedTo" label="负责人" width="100" />
         <el-table-column prop="plannedDate" label="计划完成日期" width="120" />
         <el-table-column prop="actualDate" label="实际完成日期" width="120" />
-        <el-table-column label="返工成本" width="100">
+        <el-table-column prop="reworkCost" label="返工成本" width="100">
           <template #default="{ row }">
             {{ formatMoney(row.reworkCost) }}
           </template>
         </el-table-column>
-        <el-table-column label="状态" width="100">
+        <el-table-column prop="status" label="状态" width="100">
           <template #default="{ row }">
             <el-tag :type="getStatusType(row.status)">
               {{ getStatusLabel(row.status) }}

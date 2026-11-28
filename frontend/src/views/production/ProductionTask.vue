@@ -129,7 +129,7 @@
             {{ scope.row.contractCode || '-' }}
           </template>
         </el-table-column>
-        <el-table-column label="数量" width="80">
+        <el-table-column prop="quantity" label="数量" width="80">
           <template #default="scope">
             {{ displayQuantity(scope.row.quantity) }}
           </template>

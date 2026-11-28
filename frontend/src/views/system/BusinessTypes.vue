@@ -59,7 +59,7 @@
         </el-table-column>
         <el-table-column prop="code" label="业务编码" width="180" show-overflow-tooltip />
         <el-table-column prop="name" label="业务名称" width="140" />
-        <el-table-column label="业务分类" width="100">
+        <el-table-column prop="category" label="业务分类" width="100">
           <template #default="{ row }">
             <el-tag v-if="row.category" :type="getBusinessTypeCategoryColor(row.category)">
               {{ getBusinessTypeCategoryName(row.category) }}
@@ -67,7 +67,7 @@
             <span v-else>-</span>
           </template>
         </el-table-column>
-        <el-table-column label="标签颜色" width="100">
+        <el-table-column prop="tagType" label="标签颜色" width="100">
           <template #default="{ row }">
             <el-tag :type="row.tagType || 'info'">{{ row.tagType || '默认(info)' }}</el-tag>
           </template>
@@ -81,13 +81,13 @@
           </template>
         </el-table-column>
         <el-table-column prop="sortOrder" label="排序" width="80" />
-        <el-table-column label="类型" width="120">
+        <el-table-column prop="isSystem" label="类型" width="120">
           <template #default="{ row }">
             <el-tag v-if="row.isSystem" type="info" size="small">系统内置</el-tag>
             <el-tag v-else type="success" size="small">自定义</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="状态" width="80">
+        <el-table-column prop="status" label="状态" width="80">
           <template #default="{ row }">
             <el-tag :type="row.status === 1 || String(row.status) === '1' ? 'success' : 'danger'">
               {{ row.status === 1 || String(row.status) === '1' ? '启用' : '禁用' }}

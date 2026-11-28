@@ -17,8 +17,8 @@
       <el-table-column prop="approvalNo" label="审批单号" min-width="180" />
       <el-table-column label="关联发票" min-width="180"><template #default="{ row }">{{ invoiceLabels(row) }}</template></el-table-column>
       <el-table-column prop="supplierName" label="供应商" min-width="160" />
-      <el-table-column label="审批金额（CNY）" width="160" align="right"><template #default="{ row }">{{ formatSettlementAmount(row.amount, 'CNY') }}</template></el-table-column>
-      <el-table-column label="状态" width="110"><template #default="{ row }">{{ statusLabel(row.status) }}</template></el-table-column>
+      <el-table-column prop="amount" label="审批金额（CNY）" width="160" align="right"><template #default="{ row }">{{ formatSettlementAmount(row.amount, 'CNY') }}</template></el-table-column>
+      <el-table-column prop="status" label="状态" width="110"><template #default="{ row }">{{ statusLabel(row.status) }}</template></el-table-column>
       <el-table-column prop="createdByName" label="申请人" width="110" />
       <el-table-column prop="approvedByName" label="审核人" width="110" />
       <el-table-column prop="paymentNumber" label="关联付款" min-width="170" />

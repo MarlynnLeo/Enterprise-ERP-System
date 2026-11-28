@@ -91,12 +91,12 @@
         <el-table-column prop="supplierName" label="供应商" width="150" show-overflow-tooltip />
         <el-table-column prop="materialCode" label="物料编码" width="120" />
         <el-table-column prop="materialName" label="物料名称" width="150" show-overflow-tooltip />
-        <el-table-column label="换货数量" width="100">
+        <el-table-column prop="quantity" label="换货数量" width="100">
           <template #default="{ row }">
             {{ row.quantity }}
           </template>
         </el-table-column>
-        <el-table-column label="已收货数量" width="110">
+        <el-table-column prop="receivedQuantity" label="已收货数量" width="110">
           <template #default="{ row }">
             <span :class="{ 'text-success': row.receivedQuantity >= row.quantity }">
               {{ row.receivedQuantity || 0 }}
@@ -105,7 +105,7 @@
         </el-table-column>
         <el-table-column prop="expectedDate" label="预计到货日期" width="120" />
         <el-table-column prop="actualDate" label="实际到货日期" width="120" />
-        <el-table-column label="状态" width="100">
+        <el-table-column prop="status" label="状态" width="100">
           <template #default="{ row }">
             <el-tag :type="getStatusType(row.status)">
               {{ getStatusLabel(row.status) }}

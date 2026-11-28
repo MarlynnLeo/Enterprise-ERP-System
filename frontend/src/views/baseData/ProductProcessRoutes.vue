@@ -27,9 +27,9 @@
         <el-table-column prop="productCode" label="产品编码" min-width="110" show-overflow-tooltip />
         <el-table-column prop="productName" label="产品名称" min-width="120" show-overflow-tooltip />
         <el-table-column prop="name" label="工艺名称" min-width="130" show-overflow-tooltip />
-        <el-table-column label="版本" width="96"><template #default="{ row }"><span>{{ row.version }}</span></template></el-table-column>
-        <el-table-column label="标准工时 (h/件)" width="140" align="right"><template #default="{ row }">{{ formatStandardHours(totalStandardHours(row.details)) }}</template></el-table-column>
-        <el-table-column label="状态" width="75"><template #default="{ row }"><el-tag :type="Number(row.status) === 1 ? 'success' : 'info'">{{ routeStatusLabel(row) }}</el-tag></template></el-table-column>
+        <el-table-column prop="version" label="版本" width="96"><template #default="{ row }"><span>{{ row.version }}</span></template></el-table-column>
+        <el-table-column label="标准工时 (h/件)" width="140" align="right" :sort-by="row => totalStandardHours(row.details)"><template #default="{ row }">{{ formatStandardHours(totalStandardHours(row.details)) }}</template></el-table-column>
+        <el-table-column prop="status" label="状态" width="75"><template #default="{ row }"><el-tag :type="Number(row.status) === 1 ? 'success' : 'info'">{{ routeStatusLabel(row) }}</el-tag></template></el-table-column>
         <template #actions="{ row, detail }">
             <TableRowActions>
               <el-button v-if="!detail" size="small" type="primary" @click="viewRoute(row)">查看</el-button>

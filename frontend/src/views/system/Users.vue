@@ -61,7 +61,7 @@
         <template #empty>
           <EmptyState description="暂无用户数据" />
         </template>
-        <el-table-column label="用户名" width="170" fixed="left">
+        <el-table-column prop="username" label="用户名" width="170" fixed="left">
           <template #default="scope">
             <div class="account-cell">
               <span>{{ scope.row.username }}</span>
@@ -74,7 +74,7 @@
         <el-table-column prop="phone" label="手机号" width="130"></el-table-column>
         <el-table-column prop="departmentName" label="所属部门" width="120"></el-table-column>
         <el-table-column prop="roleNames" label="角色" min-width="180"></el-table-column>
-        <el-table-column label="电子签名" width="140" align="center">
+        <el-table-column prop="signatureCode" label="电子签名" width="140" align="center">
           <template #default="scope">
             <div v-if="scope.row.signatureCode" class="table-signature-cell">
               <span class="table-signature-render">{{ scope.row.signatureCode }}</span>
@@ -83,7 +83,7 @@
             <span v-else class="table-signature-empty">-</span>
           </template>
         </el-table-column>
-        <el-table-column label="状态" width="100">
+        <el-table-column prop="status" label="状态" width="100">
           <template #default="scope">
             <el-tag :type="getStatusType(scope.row.status)">
               {{ getStatusText(scope.row.status) }}

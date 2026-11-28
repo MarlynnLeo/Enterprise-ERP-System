@@ -88,14 +88,14 @@
             <el-tag :type="statusType(scope.row.status)">{{ statusLabel(scope.row.status) }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="下次校准" width="120">
+        <el-table-column prop="nextCalibrationDate" label="下次校准" width="120">
           <template #default="scope">
             <span :class="scope.row.daysUntilDue < 0 ? 'text-danger' : scope.row.daysUntilDue <= 30 ? 'text-warning' : ''">
               {{ scope.row.nextCalibrationDate ? formatDate(scope.row.nextCalibrationDate) : '-' }}
             </span>
           </template>
         </el-table-column>
-        <el-table-column label="剩余天数" width="100">
+        <el-table-column prop="daysUntilDue" label="剩余天数" width="100">
           <template #default="scope">
             <el-tag v-if="scope.row.daysUntilDue != null"
               :type="scope.row.daysUntilDue < 0 ? 'danger' : scope.row.daysUntilDue <= 30 ? 'warning' : 'success'" size="small">

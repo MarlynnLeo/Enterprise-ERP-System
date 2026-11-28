@@ -139,7 +139,7 @@
             {{ row.realName || row.requester || '未知' }}
           </template>
         </el-table-column>
-        <el-table-column label="状态" min-width="100" show-overflow-tooltip>
+        <el-table-column prop="status" label="状态" min-width="100" show-overflow-tooltip :sort-by="row => row.isFullyOrdered ? '已生成订单' : row.isPartiallyOrdered ? '部分生成订单' : getStatusText(row.status)">
           <template #default="{ row }">
             <el-tag v-if="row.isFullyOrdered" type="success">已生成订单</el-tag>
             <el-tag v-else-if="row.isPartiallyOrdered" type="warning">部分生成订单</el-tag>

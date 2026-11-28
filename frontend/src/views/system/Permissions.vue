@@ -62,7 +62,7 @@
             </template>
           </el-table-column>
           <el-table-column prop="description" label="角色描述" min-width="280"></el-table-column>
-          <el-table-column label="状态" width="100">
+          <el-table-column prop="status" label="状态" width="100">
             <template #default="scope">
               <el-tag :type="String(scope.row.status) === '1' ? 'success' : 'danger'">
                 {{ String(scope.row.status) === '1' ? '启用' : '禁用' }}
@@ -177,11 +177,11 @@
               <menu-type-tag :type="scope.row.type" />
             </template>
           </el-table-column>
-          <el-table-column label="上级菜单" min-width="170" show-overflow-tooltip>
+          <el-table-column prop="parentId" label="上级菜单" min-width="170" show-overflow-tooltip :sort-by="row => getParentMenuName(row.parentId)">
             <template #default="scope">{{ getParentMenuName(scope.row.parentId) }}</template>
           </el-table-column>
           <el-table-column prop="path" label="路由路径" width="280"></el-table-column>
-          <el-table-column label="菜单类型" width="120">
+          <el-table-column prop="type" label="菜单类型" width="120">
             <template #default="scope">
               <menu-type-tag :type="scope.row.type" />
             </template>
@@ -196,7 +196,7 @@
             </template>
           </el-table-column>
           <el-table-column prop="sort" label="排序" width="80"></el-table-column>
-          <el-table-column label="状态" width="100">
+          <el-table-column prop="status" label="状态" width="100">
             <template #default="scope">
               <el-tag :type="String(scope.row.status) === '1' ? 'success' : 'danger'">
                 {{ String(scope.row.status) === '1' ? '显示' : '隐藏' }}

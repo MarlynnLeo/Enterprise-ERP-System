@@ -242,7 +242,7 @@
           @selection-change="onBatchSelectionChange"
         >
           <el-table-column type="selection" width="45" fixed="left"  :selectable="() => !loading && !batchBusy" />
-          <el-table-column prop="transactionDate" label="交易日期" width="110" sortable>
+          <el-table-column prop="transactionDate" label="交易日期" width="110">
             <template #default="scope">
               {{ formatDate(scope.row.transactionDate) }}
             </template>
@@ -260,7 +260,7 @@
               {{ getCategoryText(scope.row.category) }}
             </template>
           </el-table-column>
-          <el-table-column prop="amount" label="金额 (CNY)" width="130" sortable align="right">
+          <el-table-column prop="amount" label="金额 (CNY)" width="130" align="right">
             <template #default="scope">
               <span :class="scope.row.type === 'income' ? 'amount-income' : 'amount-expense'">
                 {{ formatCurrency(scope.row.amount) }}

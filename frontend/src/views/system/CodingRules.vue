@@ -35,7 +35,7 @@
       <BusinessTable title="编码规则管理" :loading="loading" :data="filteredData" v-loading="loading" border stripe :batch-actions="batchActions" :batch-loading="mutationBusy" :batch-refresh="fetchList"
         :row-class-name="({row}) => row.isActive ? '' : 'row-disabled'"
         class="w-full">
-        <el-table-column prop="businessType" label="业务类型" width="180" sortable>
+        <el-table-column prop="businessType" label="业务类型" width="180">
           <template #default="{ row }">
             <span class="code-text">{{ row.businessType }}</span>
           </template>
@@ -57,7 +57,7 @@
             <el-tag :type="cycleType[row.resetCycle]" size="small" effect="plain">{{ cycleLabel[row.resetCycle] }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="下一个编号" width="200">
+        <el-table-column prop="preview" label="下一个编号" width="200">
           <template #default="{ row }">
             <span class="preview-code">{{ row.preview || '--' }}</span>
           </template>

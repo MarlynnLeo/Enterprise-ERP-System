@@ -38,7 +38,7 @@
       <BusinessTable title="数据备份" :loading="loading" :data="backups" v-loading="loading" border stripe>
 
         <el-table-column prop="filename" label="文件名" min-width="220" />
-        <el-table-column label="大小" width="120">
+        <el-table-column prop="fileSize" label="大小" width="120">
           <template #default="{ row }">{{ formatSize(row.fileSize) }}</template>
         </el-table-column>
         <el-table-column prop="status" label="状态" width="100">

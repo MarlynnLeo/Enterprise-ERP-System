@@ -78,12 +78,12 @@
           <template #default="{ row }">{{ formatDate(row.plannedDate) }}</template>
         </el-table-column>
         <el-table-column prop="inspectorName" label="检验员" min-width="80" />
-        <el-table-column label="首检结果" min-width="110">
+        <el-table-column prop="firstArticleResult" label="首检结果" min-width="110">
           <template #default="{ row }">
             <el-tag :type="getResultType(row.firstArticleResult)">{{ getResultText(row.firstArticleResult) }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="可继续生产" min-width="100">
+        <el-table-column prop="productionCanContinue" label="可继续生产" min-width="100">
           <template #default="{ row }">
             <el-tag :type="row.productionCanContinue ? 'success' : 'info'" size="small">
               {{ row.productionCanContinue ? '是' : '否' }}

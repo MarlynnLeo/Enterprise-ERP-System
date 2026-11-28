@@ -109,7 +109,7 @@
           </template>
         </el-table-column>
         <el-table-column prop="supplierName" label="供应商" />
-        <el-table-column prop="totalScore" label="综合得分" width="100" sortable>
+        <el-table-column prop="totalScore" label="综合得分" width="100">
           <template #default="scope">
             <span class="font-weight-700" :class="gradeClass(scope.row.grade)">{{ scope.row.totalScore }}</span>
           </template>

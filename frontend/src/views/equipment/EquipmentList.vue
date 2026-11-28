@@ -98,17 +98,17 @@
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="购买日期" width="110">
+        <el-table-column prop="purchaseDate" label="购买日期" width="110">
           <template #default="scope">
             {{ formatDate(scope.row.purchaseDate) }}
           </template>
         </el-table-column>
-        <el-table-column label="检验日期" width="120">
+        <el-table-column prop="inspectionDate" label="检验日期" width="120">
           <template #default="scope">
             {{ formatDate(scope.row.inspectionDate) }}
           </template>
         </el-table-column>
-        <el-table-column label="下次检验日期" width="120">
+        <el-table-column prop="nextInspectionDate" label="下次检验日期" width="120">
           <template #default="scope">
             {{ formatDate(scope.row.nextInspectionDate) }}
           </template>

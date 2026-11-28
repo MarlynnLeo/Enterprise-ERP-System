@@ -13,12 +13,12 @@
         <EmptyState description="暂无BOM数据" />
       </template>
       <el-table-column v-if="selectionMode" type="selection" width="55" :selectable="(row) => true"></el-table-column>
-      <el-table-column label="产品编码" width="120" sortable prop="productCode" show-overflow-tooltip>
+      <el-table-column prop="productCode" label="产品编码" width="120" show-overflow-tooltip>
         <template #default="scope">
           {{ scope.row.productCode || '未知' }}
         </template>
       </el-table-column>
-      <el-table-column label="产品名称" min-width="150" sortable prop="productName" show-overflow-tooltip>
+      <el-table-column prop="productName" label="产品名称" min-width="150" show-overflow-tooltip>
         <template #default="scope">
           {{ scope.row.productName || '未知' }}
         </template>
@@ -29,7 +29,7 @@
           <span v-else>-</span>
         </template>
       </el-table-column>
-      <el-table-column prop="version" label="版本" width="80" sortable></el-table-column>
+      <el-table-column prop="version" label="版本" width="80"></el-table-column>
       <el-table-column prop="approved" label="状态" width="100">
         <template #default="scope">
           <el-tag v-if="isHistoryVersion(scope.row)" type="info">历史版本</el-tag>
@@ -40,12 +40,12 @@
       </el-table-column>
       <el-table-column prop="createdBy" label="创建人" width="90" show-overflow-tooltip></el-table-column>
       <el-table-column prop="updatedBy" label="修改人" width="90" show-overflow-tooltip></el-table-column>
-      <el-table-column label="修改时间" width="120" sortable prop="updatedAt">
+      <el-table-column prop="updatedAt" label="修改时间" width="120">
         <template #default="scope">
           {{ DateFormatter.toDate(scope.row.updatedAt) }}
         </template>
       </el-table-column>
-      <el-table-column label="创建时间" width="120" sortable prop="createdAt">
+      <el-table-column prop="createdAt" label="创建时间" width="120">
         <template #default="scope">
           {{ DateFormatter.toDate(scope.row.createdAt) }}
         </template>

@@ -73,14 +73,14 @@
         <el-table-column prop="module" label="所属模块" width="120"></el-table-column>
         <el-table-column prop="templateType" label="模板类型" width="240"></el-table-column>
         <el-table-column prop="paperSize" label="纸张大小" width="120"></el-table-column>
-        <el-table-column label="是否默认" width="100">
+        <el-table-column prop="isDefault" label="是否默认" width="100">
           <template #default="scope">
             <el-tag :type="scope.row.isDefault ? 'success' : 'info'">
               {{ scope.row.isDefault ? '是' : '否' }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="状态" width="120">
+        <el-table-column prop="status" label="状态" width="120">
           <template #default="scope">
             <el-tag :type="scope.row.status ? 'success' : 'info'">
               {{ scope.row.status ? '启用' : '禁用' }}
