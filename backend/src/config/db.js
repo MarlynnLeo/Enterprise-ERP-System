@@ -14,6 +14,7 @@ const { DBManager } = require('../database/DBManager');
 
 // 获取安全保护配置
 const safetyConfig = getPoolSafetyConfig();
+const isTestRuntime = process.env.NODE_ENV === 'test' || Boolean(process.env.JEST_WORKER_ID);
 
 // 创建主连接池（包含连接自动回收保护）
 const { pool: rawPool, manager } = poolFactory.createPool('main', getPoolConfig(), {
@@ -23,7 +24,7 @@ const { pool: rawPool, manager } = poolFactory.createPool('main', getPoolConfig(
   enableMetrics: true,
   enableLeakDetection: process.env.NODE_ENV !== 'production',
   leakDetectionThreshold: 30000,
-  warmupEnabled: true,
+  warmupEnabled: !isTestRuntime,
   warmupConnections: 2,
   // 连接泄漏安全保护
   maxConnectionHoldTime: safetyConfig.maxConnectionHoldTime,
@@ -33,22 +34,26 @@ const { pool: rawPool, manager } = poolFactory.createPool('main', getPoolConfig(
 // 直接使用原生连接池，依靠底层 enableKeepAlive 和 idleTimeout 来管理健康连接
 const pool = rawPool;
 
-// 启动连接池管理器(异步)
-(async () => {
-  try {
-    const started = await manager.start();
-    if (!started) return;
+// 启动连接池管理器(异步)；测试运行时按需惰性建连，避免未 mock 的单元测试在沙箱销毁后触发 mysql2 异步握手竞态
+if (!isTestRuntime || process.env.DB_POOL_AUTO_START === 'true') {
+  (async () => {
+    try {
+      const started = await manager.start();
+      if (!started) return;
 
-    // 初始化数据库管理器
-    const dbManager = new DBManager('main');
-    dbManager.initialize();
+      // 初始化数据库管理器
+      const dbManager = new DBManager('main');
+      dbManager.initialize();
 
-    logger.info('Database system initialized');
-  } catch (error) {
-    logger.error('Database system initialization failed:', error);
-    process.exit(1);
-  }
-})();
+      logger.info('Database system initialized');
+    } catch (error) {
+      logger.error('Database system initialization failed:', error);
+      if (!isTestRuntime) {
+        process.exit(1);
+      }
+    }
+  })();
+}
 
 // 监听管理器事件
 manager.on('health:critical', ({ failedCount }) => {

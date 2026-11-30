@@ -125,24 +125,24 @@
             <el-table-column type="selection" width="45" fixed="left" />
             <el-table-column label="订单编号" prop="orderNo" min-width="120" />
             <el-table-column label="客户名称" prop="customerName" min-width="180" />
-            <el-table-column label="订单日期" min-width="120">
+            <el-table-column label="订单日期" prop="orderDate" min-width="120">
               <template #default="scope">
                 {{ formatDate(scope.row.orderDate) }}
               </template>
             </el-table-column>
-            <el-table-column label="订单金额" min-width="120">
+            <el-table-column label="订单金额" prop="amount" min-width="120">
               <template #default="scope">
                 {{ formatCurrency(scope.row.amount) }}
               </template>
             </el-table-column>
-            <el-table-column label="状态" min-width="100">
+            <el-table-column label="状态" prop="status" min-width="100">
               <template #default="scope">
                 <el-tag :type="getStatusColor(scope.row.status)">
                   {{ getStatusText(scope.row.status) }}
                 </el-tag>
               </template>
             </el-table-column>
-            <el-table-column label="付款状态" min-width="100">
+            <el-table-column label="付款状态" prop="paymentStatus" min-width="100">
               <template #default="scope">
                 <el-tag :type="getPaymentStatusColor(scope.row.paymentStatus)">
                   {{ getPaymentStatusText(scope.row.paymentStatus) }}

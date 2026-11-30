@@ -24,3 +24,24 @@ test.each([
     expect(POOL_CONFIG.connectionLimit).toBe(Number(limit));
   });
 });
+
+test('db module skips eager background pool warmup during Jest unit runtime unless explicitly enabled', () => {
+  jest.isolateModules(() => {
+    const startMock = jest.fn().mockResolvedValue(true);
+    const createPoolMock = jest.fn(() => ({
+      pool: { execute: jest.fn(), query: jest.fn(), getConnection: jest.fn() },
+      manager: { start: startMock, on: jest.fn() },
+    }));
+    jest.doMock('../../src/database/ConnectionPoolFactory', () => ({
+      createPool: createPoolMock,
+      closeAll: jest.fn(),
+    }));
+    require('../../src/config/db');
+    expect(createPoolMock).toHaveBeenCalledWith(
+      'main',
+      expect.any(Object),
+      expect.objectContaining({ warmupEnabled: false })
+    );
+    expect(startMock).not.toHaveBeenCalled();
+  });
+});

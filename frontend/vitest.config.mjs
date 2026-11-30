@@ -13,7 +13,7 @@ export default defineConfig({
     environment: 'jsdom',
     // Element Plus style entry points import CSS; let Vite transform them.
     server: { deps: { inline: ['element-plus'] } },
-    setupFiles: ['./tests/setup/browserStorage.js'],
+    setupFiles: [fileURLToPath(new URL('./tests/setup/browserStorage.js', import.meta.url))],
     include: ['tests/**/*.test.js'],
     clearMocks: true,
     restoreMocks: true

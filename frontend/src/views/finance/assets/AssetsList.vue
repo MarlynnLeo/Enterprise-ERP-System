@@ -269,14 +269,14 @@
           <el-table-column prop="location" label="存放地点" width="120" show-overflow-tooltip />
           <el-table-column prop="department" label="使用部门" width="110" show-overflow-tooltip />
           <el-table-column prop="responsible" label="责任人" width="100" show-overflow-tooltip />
-          <el-table-column label="状态" width="90" align="center">
+          <el-table-column prop="status" label="状态" width="90" align="center">
             <template #default="scope">
               <el-tag :type="getStatusType(scope.row.status)" size="small">
                 {{ getStatusText(scope.row.status) }}
               </el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="审核状态" width="95" align="center">
+          <el-table-column prop="auditStatus" label="审核状态" width="95" align="center">
             <template #default="scope">
               <el-tag v-if="scope.row.auditStatus === 'approved'" type="success" size="small">已审核</el-tag>
               <el-tag v-else type="info" size="small">待审核</el-tag>

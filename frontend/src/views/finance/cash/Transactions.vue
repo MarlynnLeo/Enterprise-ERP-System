@@ -472,7 +472,7 @@
             </template>
           </el-table-column>
           <el-table-column prop="accountName" label="交易账户" min-width="120"></el-table-column>
-          <el-table-column label="交易类型" width="90" align="center">
+          <el-table-column prop="type" label="交易类型" width="90" align="center">
             <template #default="scope">
               <el-tag
                 :type="
@@ -518,24 +518,24 @@
             </template>
           </el-table-column>
           <el-table-column prop="description" label="交易描述" min-width="180"></el-table-column>
-          <el-table-column label="交易分类" width="100">
+          <el-table-column prop="category" label="交易分类" width="100">
             <template #default="scope">
               {{ getCategoryDisplayText(scope.row.category) }}
             </template>
           </el-table-column>
-          <el-table-column label="支付方式" width="100">
+          <el-table-column prop="paymentMethod" label="支付方式" width="100">
             <template #default="scope">
               {{ getPaymentMethodDisplayText(scope.row.paymentMethod) }}
             </template>
           </el-table-column>
-          <el-table-column label="对账状态" width="95" align="center">
+          <el-table-column prop="isReconciled" label="对账状态" width="95" align="center">
             <template #default="scope">
               <el-tag :type="scope.row.isReconciled ? 'success' : 'info'" size="small">
                 {{ scope.row.isReconciled ? '已对账' : '未对账' }}
               </el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="审核状态" width="95" align="center">
+          <el-table-column prop="status" label="审核状态" width="95" align="center">
             <template #default="scope">
               <el-tag :type="getAuditStatusType(scope.row.status)" size="small">
                 {{ getAuditStatusText(scope.row.status) }}

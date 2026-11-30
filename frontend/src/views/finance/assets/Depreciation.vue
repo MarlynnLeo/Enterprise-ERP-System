@@ -244,7 +244,7 @@
               <span class="text-success">{{ formatCurrency(scope.row.netValueAfter) }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="状态" width="90" align="center">
+          <el-table-column prop="status" label="状态" width="90" align="center">
             <template #default="scope">
               <el-tag :type="getStatusType(scope.row.status)" size="small">
                 {{ getStatusText(scope.row.status) }}

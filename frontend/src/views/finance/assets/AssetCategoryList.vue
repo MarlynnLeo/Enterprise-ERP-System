@@ -158,17 +158,17 @@
           </template>
           <el-table-column prop="code" label="类别编码" width="130" show-overflow-tooltip></el-table-column>
           <el-table-column prop="name" label="类别名称" width="180" show-overflow-tooltip></el-table-column>
-          <el-table-column label="折旧年限" width="100">
+          <el-table-column prop="defaultUsefulLife" label="折旧年限" width="100">
             <template #default="scope">
               {{ scope.row.defaultUsefulLife }} 年
             </template>
           </el-table-column>
-          <el-table-column label="折旧方法" width="140">
+          <el-table-column prop="defaultDepreciationMethod" label="折旧方法" width="140">
             <template #default="scope">
               {{ getDepreciationMethodText(scope.row.defaultDepreciationMethod) }}
             </template>
           </el-table-column>
-          <el-table-column label="残值率" width="100">
+          <el-table-column prop="defaultSalvageRate" label="残值率" width="100">
             <template #default="scope">
               {{ scope.row.defaultSalvageRate }}%
             </template>

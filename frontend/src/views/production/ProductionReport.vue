@@ -814,10 +814,17 @@ const handleExport = async () => {
     const blob = new Blob([response.data], {
       type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
     })
-    const link = document.createElement('a')
-    link.href = window.URL.createObjectURL(blob)
-    link.download = `生产报工_${params.startDate}_${params.endDate}.xlsx`
-    link.click()
+    const url = window.URL.createObjectURL(blob)
+    try {
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `生产报工_${params.startDate}_${params.endDate}.xlsx`
+      document.body.appendChild(link)
+      link.click()
+      document.body.removeChild(link)
+    } finally {
+      window.URL.revokeObjectURL(url)
+    }
 
     ElMessage.success('导出报表成功')
   } catch (error) {

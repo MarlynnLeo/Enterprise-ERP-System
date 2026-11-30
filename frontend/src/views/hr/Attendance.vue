@@ -63,7 +63,7 @@
           <el-table-column prop="saturdayOvertime" label="周六" width="60" />
           <el-table-column prop="weekendOvertime" label="周末" width="60" />
         </el-table-column>
-        <el-table-column label="全勤" width="60">
+        <el-table-column prop="fullAttendance" label="全勤" width="60">
           <template #default="{ row }">
             <el-tag :type="row.fullAttendance ? 'success' : 'info'" size="small">
               {{ row.fullAttendance ? '是' : '否' }}

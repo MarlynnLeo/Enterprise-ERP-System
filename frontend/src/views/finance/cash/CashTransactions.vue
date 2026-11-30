@@ -284,7 +284,7 @@
               <span v-else class="text-gray-300">-</span>
             </template>
           </el-table-column>
-          <el-table-column label="审核状态" width="95" align="center">
+          <el-table-column prop="status" label="审核状态" width="95" align="center">
             <template #default="scope">
               <el-tag :type="getAuditStatusType(scope.row.status)" size="small">
                 {{ getAuditStatusText(scope.row.status) }}

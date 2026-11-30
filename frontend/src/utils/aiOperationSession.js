@@ -3,9 +3,14 @@ const RECORDS_PREFIX = 'erp-ai-operation:records:';
 
 export function isAiSessionRevoked(previousOwner, currentOwner) {
   if (!previousOwner || previousOwner === currentOwner) return false;
-  const before = JSON.parse(previousOwner);
-  const next = JSON.parse(currentOwner);
-  return (before[0] !== null && before[0] !== next[0]) || (before[1] && (before[2] || !next[1]));
+  try {
+    const before = JSON.parse(previousOwner);
+    const next = JSON.parse(currentOwner);
+    if (!Array.isArray(before) || !Array.isArray(next)) return true;
+    return (before[0] !== null && before[0] !== next[0]) || (before[1] && (before[2] || !next[1]));
+  } catch {
+    return true;
+  }
 }
 
 export function clearAiOperationSession() {

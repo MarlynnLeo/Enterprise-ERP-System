@@ -1095,6 +1095,7 @@ const supplementReasonOptions = ref([])
 
 // 获取补料原因
 const fetchSupplementReasons = async () => {
+    if (typeof financeApi?.cost?.getSupplementReasons !== 'function') return
     try {
         const res = await financeApi.cost.getSupplementReasons()
         supplementReasonOptions.value = parseListData(res, { enableLog: false })

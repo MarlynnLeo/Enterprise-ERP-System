@@ -196,7 +196,7 @@
             </template>
           </el-table-column>
           <el-table-column prop="openDate" label="开户日期" width="110" align="center" />
-          <el-table-column label="账户状态" width="90" align="center">
+          <el-table-column prop="status" label="账户状态" width="90" align="center">
             <template #default="scope">
               <el-tag :type="getStatusType(scope.row.status)" size="small">
                 {{ getStatusText(scope.row.status) }}

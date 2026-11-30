@@ -305,12 +305,16 @@ const handleExport = async () => {
       status: searchForm.status
     });
     const url = window.URL.createObjectURL(new Blob([response.data]));
-    const link = document.createElement('a');
-    link.href = url;
-    link.setAttribute('download', '库位列表.xlsx');
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    try {
+      const link = document.createElement('a');
+      link.href = url;
+      link.setAttribute('download', '库位列表.xlsx');
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+    } finally {
+      window.URL.revokeObjectURL(url);
+    }
     ElMessage.success('导出成功');
   } catch {
     ElMessage.error('导出失败');

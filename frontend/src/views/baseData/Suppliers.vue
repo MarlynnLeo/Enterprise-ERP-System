@@ -359,12 +359,16 @@ const handleExport = async () => {
     });
     // 处理文件下载
     const url = window.URL.createObjectURL(new Blob([response.data]));
-    const link = document.createElement('a');
-    link.href = url;
-    link.setAttribute('download', '供应商列表.xlsx');
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    try {
+      const link = document.createElement('a');
+      link.href = url;
+      link.setAttribute('download', '供应商列表.xlsx');
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+    } finally {
+      window.URL.revokeObjectURL(url);
+    }
     ElMessage.success('导出成功');
   } catch {
     ElMessage.error('导出失败');
@@ -543,12 +547,16 @@ const downloadTemplate = async () => {
   try {
     const response = await supplierApi.downloadSupplierTemplate();
     const url = window.URL.createObjectURL(new Blob([response.data]));
-    const link = document.createElement('a');
-    link.href = url;
-    link.setAttribute('download', '供应商导入模板.xlsx');
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    try {
+      const link = document.createElement('a');
+      link.href = url;
+      link.setAttribute('download', '供应商导入模板.xlsx');
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+    } finally {
+      window.URL.revokeObjectURL(url);
+    }
     ElMessage.success('模板下载成功');
   } catch (error) {
     console.error('下载模板失败:', error);

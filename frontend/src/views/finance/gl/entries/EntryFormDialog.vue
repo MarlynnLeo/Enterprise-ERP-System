@@ -829,7 +829,7 @@ function handleClosed() {
   resetManualForm()
   resetPreviewState()
   previewVisible.value = false
-  activeTab.value = 'business'
+  activeTab.value = props.defaultMode === 'manual' ? 'manual' : 'business'
   businessType.value = 'purchase_receipt'
 }
 
@@ -1474,7 +1474,7 @@ watch(
 )
 
 watch(activeTab, async (tab) => {
-  if (!props.modelValue) return
+  if (!props.modelValue || tab !== activeTab.value) return
   if (tab === 'manual') {
     await loadManualOptions()
   } else if (tab === 'business' && !orderList.value.length) {

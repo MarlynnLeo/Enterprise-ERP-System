@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { reactive } from 'vue';
 import { createPinia, setActivePinia } from 'pinia';
 import { useAiAgentStore } from '@/stores/aiAgent';
+import { isAiSessionRevoked } from '@/utils/aiOperationSession';
 import aiAgentApi from '@/api/aiAgent';
 
 const state = vi.hoisted(() => ({ auth: null, generation: 1 }));
@@ -231,5 +232,11 @@ describe('AI conversation ownership', () => {
     state.auth.isAuthenticated = false;
     await store.send('未登录');
     expect(aiAgentApi.chat).not.toHaveBeenCalled();
+  });
+
+  test('isAiSessionRevoked fails closed on malformed owner snapshots without throwing', () => {
+    expect(isAiSessionRevoked('malformed-json', '[1,true,false]')).toBe(true);
+    expect(isAiSessionRevoked('[1,true,false]', '{not-an-array}')).toBe(true);
+    expect(isAiSessionRevoked('[1,true,false]', '[1,true,false]')).toBe(false);
   });
 });

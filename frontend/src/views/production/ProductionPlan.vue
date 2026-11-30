@@ -927,12 +927,16 @@ const handleExport = async () => {
     })
     // 处理文件下载
     const url = window.URL.createObjectURL(new Blob([response.data]))
-    const link = document.createElement('a')
-    link.href = url
-    link.setAttribute('download', '生产计划数据.xlsx')
-    document.body.appendChild(link)
-    link.click()
-    document.body.removeChild(link)
+    try {
+      const link = document.createElement('a')
+      link.href = url
+      link.setAttribute('download', '生产计划数据.xlsx')
+      document.body.appendChild(link)
+      link.click()
+      document.body.removeChild(link)
+    } finally {
+      window.URL.revokeObjectURL(url)
+    }
     ElMessage.success('导出成功')
   } catch {
     ElMessage.error('导出失败')

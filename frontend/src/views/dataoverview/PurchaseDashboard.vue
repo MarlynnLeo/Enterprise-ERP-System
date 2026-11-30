@@ -126,18 +126,18 @@
           >
             <el-table-column type="selection" width="45" fixed="left" />
             <el-table-column prop="orderNo" label="订单编号" min-width="140" show-overflow-tooltip />
-            <el-table-column label="订单日期" min-width="120">
+            <el-table-column prop="orderDate" label="订单日期" min-width="120">
               <template #default="scope">
                 {{ formatDate(scope.row.orderDate) }}
               </template>
             </el-table-column>
             <el-table-column prop="supplierName" label="供应商" min-width="200" show-overflow-tooltip />
-            <el-table-column label="订单金额" min-width="120">
+            <el-table-column prop="totalAmount" label="订单金额" min-width="120">
               <template #default="scope">
                 {{ scope.row.totalAmount == null ? '—' : formatCurrency(scope.row.totalAmount) }}
               </template>
             </el-table-column>
-            <el-table-column label="状态" min-width="100">
+            <el-table-column prop="status" label="状态" min-width="100">
               <template #default="scope">
                 <el-tag :type="getStatusType(scope.row.status)">
                   {{ getStatusText(scope.row.status) }}
@@ -151,7 +151,7 @@
                 <span v-else class="text-muted">-</span>
               </template>
             </el-table-column>
-            <el-table-column label="预计到货" min-width="120">
+            <el-table-column prop="expectedDeliveryDate" label="预计到货" min-width="120">
               <template #default="scope">
                 {{ formatDate(scope.row.expectedDeliveryDate) || '-' }}
               </template>

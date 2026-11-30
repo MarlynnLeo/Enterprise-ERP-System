@@ -195,7 +195,7 @@
           </el-table-column>
           <el-table-column prop="accountName" label="科目名称" min-width="180" show-overflow-tooltip />
           <el-table-column prop="accountType" label="科目类型" width="130" align="center" />
-          <el-table-column label="借/贷方向" width="100" align="center">
+          <el-table-column prop="isDebit" label="借/贷方向" width="100" align="center">
             <template #default="scope">
               {{ scope.row.isDebit ? '借' : '贷' }}
             </template>
@@ -210,7 +210,7 @@
               <el-tag v-if="scope.row.hasProject" size="small" type="danger" class="mr-1">项目</el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="状态" width="100" align="center">
+          <el-table-column prop="isActive" label="状态" width="100" align="center">
             <template #default="scope">
               <el-tag :type="scope.row.isActive ? 'success' : 'info'" size="small">
                 {{ scope.row.isActive ? '启用' : '禁用' }}

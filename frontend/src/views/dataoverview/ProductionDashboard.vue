@@ -122,17 +122,17 @@
             <el-table-column label="产品名称" prop="productName" min-width="130" show-overflow-tooltip />
             <el-table-column label="物料编码" prop="productCode" min-width="120" show-overflow-tooltip />
             <el-table-column label="规格型号" prop="specs" min-width="140" show-overflow-tooltip />
-            <el-table-column label="开始日期" min-width="120">
+            <el-table-column label="开始日期" prop="startDate" min-width="120">
               <template #default="scope">
                 {{ formatDate(scope.row.startDate) }}
               </template>
             </el-table-column>
-            <el-table-column label="数量" min-width="100">
+            <el-table-column label="数量" prop="quantity" min-width="100">
               <template #default="scope">
                 {{ scope.row.quantity !== undefined && scope.row.quantity !== null ? scope.row.quantity : '-' }}
               </template>
             </el-table-column>
-            <el-table-column label="状态" min-width="100">
+            <el-table-column label="状态" prop="status" min-width="100">
               <template #default="scope">
                 <el-tag :type="getStatusType(scope.row.status)">
                   {{ getStatusText(scope.row.status) }}

@@ -125,7 +125,7 @@
             <el-table-column label="账户名称" prop="name" min-width="150" />
             <el-table-column label="账号" prop="accountNumber" min-width="180" />
             <el-table-column label="银行" prop="bank" min-width="120" />
-            <el-table-column label="余额" min-width="120">
+            <el-table-column label="余额" prop="balance" min-width="120">
               <template #default="scope">
                 <span
                   :class="{

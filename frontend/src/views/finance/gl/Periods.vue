@@ -191,17 +191,17 @@
           <el-table-column type="selection" width="45" fixed="left"  :selectable="() => !loading && !batchBusy" />
           <el-table-column prop="periodName" label="期间名称" min-width="200" show-overflow-tooltip />
           <el-table-column prop="fiscalYear" label="财政年度" width="120" align="center" />
-          <el-table-column label="开始日期" width="140" align="center">
+          <el-table-column prop="startDate" label="开始日期" width="140" align="center">
             <template #default="scope">
               {{ formatDate(scope.row.startDate) }}
             </template>
           </el-table-column>
-          <el-table-column label="结束日期" width="140" align="center">
+          <el-table-column prop="endDate" label="结束日期" width="140" align="center">
             <template #default="scope">
               {{ formatDate(scope.row.endDate) }}
             </template>
           </el-table-column>
-          <el-table-column label="期间类型" width="130" align="center">
+          <el-table-column prop="isAdjusting" label="期间类型" width="130" align="center">
             <template #default="scope">
               <el-tag type="info" v-if="scope.row.isAdjusting" size="small">调整期</el-tag>
               <span v-else>普通期间</span>

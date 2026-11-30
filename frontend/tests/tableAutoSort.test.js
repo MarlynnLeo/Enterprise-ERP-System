@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import { parse as parseTemplate } from '@vue/compiler-dom'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import { defineComponent, h, nextTick } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
@@ -314,6 +315,59 @@ describe('table sorting view source guards', () => {
           offenders.push(path.relative(path.resolve('src/views'), file).replace(/\\/g, '/'))
         }
       }
+    }
+    expect(offenders).toEqual([])
+  })
+
+  test('every inline-editable el-table with prop columns is inside el-form or opts out via data-no-auto-sort', () => {
+    const walkViews = (dir, out = []) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name)
+        if (entry.isDirectory()) walkViews(full, out)
+        else if (entry.name.endsWith('.vue')) out.push(full)
+      }
+      return out
+    }
+    const hasEditableInput = (node) => {
+      if (!node || node.type !== 1) return false
+      if (/^el-(input|input-number|select|date-picker|switch|radio-group|checkbox|cascader|autocomplete|tree-select)$/.test(node.tag)) {
+        if ((node.props || []).some((p) => p.name === 'model')) return true
+      }
+      return (node.children || []).some(hasEditableInput)
+    }
+    const offenders = []
+    const visit = (node, ancestors, rel) => {
+      if (!node || typeof node !== 'object') return
+      if (node.type === 1 && node.tag === 'el-table') {
+        const inForm = ancestors.some((a) => a.tag === 'el-form')
+        const props = node.props || []
+        const skipped = inForm || props.some((p) =>
+          p.name === 'data-no-auto-sort' ||
+          (p.name === 'on' && p.arg?.content === 'sort-change') ||
+          (p.name === 'bind' && ['tree-props', 'treeProps', 'lazy'].includes(p.arg?.content)) ||
+          ['tree-props', 'lazy'].includes(p.name)
+        )
+        const hasPropCol = (node.children || []).some((c) =>
+          c.type === 1 &&
+          c.tag === 'el-table-column' &&
+          (c.props || []).some((p) => p.name === 'prop' || (p.name === 'bind' && p.arg?.content === 'prop'))
+        )
+        if (!skipped && hasPropCol && hasEditableInput(node)) {
+          offenders.push(`${rel}:${node.loc.start.line}`)
+        }
+      }
+      const nextAncestors = node.type === 1 ? [...ancestors, node] : ancestors
+      for (const child of (node.children || [])) visit(child, nextAncestors, rel)
+    }
+
+    for (const file of walkViews(path.resolve('src/views'))) {
+      const src = fs.readFileSync(file, 'utf8')
+      const scriptIdx = src.indexOf('<script')
+      const head = scriptIdx > 0 ? src.slice(0, scriptIdx) : src
+      const tpl = (head.match(/<template>([\s\S]*)<\/template>/) || [])[1]
+      if (!tpl) continue
+      const rel = path.relative(path.resolve('src/views'), file).replace(/\\/g, '/')
+      visit(parseTemplate(tpl), [], rel)
     }
     expect(offenders).toEqual([])
   })

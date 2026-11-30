@@ -126,7 +126,7 @@
           >
             <el-table-column type="selection" width="45" fixed="left" />
             <el-table-column label="检验单号" prop="inspectionNo" min-width="120" />
-            <el-table-column label="检验类型" min-width="100">
+            <el-table-column label="检验类型" prop="inspectionType" min-width="100">
               <template #default="scope">
                 <el-tag :type="getInspectionTypeColor(scope.row.inspectionType)">
                   {{ getInspectionTypeText(scope.row.inspectionType) }}
@@ -135,14 +135,14 @@
             </el-table-column>
             <el-table-column label="产品名称" prop="materialName" min-width="120" />
             <el-table-column label="物料编码" prop="materialCode" min-width="120" />
-            <el-table-column label="检验日期" min-width="120">
+            <el-table-column label="检验日期" prop="inspectionDate" min-width="120">
               <template #default="scope">
                 {{ formatDate(scope.row.inspectionDate) }}
               </template>
             </el-table-column>
             <el-table-column label="不良数量" prop="defectQty" min-width="100" />
             <el-table-column label="不良原因" prop="defectReason" min-width="150" />
-            <el-table-column label="处理结果" min-width="100">
+            <el-table-column label="处理结果" prop="processResult" min-width="100">
               <template #default="scope">
                 <el-tag :type="getProcessResultColor(scope.row.processResult)">
                   {{ scope.row.processResult }}

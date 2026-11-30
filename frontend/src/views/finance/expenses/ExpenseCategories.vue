@@ -140,7 +140,7 @@
       <!-- 主表格（彻底移除可见操作列） -->
       <div class="table-container">
         <el-table
-          ref="categoryTableRef"
+          ref="categoryTableRef" data-no-auto-sort
           v-loading="loading"
           :data="categoryList"
           class="journal-table table-row-click w-full"

@@ -300,7 +300,7 @@
             @complete="handleReasonBatchComplete"
             @busy-change="onReasonBatchBusyChange"
           />
-          <el-table ref="reasonTableRef" :data="supplementReasons" row-key="id" border class="w-full" v-loading="reasonsLoading"
+          <el-table ref="reasonTableRef" :data="supplementReasons" row-key="id" border class="w-full" v-loading="reasonsLoading" data-no-auto-sort
             @selection-change="onReasonBatchSelectionChange">
             <el-table-column type="selection" width="45" fixed="left" :selectable="() => !reasonsLoading && !pendingReasonId && !savingReason && !reasonsBatchBusy" />
             <el-table-column prop="reasonName" label="原因名称" min-width="150" />
