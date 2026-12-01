@@ -476,6 +476,144 @@ const getSummaryTableTotals = ({ columns, data }) => {
   return sums
 }
 
+const summaryRequestedMaterials = ref({})
+const summaryPurchaseDialogVisible = ref(false)
+const summaryPurchaseSubmitting = ref(false)
+const summaryPurchaseForm = ref({
+  requestDate: formatLocalDate(new Date()),
+  contractCode: '',
+  remarks: '',
+  items: [],
+})
+
+const resolveSummaryDefaultContractCode = () => {
+  const codes = [
+    ...new Set(
+      (planMaterialSummaryData.value?.plans || [])
+        .map((plan) => String(plan?.contractCode || '').trim())
+        .filter(Boolean)
+    ),
+  ]
+  return codes.length === 1 ? codes[0] : ''
+}
+
+const buildSummaryPurchaseRemarks = () => {
+  const planCodes = (planMaterialSummaryData.value?.plans || [])
+    .map((plan) => plan?.code || (plan?.id ? `计划#${plan.id}` : ''))
+    .filter(Boolean)
+  if (!planCodes.length) return '生产计划物料汇总请购'
+  const preview = planCodes.slice(0, 6).join('、')
+  const suffix = planCodes.length > 6 ? ` 等${planCodes.length}条计划` : ''
+  return `生产计划物料汇总请购（${preview}${suffix}）`
+}
+
+const openSummaryPurchaseDialog = (rows) => {
+  if (!authStore.hasPermission('purchase:requisitions:create')) {
+    ElMessage.error('无权发起采购申请')
+    return
+  }
+  const validRows = (rows || []).filter((row) => row && (row.id || row.code))
+  if (!validRows.length) {
+    ElMessage.warning('暂无可供采购申请的物料')
+    return
+  }
+  summaryPurchaseForm.value = {
+    requestDate: formatLocalDate(new Date()),
+    contractCode: resolveSummaryDefaultContractCode(),
+    remarks: buildSummaryPurchaseRemarks(),
+    items: validRows.map((row) => {
+      const requiredQty = Number(row.requiredQuantity) || 0
+      const shortageQty = Number(row.shortageQuantity) || 0
+      const defaultQty = requiredQty > 0 ? requiredQty : (shortageQty > 0 ? shortageQty : 1)
+      return {
+        materialId: Number(row.id) || null,
+        materialCode: row.code || '',
+        materialName: row.name || '',
+        specification: row.specification || '',
+        unit: row.unit || '',
+        requiredQuantity: requiredQty,
+        availableQuantity: Number(row.availableQuantity) || 0,
+        shortageQuantity: shortageQty,
+        quantity: Math.round(defaultQty * 100) / 100,
+      }
+    }),
+  }
+  summaryPurchaseDialogVisible.value = true
+}
+
+const openBatchSummaryPurchaseDialog = () => {
+  const rows = filteredSummaryMaterials.value
+  if (!rows.length) {
+    ElMessage.warning('当前没有可申请采购的物料')
+    return
+  }
+  const shortageRows = rows.filter((row) => Number(row.shortageQuantity) > 0)
+  openSummaryPurchaseDialog(shortageRows.length ? shortageRows : rows)
+}
+
+const removeSummaryPurchaseItem = (index) => {
+  if (summaryPurchaseForm.value.items.length <= 1) {
+    ElMessage.warning('至少保留一条采购物料明细')
+    return
+  }
+  summaryPurchaseForm.value.items.splice(index, 1)
+}
+
+const confirmSummaryPurchaseRequest = async () => {
+  if (summaryPurchaseSubmitting.value) return
+  if (!authStore.hasPermission('purchase:requisitions:create')) {
+    ElMessage.error('无权发起采购申请')
+    return
+  }
+  const requestDate = String(summaryPurchaseForm.value.requestDate || '').trim()
+  if (!requestDate) {
+    ElMessage.warning('请选择需求日期')
+    return
+  }
+  const items = summaryPurchaseForm.value.items || []
+  if (!items.length) {
+    ElMessage.warning('请至少保留一条采购物料明细')
+    return
+  }
+  const invalidItem = items.find((item) => !Number.isFinite(Number(item.quantity)) || Number(item.quantity) <= 0)
+  if (invalidItem) {
+    ElMessage.warning(`物料「${invalidItem.materialName || invalidItem.materialCode}」的申请数量必须大于0`)
+    return
+  }
+
+  summaryPurchaseSubmitting.value = true
+  try {
+    const response = await purchaseApi.createRequisition({
+      requestDate,
+      contractCode: String(summaryPurchaseForm.value.contractCode || '').trim() || null,
+      remarks: String(summaryPurchaseForm.value.remarks || '').trim(),
+      materials: items.map((item) => ({
+        materialId: item.materialId,
+        materialCode: item.materialCode,
+        materialName: item.materialName,
+        specification: item.specification || '',
+        unit: item.unit || '',
+        quantity: Math.round(Number(item.quantity) * 100) / 100,
+      })),
+    })
+    const created = parseDataObject(response, { enableLog: false }) || {}
+    const requisitionNumber = created.requisitionNumber || created.requisitionNo || created.requisition_number || ''
+    const nextRequested = { ...summaryRequestedMaterials.value }
+    for (const item of items) {
+      if (item.materialId) {
+        nextRequested[item.materialId] = requisitionNumber || true
+      }
+    }
+    summaryRequestedMaterials.value = nextRequested
+    ElMessage.success(requisitionNumber ? `采购申请单 ${requisitionNumber} 创建成功` : '采购申请创建成功')
+    summaryPurchaseDialogVisible.value = false
+  } catch (error) {
+    ElMessage.error(`采购申请创建失败：${getApiErrorMessage(error, '请稍后重试')}`)
+  } finally {
+    summaryPurchaseSubmitting.value = false
+  }
+}
+
 const openMultiPlanMaterialSummary = async (rows) => {
   if (planDetailBusy.value || planBatchLoading.value || planMaterialSummaryLoading.value) return
   if (!authStore.hasPermission('production:plans:view')) {
@@ -491,6 +629,7 @@ const openMultiPlanMaterialSummary = async (rows) => {
   }
   summaryOnlyShortage.value = false
   summaryMaterialKeyword.value = ''
+  summaryRequestedMaterials.value = {}
   planMaterialSummaryData.value = null
   const session = planMaterialSummarySession.begin()
   if (!session) return
@@ -2558,6 +2697,16 @@ onBeforeUnmount(() => {
               需求合计 <strong>{{ formatQuantity(filteredSummaryStats.required) }}</strong> ·
               缺料合计 <strong :class="filteredSummaryStats.shortage > 0 ? 'text-danger' : 'text-success'">{{ formatQuantity(filteredSummaryStats.shortage) }}</strong>
             </span>
+            <el-button
+              v-permission="'purchase:requisitions:create'"
+              type="primary"
+              size="small"
+              style="margin-left: auto"
+              :disabled="!filteredSummaryMaterials.length"
+              @click="openBatchSummaryPurchaseDialog"
+            >
+              一键采购申请
+            </el-button>
           </div>
 
           <el-table
@@ -2601,11 +2750,16 @@ onBeforeUnmount(() => {
                 </span>
               </template>
             </el-table-column>
-            <el-table-column label="库存状态" width="92" align="center">
+            <el-table-column v-if="authStore.hasPermission('purchase:requisitions:create')" label="采购" width="108" align="center">
               <template #default="{ row }">
-                <el-tag :type="row.shortageQuantity > 0 ? 'danger' : 'success'" size="small">
-                  {{ row.shortageQuantity > 0 ? '缺料' : '充足' }}
-                </el-tag>
+                <el-button
+                  :type="summaryRequestedMaterials[row.id] ? 'success' : 'primary'"
+                  :plain="Boolean(summaryRequestedMaterials[row.id])"
+                  size="small"
+                  @click="openSummaryPurchaseDialog([row])"
+                >
+                  {{ summaryRequestedMaterials[row.id] ? '已申请' : '采购申请' }}
+                </el-button>
               </template>
             </el-table-column>
             <el-table-column label="涉及计划明细" :min-width="summaryColumnWidths.planBreakdown" show-overflow-tooltip>
@@ -2617,6 +2771,110 @@ onBeforeUnmount(() => {
       </div>
       <template #footer>
         <el-button @click="planMaterialSummaryVisible = false">关闭</el-button>
+      </template>
+    </AppDialog>
+    <AppDialog
+      v-model="summaryPurchaseDialogVisible"
+      title="采购申请确认"
+      mode="form"
+      width="min(960px, 92vw)"
+    >
+      <div class="summary-purchase-dialog-body">
+        <el-alert
+          type="info"
+          :closable="false"
+          class="mb-12"
+          title="申请数量默认按当前汇总「合计」数量带出，可根据实际需求调整后再提交。"
+        />
+        <el-form :model="summaryPurchaseForm" label-width="88px" class="summary-purchase-form">
+          <el-row :gutter="16">
+            <el-col :span="8">
+              <el-form-item label="需求日期" required>
+                <el-date-picker
+                  v-model="summaryPurchaseForm.requestDate"
+                  type="date"
+                  value-format="YYYY-MM-DD"
+                  placeholder="选择需求日期"
+                  style="width: 100%"
+                />
+              </el-form-item>
+            </el-col>
+            <el-col :span="8">
+              <el-form-item label="合同编码">
+                <el-input
+                  v-model="summaryPurchaseForm.contractCode"
+                  placeholder="可选，留空不填"
+                  clearable
+                />
+              </el-form-item>
+            </el-col>
+            <el-col :span="8">
+              <el-form-item label="备注">
+                <el-input
+                  v-model="summaryPurchaseForm.remarks"
+                  placeholder="请输入备注"
+                  clearable
+                />
+              </el-form-item>
+            </el-col>
+          </el-row>
+        </el-form>
+        <el-table :data="summaryPurchaseForm.items" border class="w-full" max-height="360">
+          <el-table-column prop="materialCode" label="物料编码" width="130" show-overflow-tooltip />
+          <el-table-column prop="materialName" label="物料名称" min-width="150" show-overflow-tooltip />
+          <el-table-column prop="specification" label="规格型号" min-width="140" show-overflow-tooltip>
+            <template #default="{ row }">{{ row.specification || '-' }}</template>
+          </el-table-column>
+          <el-table-column prop="unit" label="单位" width="70" align="center">
+            <template #default="{ row }">{{ row.unit || '-' }}</template>
+          </el-table-column>
+          <el-table-column prop="requiredQuantity" label="合计" width="90" align="right">
+            <template #default="{ row }">{{ formatQuantity(row.requiredQuantity) }}</template>
+          </el-table-column>
+          <el-table-column prop="shortageQuantity" label="缺料" width="90" align="right">
+            <template #default="{ row }">
+              <span :class="Number(row.shortageQuantity) > 0 ? 'text-danger' : 'text-success'">
+                {{ formatQuantity(row.shortageQuantity) }}
+              </span>
+            </template>
+          </el-table-column>
+          <el-table-column label="申请数量" width="155" align="center">
+            <template #default="{ row }">
+              <el-input-number
+                v-model="row.quantity"
+                :min="0.01"
+                :max="99999999.99"
+                :precision="2"
+                :step="1"
+                controls-position="right"
+                size="small"
+                style="width: 132px"
+              />
+            </template>
+          </el-table-column>
+          <el-table-column v-if="summaryPurchaseForm.items.length > 1" label="操作" width="72" align="center">
+            <template #default="{ $index }">
+              <el-button type="danger" link size="small" @click="removeSummaryPurchaseItem($index)">
+                移除
+              </el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+      </div>
+      <template #footer>
+        <span class="dialog-footer">
+          <el-button :disabled="summaryPurchaseSubmitting" @click="summaryPurchaseDialogVisible = false">
+            取消
+          </el-button>
+          <el-button
+            type="primary"
+            :loading="summaryPurchaseSubmitting"
+            :disabled="!summaryPurchaseForm.items.length"
+            @click="confirmSummaryPurchaseRequest"
+          >
+            提交采购申请
+          </el-button>
+        </span>
       </template>
     </AppDialog>
   </div>

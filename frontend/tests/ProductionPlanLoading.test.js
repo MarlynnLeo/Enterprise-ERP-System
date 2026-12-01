@@ -5,12 +5,12 @@ import { flushPromises, mount } from '@vue/test-utils'
 import ProductionPlan from '@/views/production/ProductionPlan.vue'
 import AppDialog from '@/components/ui/AppDialog.vue'
 
-const { createPlan, validatePlanForm, getPlans, getPlan, getPlanMaterials, calculateMaterials, getRequisitionStatus, getBoms, deletePlan, updatePlan, updatePlanStatus, getMaterial, createRequisition, createTask, routeState, messageError } = vi.hoisted(() => ({
-  createPlan: vi.fn(), validatePlanForm: vi.fn(), getPlans: vi.fn(), getPlan: vi.fn(), getPlanMaterials: vi.fn(), calculateMaterials: vi.fn(),
+const { createPlan, validatePlanForm, getPlans, getPlan, getPlanMaterials, getPlansMaterialSummary, calculateMaterials, getRequisitionStatus, getBoms, deletePlan, updatePlan, updatePlanStatus, getMaterial, createRequisition, createTask, routeState, messageError } = vi.hoisted(() => ({
+  createPlan: vi.fn(), validatePlanForm: vi.fn(), getPlans: vi.fn(), getPlan: vi.fn(), getPlanMaterials: vi.fn(), getPlansMaterialSummary: vi.fn(), calculateMaterials: vi.fn(),
   getRequisitionStatus: vi.fn(), getBoms: vi.fn(), deletePlan: vi.fn(), updatePlan: vi.fn(), updatePlanStatus: vi.fn(), getMaterial: vi.fn(), createRequisition: vi.fn(), createTask: vi.fn(), routeState: { route: null }, messageError: vi.fn()
 }))
 vi.mock('@/api', () => ({
-  productionApi: { createProductionPlan: createPlan, getProductionPlans: getPlans, getProductionPlan: getPlan, getPlanMaterials, calculateMaterialsByBom: calculateMaterials, deleteProductionPlan: deletePlan, updateProductionPlan: updatePlan, updateProductionPlanStatus: updatePlanStatus, createProductionTask: createTask },
+  productionApi: { createProductionPlan: createPlan, getProductionPlans: getPlans, getProductionPlan: getPlan, getPlanMaterials, getPlansMaterialSummary, calculateMaterialsByBom: calculateMaterials, deleteProductionPlan: deletePlan, updateProductionPlan: updatePlan, updateProductionPlanStatus: updatePlanStatus, createProductionTask: createTask },
   baseDataApi: { getMaterials: async () => ({ data: [] }), getMaterial },
   purchaseApi: { getProductionPlanRequisitionStatus: getRequisitionStatus, createRequisition }, systemApi: {}
 }))
@@ -62,6 +62,7 @@ beforeEach(() => {
   getPlans.mockReset()
   getPlan.mockReset().mockImplementation(id => Promise.resolve({ data: plan(id) }))
   getPlanMaterials.mockReset().mockResolvedValue({ data: [] })
+  getPlansMaterialSummary.mockReset().mockResolvedValue({ data: { summary: {}, plans: [], skippedPlans: [], materials: [] } })
   getRequisitionStatus.mockReset().mockResolvedValue({ data: {} })
   getBoms.mockReset().mockResolvedValue({ data: [] })
   deletePlan.mockReset().mockResolvedValue({ data: {} })
@@ -750,5 +751,56 @@ describe('production plan detail navigation', () => {
     expect(rows[0].text()).toContain('—')
     expect(rows[1].text()).toContain('充足')
     expect(rows[1].text()).not.toContain('sufficient')
+  })
+
+  test('summary one-click purchase defaults quantities to required total and submits edited quantities', async () => {
+    getPlansMaterialSummary.mockResolvedValue({
+      data: {
+        summary: {
+          selectedPlanCount: 2,
+          includedPlanCount: 2,
+          materialCount: 2,
+          shortageMaterialCount: 1,
+          totalRequiredQuantity: 180,
+          totalShortageQuantity: 50
+        },
+        plans: [
+          { id: 1, code: 'PP2612001', contractCode: 'HT-001' },
+          { id: 2, code: 'PP2612002', contractCode: 'HT-001' }
+        ],
+        skippedPlans: [],
+        materials: [
+          { id: 101, code: 'M-101', name: '接线端子', specification: '2P', unit: '个', requiredQuantity: 120, stockQuantity: 70, availableQuantity: 70, shortageQuantity: 50, planBreakdown: [] },
+          { id: 102, code: 'M-102', name: '标签', specification: '标准', unit: '张', requiredQuantity: 60, stockQuantity: 100, availableQuantity: 100, shortageQuantity: 0, planBreakdown: [] }
+        ]
+      }
+    })
+    await openDetailPage([plan(1), plan(2)])
+    await wrapper.vm.openMultiPlanMaterialSummary([{ id: 1 }, { id: 2 }])
+    await flushPromises()
+
+    expect(wrapper.text()).not.toContain('库存状态')
+    expect(wrapper.text()).toContain('一键采购申请')
+
+    // 一键采购申请优先带出缺料行，且默认申请数量为「合计」(120)，而不是缺料(50)
+    wrapper.vm.openBatchSummaryPurchaseDialog()
+    await flushPromises()
+    expect(wrapper.vm.summaryPurchaseDialogVisible).toBe(true)
+    expect(wrapper.vm.summaryPurchaseForm.contractCode).toBe('HT-001')
+    expect(wrapper.vm.summaryPurchaseForm.items).toHaveLength(1)
+    expect(wrapper.vm.summaryPurchaseForm.items[0].quantity).toBe(120)
+
+    // 用户手工调整数量后提交
+    wrapper.vm.summaryPurchaseForm.items[0].quantity = 150
+    await wrapper.vm.confirmSummaryPurchaseRequest()
+    await flushPromises()
+
+    expect(createRequisition).toHaveBeenCalledWith(expect.objectContaining({
+      contractCode: 'HT-001',
+      materials: [expect.objectContaining({ materialId: 101, materialCode: 'M-101', quantity: 150 })]
+    }))
+    expect(wrapper.vm.summaryPurchaseDialogVisible).toBe(false)
+    expect(wrapper.vm.summaryRequestedMaterials[101]).toBe('REQ-42')
+    expect(messageError).not.toHaveBeenCalled()
   })
 })
