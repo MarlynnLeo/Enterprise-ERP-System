@@ -59,16 +59,41 @@ export const fetchReleaseVersion = async ({ fetchImpl, cacheBust = Date.now(), t
   }
 }
 
+const isFullscreenActive = ({ documentRef, windowRef, shouldDeferReload }) => {
+  if (
+    documentRef?.fullscreenElement ||
+    documentRef?.webkitFullscreenElement ||
+    documentRef?.mozFullScreenElement ||
+    documentRef?.msFullscreenElement
+  ) {
+    return true
+  }
+  try {
+    if (typeof windowRef?.matchMedia === 'function' && windowRef.matchMedia('(display-mode: fullscreen)').matches) {
+      return true
+    }
+  } catch {
+    // Ignore unsupported media query environments in headless runners.
+  }
+  try {
+    return Boolean(shouldDeferReload?.())
+  } catch {
+    return false
+  }
+}
+
 export const setupReleaseRecovery = ({
   buildId = currentBuildId,
   checkIntervalMs = DEFAULT_CHECK_INTERVAL_MS,
   windowRef = typeof window === 'undefined' ? null : window,
   documentRef = typeof document === 'undefined' ? null : document,
-  fetchImpl = typeof fetch === 'undefined' ? null : fetch
+  fetchImpl = typeof fetch === 'undefined' ? null : fetch,
+  shouldDeferReload = () => false
 } = {}) => {
   if (!windowRef || !documentRef || !fetchImpl || buildId === 'development') return () => {}
 
   let pendingCheck = null
+  let pendingReleaseReload = false
   let disposed = false
 
   let storage = null
@@ -83,18 +108,42 @@ export const setupReleaseRecovery = ({
     reload: () => windowRef.location.reload()
   })
 
+  const tryReloadForNewRelease = () => {
+    if (disposed || documentRef.visibilityState === 'hidden') return false
+    // 看板处于全屏态时延迟版本重载，避免后台探测把 DOM 全屏弹回小窗口。
+    if (isFullscreenActive({ documentRef, windowRef, shouldDeferReload })) {
+      pendingReleaseReload = true
+      return false
+    }
+    pendingReleaseReload = false
+    return reloadLatest()
+  }
+
   const checkVersion = () => {
     if (disposed || documentRef.visibilityState === 'hidden') return Promise.resolve()
+    if (pendingReleaseReload && !isFullscreenActive({ documentRef, windowRef, shouldDeferReload })) {
+      pendingReleaseReload = false
+      reloadLatest()
+      return Promise.resolve()
+    }
     if (pendingCheck) return pendingCheck
     pendingCheck = fetchReleaseVersion({ fetchImpl })
       .then((latestBuildId) => {
-        if (!disposed && latestBuildId && latestBuildId !== buildId) reloadLatest()
+        if (!disposed && latestBuildId && latestBuildId !== buildId) {
+          tryReloadForNewRelease()
+        }
       })
       .catch(() => {
         // A transient network failure must not interrupt normal ERP usage.
       })
       .finally(() => { pendingCheck = null })
     return pendingCheck
+  }
+
+  const handleFullscreenChange = () => {
+    if (!pendingReleaseReload) return
+    if (isFullscreenActive({ documentRef, windowRef, shouldDeferReload })) return
+    tryReloadForNewRelease()
   }
 
   const handlePreloadError = (event) => {
@@ -116,6 +165,7 @@ export const setupReleaseRecovery = ({
   windowRef.addEventListener('unhandledrejection', handleUnhandledRejection)
   windowRef.addEventListener('focus', checkVersion)
   documentRef.addEventListener('visibilitychange', handleVisibilityChange)
+  documentRef.addEventListener('fullscreenchange', handleFullscreenChange)
 
   const timer = windowRef.setInterval(checkVersion, checkIntervalMs)
   // An already-focused tab loading cached HTML otherwise kept old code for
@@ -128,6 +178,7 @@ export const setupReleaseRecovery = ({
     windowRef.removeEventListener('unhandledrejection', handleUnhandledRejection)
     windowRef.removeEventListener('focus', checkVersion)
     documentRef.removeEventListener('visibilitychange', handleVisibilityChange)
+    documentRef.removeEventListener('fullscreenchange', handleFullscreenChange)
     windowRef.clearInterval(timer)
   }
 }

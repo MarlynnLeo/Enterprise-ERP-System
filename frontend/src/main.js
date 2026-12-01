@@ -43,13 +43,16 @@ import permissionDirective from './directives/permission'
 import { setupErrorReporter } from '@/utils/errorReporter'
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import { setupReleaseRecovery } from '@/utils/releaseRecovery'
+import { isOverviewFullscreen } from '@/composables/useOverviewFullscreen'
 import { installNavigationErrorHandler } from '@/utils/navigationError'
 import { startOperationColumnAutoWidth } from '@/plugins/operationColumnAutoWidth'
 import { journalTableFitPlugin } from '@/plugins/journalTableFit'
 import { tableAutoSortPlugin } from '@/plugins/tableAutoSort'
 import { startTableSelectionGuard } from '@/utils/tableRowView'
 
-setupReleaseRecovery()
+setupReleaseRecovery({
+  shouldDeferReload: () => isOverviewFullscreen.value
+})
 
 // 兼容历史页面仍直接把 Error / response.data.message 传给 Element Plus 的写法。
 // 统一在 UI 出口再次解析，避免错误码、英文异常和内部 ID 绕过 Axios 拦截器展示给用户。

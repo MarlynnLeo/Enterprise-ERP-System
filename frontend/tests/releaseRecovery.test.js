@@ -103,8 +103,98 @@ describe('release recovery', () => {
     expect(fetchImpl).toHaveBeenCalledOnce()
     expect(reload).toHaveBeenCalledOnce()
     expect(documentListeners.has('visibilitychange')).toBe(true)
+    expect(documentListeners.has('fullscreenchange')).toBe(true)
 
     cleanup()
     expect(windowRef.clearInterval).toHaveBeenCalledWith(7)
+  })
+
+  test('defers background release reload while document fullscreen is active and reloads on exit', async () => {
+    const windowListeners = new Map()
+    const documentListeners = new Map()
+    const values = new Map()
+    const reload = vi.fn()
+    const fetchImpl = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ buildId: 'release-new' })
+    })
+    const windowRef = {
+      sessionStorage: {
+        getItem: (key) => values.get(key) || null,
+        setItem: (key, value) => values.set(key, value)
+      },
+      location: { reload },
+      addEventListener: (type, handler) => windowListeners.set(type, handler),
+      removeEventListener: vi.fn(),
+      setInterval: vi.fn(() => 9),
+      clearInterval: vi.fn()
+    }
+    const documentRef = {
+      visibilityState: 'visible',
+      fullscreenElement: document.documentElement,
+      addEventListener: (type, handler) => documentListeners.set(type, handler),
+      removeEventListener: vi.fn()
+    }
+
+    const cleanup = setupReleaseRecovery({
+      buildId: 'release-old',
+      windowRef,
+      documentRef,
+      fetchImpl
+    })
+
+    await windowListeners.get('focus')()
+    expect(reload).not.toHaveBeenCalled()
+
+    documentRef.fullscreenElement = null
+    documentListeners.get('fullscreenchange')()
+    expect(reload).toHaveBeenCalledOnce()
+
+    cleanup()
+  })
+
+  test('defers background release reload while overview board fullscreen callback returns true', async () => {
+    const windowListeners = new Map()
+    const values = new Map()
+    const reload = vi.fn()
+    let boardFullscreen = true
+    const fetchImpl = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ buildId: 'release-new' })
+    })
+    const windowRef = {
+      sessionStorage: {
+        getItem: (key) => values.get(key) || null,
+        setItem: (key, value) => values.set(key, value)
+      },
+      location: { reload },
+      addEventListener: (type, handler) => windowListeners.set(type, handler),
+      removeEventListener: vi.fn(),
+      setInterval: vi.fn(() => 11),
+      clearInterval: vi.fn()
+    }
+    const documentRef = {
+      visibilityState: 'visible',
+      fullscreenElement: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn()
+    }
+
+    const cleanup = setupReleaseRecovery({
+      buildId: 'release-old',
+      windowRef,
+      documentRef,
+      fetchImpl,
+      shouldDeferReload: () => boardFullscreen
+    })
+
+    await windowListeners.get('focus')()
+    expect(reload).not.toHaveBeenCalled()
+
+    boardFullscreen = false
+    await windowListeners.get('focus')()
+    expect(reload).toHaveBeenCalledOnce()
+
+    cleanup()
   })
 })
