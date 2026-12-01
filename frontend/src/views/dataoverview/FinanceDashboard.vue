@@ -181,6 +181,7 @@ import { financeApi } from '@/api';
 // 权限计算属性
 import { ArrowDown, ArrowUp, InfoFilled } from '@element-plus/icons-vue';
 import { useDashboard, useCharts } from '@/composables/useDashboard';
+import { useDashboardRealtimeSync } from '@/composables/useDashboardRealtimeSync';
 import {
   handleDashboardError,
   formatCurrency,
@@ -203,12 +204,11 @@ const timeRange = ref('12');
 const chartType = ref('pie');
 // 使用仪表盘组合式函数
 const { loading, statistics, lastUpdated, loadData } = useDashboard('finance', loadFinanceData, {
-  autoRefresh: true,
+  autoRefresh: false,
   immediate: false,
-  refreshInterval: 5 * 60 * 1000, // 5分钟
 });
 // 使用图表管理组合式函数
-const { initChart, initAllCharts } = useCharts(chartRefs);
+const { chartInstances, initChart, initAllCharts, updateChart } = useCharts(chartRefs);
 // 银行账户数据
 const bankAccounts = ref([]);
 const financialMetrics = ref([]);
@@ -530,16 +530,70 @@ async function initIncomeCategoryChart({ isCurrent }) {
   return instance;
 }
 
+const silentRefreshDashboard = async () => {
+  activeMonthCashFlowPromise = null;
+  try {
+    await loadData(false, { silentError: true });
+  } catch {
+    // 后台静默同步失败时保留上次展示数据
+  }
+  if (chartInstances.incomeExpense) {
+    const months =
+      timeRange.value === 'year' ? new Date().getMonth() + 1 : parseInt(timeRange.value) || 12;
+    const { labels, incomeData, expenseData } = await getMonthlyTrendData(months);
+    const currentDatasets = chartInstances.incomeExpense.data?.datasets || [];
+    if (currentDatasets.length >= 2) {
+      updateChart(
+        'incomeExpense',
+        {
+          labels,
+          datasets: [
+            { ...currentDatasets[0], data: incomeData },
+            { ...currentDatasets[1], data: expenseData },
+          ],
+        },
+        'none'
+      );
+    }
+  } else {
+    void initChart('incomeExpense', initIncomeExpenseChart);
+  }
+
+  if (chartInstances.incomeCategory) {
+    try {
+      const response = await fetchCurrentMonthCashFlow();
+      const data = response.data || response;
+      const byType = data.byType || [];
+      const labels = byType.length > 0 ? byType.map((item) => item.transactionType || '未分类') : ['暂无数据'];
+      const categoryData = byType.length > 0
+        ? byType.map((item) => Math.abs(Math.round(parseFloat(item.totalAmount || 0))))
+        : [];
+      const currentDatasets = chartInstances.incomeCategory.data?.datasets || [];
+      if (currentDatasets.length >= 1) {
+        updateChart(
+          'incomeCategory',
+          {
+            labels,
+            datasets: [{ ...currentDatasets[0], data: categoryData }],
+          },
+          'none'
+        );
+      }
+    } catch {
+      // 忽略背景静默刷新单次图表拉取错误
+    }
+  } else {
+    void initChart('incomeCategory', initIncomeCategoryChart);
+  }
+};
+
 usePageRequestScope({
   onResume: () => {
-    activeMonthCashFlowPromise = null;
-    void loadData(false).catch(() => {});
-    void initAllCharts({
-      incomeExpense: initIncomeExpenseChart,
-      incomeCategory: initIncomeCategoryChart,
-    });
+    void silentRefreshDashboard();
   },
 });
+
+useDashboardRealtimeSync('finance', silentRefreshDashboard);
 
 // 生命周期钩子
 onMounted(async () => {

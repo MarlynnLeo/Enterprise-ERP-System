@@ -42,6 +42,7 @@ export function usePaginatedFetching(apiFunction, options = {}) {
   const fetchData = async (customParams = {}, showLoading = true, requestOptions = {}) => {
     const current = pageRequests.start('list');
     if (!current()) return null;
+    const silent = Boolean(requestOptions?.silent);
     if (requestOptions === true || requestOptions?.force) clearAllRequestCaches();
     const query = {
       ...params.value,
@@ -66,12 +67,12 @@ export function usePaginatedFetching(apiFunction, options = {}) {
       pagination.total = Array.isArray(result) ? result.length : parsed.total;
       statistics.value = parsed.statistics;
       lastUpdated.value = new Date();
-      if (successMessage) ElMessage.success(successMessage);
+      if (successMessage && !silent) ElMessage.success(successMessage);
       return result;
     } catch (failure) {
       if (current()) {
         error.value = failure;
-        ElMessage.error(errorText(failure, errorMessage));
+        if (!silent) ElMessage.error(errorText(failure, errorMessage));
       }
       return null;
     } finally {

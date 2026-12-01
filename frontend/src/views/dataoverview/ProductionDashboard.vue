@@ -163,6 +163,7 @@ import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { handleTableRowView } from '@/utils/tableRowView'
 import { ref, computed, onMounted, onBeforeUnmount, watch, toRefs } from 'vue';
 import { usePageRequestScope } from '@/composables/usePageRequestScope';
+import { useDashboardRealtimeSync } from '@/composables/useDashboardRealtimeSync';
 import { debounce } from 'lodash-es';
 import { usePaginatedFetching } from '@/composables/useDataFetching';
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination';
@@ -201,9 +202,8 @@ const {
   lastUpdated,
   loadData
 } = useDashboard('production', loadProductionData, {
-  autoRefresh: true,
-  immediate: false,
-  refreshInterval: 5 * 60 * 1000 // 5分钟
+  autoRefresh: false,
+  immediate: false
 });
 // 使用图表管理组合式函数
 const {
@@ -230,7 +230,8 @@ const productionTasks = computed(() => taskRows.value.map(item => ({
   startDate: item.startDate || item.plannedStartTime || item.createdAt,
   manager: item.manager || '-'
 })));
-const fetchProductionTasks = () => fetchTaskPage();
+const fetchProductionTasks = ({ silent = false } = {}) =>
+  fetchTaskPage({}, !silent, { silent });
 const searchTasks = debounce(() => {
   currentPage.value = 1;
   fetchProductionTasks();
@@ -248,11 +249,11 @@ function getStatusType(status) {
 }
 const getStatusText = getProductionStatusText;
 // 加载生产数据
-async function loadProductionData() {
+async function loadProductionData({ silent = false } = {}) {
   const [dashboardResponse, completionResponse] = await Promise.all([
     productionApi.getDashboardStatistics(),
     productionApi.getProcessCompletionRates(),
-    fetchProductionTasks()
+    fetchProductionTasks({ silent })
   ]);
   const data = dashboardResponse.data || {};
   const completion = completionResponse.data;
@@ -401,12 +402,24 @@ onBeforeUnmount(() => {
   productionTrendChart = null;
 });
 
+const silentRefreshDashboard = async () => {
+  try {
+    await loadData(false, { silentError: true });
+  } catch {
+    // 后台静默同步失败时保留上次展示数据
+  }
+  if (!disposed && productionTrendChart) {
+    await loadAndUpdateProductionTrends();
+  }
+};
+
 usePageRequestScope({
-  onResume: async () => {
-    await loadData(false);
-    if (!disposed && productionTrendChart) await loadAndUpdateProductionTrends();
+  onResume: () => {
+    void silentRefreshDashboard();
   }
 });
+
+useDashboardRealtimeSync('production', silentRefreshDashboard);
 
 onMounted(async () => {
   try {

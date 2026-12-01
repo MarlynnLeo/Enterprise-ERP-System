@@ -18,6 +18,8 @@ let socketSessionGeneration = null
 const connectionStates = new Set()
 /** @type {Set<Function>} 未读数刷新回调（多组件共享，避免重复绑定 notification:new） */
 const unreadCountCallbacks = new Set()
+/** @type {Set<Function>} 数据概览实时变更回调（多看板共享，避免重复绑定 dataoverview:updated） */
+const dataOverviewUpdateCallbacks = new Set()
 const isDev = import.meta.env.DEV
 
 /**
@@ -104,6 +106,16 @@ function getOrCreateSocket() {
   client.on('notification:new', data => {
     if (isCurrentSession() && authStore.isAuthenticated) handleNotification(data)
   })
+  client.on('dataoverview:updated', data => {
+    if (!isCurrentSession() || !authStore.isAuthenticated) return
+    dataOverviewUpdateCallbacks.forEach(cb => {
+      try {
+        cb(data)
+      } catch {
+        // Ignore single listener failure so other subscribers keep running.
+      }
+    })
+  })
   client.on('auth:revoked', () => {
     // A late event from a previous login must not clear the new principal.
     if (!isCurrentSession()) return
@@ -157,23 +169,28 @@ function handleNotification(data) {
  */
 export function useSocket(options = {}) {
   const connected = ref(false)
-  const { onUnreadCountChange } = options
+  const { onUnreadCountChange, onDataOverviewUpdate } = options
 
   let socket = null
   let registeredCallback = null
+  let registeredOverviewCallback = null
 
   /**
    * 连接 Socket.IO 服务器
    */
   function connect() {
-    if (socket && socket === socketInstance && socketSessionGeneration === useAuthStore().getSessionGeneration()) return
-    socket = getOrCreateSocket()
-    connectionStates.add(connected)
-
     if (!registeredCallback && typeof onUnreadCountChange === 'function') {
       registeredCallback = () => onUnreadCountChange()
       unreadCountCallbacks.add(registeredCallback)
     }
+    if (!registeredOverviewCallback && typeof onDataOverviewUpdate === 'function') {
+      registeredOverviewCallback = (payload) => onDataOverviewUpdate(payload)
+      dataOverviewUpdateCallbacks.add(registeredOverviewCallback)
+    }
+
+    if (socket && socket === socketInstance && socketSessionGeneration === useAuthStore().getSessionGeneration()) return
+    socket = getOrCreateSocket()
+    connectionStates.add(connected)
 
     if (socket.connected) {
       connected.value = true
@@ -187,15 +204,19 @@ export function useSocket(options = {}) {
    * 断开连接
    */
   function disconnect() {
+    if (registeredCallback) {
+      unreadCountCallbacks.delete(registeredCallback)
+      registeredCallback = null
+    }
+    if (registeredOverviewCallback) {
+      dataOverviewUpdateCallbacks.delete(registeredOverviewCallback)
+      registeredOverviewCallback = null
+    }
     if (!socket) return
     const releasedSocket = socket
     socket = null
     connected.value = false
     connectionStates.delete(connected)
-    if (registeredCallback) {
-      unreadCountCallbacks.delete(registeredCallback)
-      registeredCallback = null
-    }
 
     // Also close a connecting/retrying manager, so an unmounted account
     // cannot establish a late connection and continue receiving notifications.

@@ -518,7 +518,9 @@ app.use('/api/public', publicRoutes);
 
 // ✅ 挂载全域操作黑匣子拦截器 (拦截带副作用的POST/PUT/DELETE)
 const auditLogInterceptor = require('./middleware/auditLogInterceptor');
+const dashboardRealtimeNotifier = require('./middleware/dashboardRealtimeNotifier');
 app.use('/api/*', auditLogInterceptor);
+app.use('/api/*', dashboardRealtimeNotifier);
 
 // 注册各个模块的路由（登录接口限流已在上方配置）
 // app.use('/api/auth/login', loginLimiter); // 已移除，改用 authLimiter// 注册业务路由
@@ -594,6 +596,11 @@ app.stopBackgroundJobs = () => {
     DLQService.stopRetryWorker();
   } catch (error) {
     logger.warn('Failed to stop DLQ retry worker:', error.message);
+  }
+  try {
+    dashboardRealtimeNotifier.clearPending();
+  } catch (error) {
+    logger.warn('Failed to clear dashboard realtime notifier:', error.message);
   }
   try {
     const ScheduledTaskService = require('./services/business/ScheduledTaskService');

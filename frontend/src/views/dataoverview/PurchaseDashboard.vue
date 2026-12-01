@@ -13,7 +13,7 @@
         <span v-if="lastUpdated" class="last-updated">
           最后更新: {{ new Date(lastUpdated).toLocaleTimeString() }}
         </span>
-        <el-button :loading="loading" @click="loadData">刷新</el-button>
+        <el-button :loading="loading" @click="() => loadData()">刷新</el-button>
       </template>
     </PageHeader>
     <el-alert v-if="loadError" :title="loadError" type="error" show-icon :closable="false" class="mb-md" />
@@ -179,6 +179,7 @@
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { usePageRequestScope } from '@/composables/usePageRequestScope'
+import { useDashboardRealtimeSync } from '@/composables/useDashboardRealtimeSync'
 import { useRouter } from 'vue-router'
 import { Search } from '@element-plus/icons-vue'
 import Chart from '@/utils/chartCore'
@@ -196,7 +197,8 @@ import {
 import {
   chartColors,
   createLineChartConfig,
-  createPieChartConfig
+  createPieChartConfig,
+  updateChartData
 } from '@/utils/chartConfig'
 
 const router = useRouter()
@@ -319,13 +321,8 @@ function destroyCharts() {
 }
 
 // 渲染月度采购趋势图
-function renderPurchaseTrendChart() {
+function renderPurchaseTrendChart({ silent = false } = {}) {
   if (!purchaseTrend.value) return
-  purchaseTrendInstance?.destroy()
-  purchaseTrendInstance = null
-
-  const ctx = purchaseTrend.value.getContext('2d')
-  if (!ctx) return
 
   let trendList = Array.isArray(rawTrend.value) ? rawTrend.value : []
   const monthsCount = Number(timeRange.value) || 6
@@ -353,6 +350,35 @@ function renderPurchaseTrendChart() {
     orderData = [0]
   }
 
+  const datasets = [
+    {
+      label: '采购申请',
+      data: reqData,
+      borderColor: () => chartColors.primary[0],
+      backgroundColor: () => chartColors.primary[4],
+      tension: 0.4,
+      fill: false
+    },
+    {
+      label: '采购订单',
+      data: orderData,
+      borderColor: () => chartColors.success[0],
+      backgroundColor: () => chartColors.success[4],
+      tension: 0.4,
+      fill: false
+    }
+  ]
+
+  if (silent && updateChartData(purchaseTrendInstance, labels, datasets)) {
+    return
+  }
+
+  purchaseTrendInstance?.destroy()
+  purchaseTrendInstance = null
+
+  const ctx = purchaseTrend.value.getContext('2d')
+  if (!ctx) return
+
   const config = createLineChartConfig({
     yAxisTitle: '单据数量',
     tooltipFormatter: context => `${context.dataset.label}: ${formatQuantity(context.raw)} 单`
@@ -362,37 +388,16 @@ function renderPurchaseTrendChart() {
     type: 'line',
     data: {
       labels,
-      datasets: [
-        {
-          label: '采购申请',
-          data: reqData,
-          borderColor: () => chartColors.primary[0],
-          backgroundColor: () => chartColors.primary[4],
-          tension: 0.4,
-          fill: false
-        },
-        {
-          label: '采购订单',
-          data: orderData,
-          borderColor: () => chartColors.success[0],
-          backgroundColor: () => chartColors.success[4],
-          tension: 0.4,
-          fill: false
-        }
-      ]
+      datasets
     },
     options: config
   })
 }
 
 // 渲染采购类别分布图
-function renderCategoryChart() {
+let categoryUseOrderCount = null
+function renderCategoryChart({ silent = false } = {}) {
   if (!categoryDistribution.value) return
-  categoryInstance?.destroy()
-  categoryInstance = null
-
-  const ctx = categoryDistribution.value.getContext('2d')
-  if (!ctx) return
 
   const catList = Array.isArray(rawCategories.value) ? rawCategories.value : []
   const labels = catList.length > 0 ? catList.map(item => item.categoryName || item.name || '未分类') : ['暂无数据']
@@ -407,6 +412,29 @@ function renderCategoryChart() {
       : toNumber(item.totalAmount ?? item.amount ?? item.value)))
     : [0]
 
+  const datasets = [
+    {
+      data,
+      backgroundColor: () => chartColors.gradient,
+      borderWidth: 0
+    }
+  ]
+
+  if (
+    silent &&
+    categoryUseOrderCount === useOrderCount &&
+    updateChartData(categoryInstance, labels, datasets)
+  ) {
+    return
+  }
+  categoryUseOrderCount = useOrderCount
+
+  categoryInstance?.destroy()
+  categoryInstance = null
+
+  const ctx = categoryDistribution.value.getContext('2d')
+  if (!ctx) return
+
   const config = createPieChartConfig({
     tooltipFormatter: context => (useOrderCount
       ? `${context.label}: ${formatQuantity(context.raw)} 单`
@@ -417,13 +445,7 @@ function renderCategoryChart() {
     type: 'doughnut',
     data: {
       labels,
-      datasets: [
-        {
-          data,
-          backgroundColor: () => chartColors.gradient,
-          borderWidth: 0
-        }
-      ]
+      datasets
     },
     options: {
       ...config,
@@ -433,17 +455,19 @@ function renderCategoryChart() {
 }
 
 // 渲染所有图表
-async function renderCharts() {
+async function renderCharts({ silent = false } = {}) {
   await nextTick()
-  renderPurchaseTrendChart()
-  renderCategoryChart()
+  renderPurchaseTrendChart({ silent })
+  renderCategoryChart({ silent })
 }
 
 // 加载采购概览与订单数据
-async function loadData() {
+async function loadData({ silent = false } = {}) {
   const version = ++loadVersion
-  loading.value = true
-  loadError.value = ''
+  if (!silent) {
+    loading.value = true
+    loadError.value = ''
+  }
   try {
     const [statsRes, ordersRes] = await Promise.allSettled([
       purchaseApi.getDashboardStatistics({ months: Number(timeRange.value) }),
@@ -482,25 +506,32 @@ async function loadData() {
     const failures = []
     if (statsRes.status === 'rejected') failures.push('采购统计加载失败')
     if (ordersRes.status === 'rejected') failures.push('采购订单加载失败')
-    loadError.value = failures.length ? `${failures.join('；')}，请点击刷新重试。` : ''
-    if (!failures.length) lastUpdated.value = new Date()
-    await renderCharts()
+    if (!failures.length) {
+      loadError.value = ''
+      lastUpdated.value = new Date()
+    } else if (!silent) {
+      loadError.value = `${failures.join('；')}，请点击刷新重试。`
+    }
+    await renderCharts({ silent })
   } catch (error) {
     if (version !== loadVersion) return
-    console.error('加载采购概览数据失败:', error)
-    loadError.value = '采购概览加载失败，请点击刷新重试。'
+    if (!silent) {
+      console.error('加载采购概览数据失败:', error)
+      loadError.value = '采购概览加载失败，请点击刷新重试。'
+    }
   } finally {
-    if (version === loadVersion) loading.value = false
+    if (version === loadVersion && !silent) loading.value = false
   }
 }
 
 // 监听时间范围切换
 watch(timeRange, () => {
-  loadData()
+  void loadData()
 })
 watch(search, () => { currentPage.value = 1 })
 
-usePageRequestScope({ onResume: () => { void loadData() } })
+usePageRequestScope({ onResume: () => { void loadData({ silent: true }) } })
+useDashboardRealtimeSync('purchase', () => loadData({ silent: true }))
 
 onMounted(async () => {
   await loadData()

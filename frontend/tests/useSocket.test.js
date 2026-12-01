@@ -211,4 +211,19 @@ describe('shared notification socket lifecycle', () => {
     expect(externalClick).toBeUndefined()
     expect(navigation.push).not.toHaveBeenCalled()
   })
+
+  test('dispatches dataoverview:updated only to active session listeners', () => {
+    const onOverview = vi.fn()
+    const consumerInstance = consumer({ onDataOverviewUpdate: onOverview })
+    consumerInstance.connection.connect()
+    clients[0].emit('connect')
+
+    clients[0].emit('dataoverview:updated', { domains: ['inventory'], timestamp: 123 })
+    expect(onOverview).toHaveBeenCalledTimes(1)
+    expect(onOverview).toHaveBeenCalledWith({ domains: ['inventory'], timestamp: 123 })
+
+    consumerInstance.wrapper.unmount()
+    clients[0]?.emit?.('dataoverview:updated', { domains: ['inventory'], timestamp: 456 })
+    expect(onOverview).toHaveBeenCalledTimes(1)
+  })
 })

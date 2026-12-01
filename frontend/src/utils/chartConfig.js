@@ -437,3 +437,27 @@ export function applyTheme(config, theme = 'light') {
 
   return themedConfig;
 }
+
+/**
+ * 静默原地更新已有 Chart.js 实例数据，避免销毁重建画布造成视觉闪烁。
+ * @returns {boolean} 是否完成原地更新；结构变化或测试替身不支持时返回 false。
+ */
+export function updateChartData(instance, labels, datasets = []) {
+  if (!instance || typeof instance.update !== 'function' || !instance.data) {
+    return false;
+  }
+  const existingDatasets = Array.isArray(instance.data.datasets) ? instance.data.datasets : [];
+  if (existingDatasets.length !== datasets.length) {
+    return false;
+  }
+  instance.data.labels = labels;
+  datasets.forEach((nextDataset, index) => {
+    const target = existingDatasets[index];
+    target.data = nextDataset.data;
+    if (nextDataset.label !== undefined) target.label = nextDataset.label;
+    if (nextDataset.backgroundColor !== undefined) target.backgroundColor = nextDataset.backgroundColor;
+    if (nextDataset.borderColor !== undefined) target.borderColor = nextDataset.borderColor;
+  });
+  instance.update('none');
+  return true;
+}

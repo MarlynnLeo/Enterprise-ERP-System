@@ -42,15 +42,17 @@ export function useDashboard(dashboardType, dataLoader, options = {}) {
   /**
    * 加载数据
    */
-  const loadData = async (showLoading = true) => {
+  const loadData = async (showLoading = true, requestOptions = {}) => {
     if (disposed) return null;
     const request = ++requestId;
     const isCurrent = () => !disposed && request === requestId;
+    const silent = Boolean(requestOptions?.silent ?? !showLoading);
+    const silentError = Boolean(requestOptions?.silentError);
     loading.value = showLoading;
     error.value = null;
 
     try {
-      const data = await retryApiCall(() => isCurrent() ? dataLoader({ isCurrent }) : null, retryCount);
+      const data = await retryApiCall(() => isCurrent() ? dataLoader({ isCurrent, silent }) : null, retryCount);
       if (!isCurrent()) return null;
 
       // 更新统计数据
@@ -62,7 +64,7 @@ export function useDashboard(dashboardType, dataLoader, options = {}) {
       if (!isCurrent()) return null;
       error.value = err;
       // A failed refresh must not replace the last successful snapshot with zeros.
-      handleDashboardError(err, dashboardType, statistics, showErrorMessage);
+      handleDashboardError(err, dashboardType, statistics, showErrorMessage && !silentError);
       throw err;
     } finally {
       if (isCurrent()) loading.value = false;
@@ -291,7 +293,7 @@ export function useCharts(chartRefs = {}) {
    * @param {string} chartName - 图表名称
    * @param {Object} newData - 新数据
    */
-  const updateChart = (chartName, newData) => {
+  const updateChart = (chartName, newData, updateMode = 'active') => {
     const chart = chartInstances[chartName];
     if (!chart) return;
 
@@ -309,7 +311,7 @@ export function useCharts(chartRefs = {}) {
       }
 
       // 重新渲染
-      chart.update('active');
+      chart.update(updateMode);
     } catch (error) {
       console.error(`更新图表 ${chartName} 失败:`, error);
     }

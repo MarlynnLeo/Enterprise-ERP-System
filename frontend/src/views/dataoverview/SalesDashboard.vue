@@ -13,7 +13,7 @@
         <span v-if="lastUpdated" class="last-updated">
           最后更新: {{ new Date(lastUpdated).toLocaleTimeString() }}
         </span>
-        <el-button :loading="loading" @click="loadData">刷新</el-button>
+        <el-button :loading="loading" @click="() => loadData()">刷新</el-button>
       </template>
     </PageHeader>
     <el-alert v-if="loadError" :title="loadError" type="error" show-icon :closable="false" class="mb-md" />
@@ -172,6 +172,7 @@
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { usePageRequestScope } from '@/composables/usePageRequestScope'
+import { useDashboardRealtimeSync } from '@/composables/useDashboardRealtimeSync'
 import { useRouter } from 'vue-router'
 import { Search } from '@element-plus/icons-vue'
 import Chart from '@/utils/chartCore'
@@ -189,7 +190,8 @@ import {
 import {
   chartColors,
   createBarChartConfig,
-  createLineChartConfig
+  createLineChartConfig,
+  updateChartData
 } from '@/utils/chartConfig'
 
 const router = useRouter()
@@ -326,13 +328,9 @@ function destroyCharts() {
 }
 
 // 渲染销售趋势折线图
-function renderSalesTrendChart() {
+let renderedTrendAmountMode = null
+function renderSalesTrendChart({ silent = false } = {}) {
   if (!salesTrend.value) return
-  salesTrendInstance?.destroy()
-  salesTrendInstance = null
-
-  const ctx = salesTrend.value.getContext('2d')
-  if (!ctx) return
 
   const trendData = Array.isArray(rawTrend.value) ? rawTrend.value : []
   let labels = []
@@ -354,6 +352,32 @@ function renderSalesTrendChart() {
   }
 
   const isAmount = salesTrendType.value === 'amount'
+  const datasets = [
+    {
+      label: isAmount ? '销售金额' : '订单数量',
+      data: salesData,
+      borderColor: () => chartColors.primary[0],
+      backgroundColor: () => chartColors.primary[4],
+      tension: 0.4,
+      fill: true
+    }
+  ]
+
+  if (
+    silent &&
+    renderedTrendAmountMode === isAmount &&
+    updateChartData(salesTrendInstance, labels, datasets)
+  ) {
+    return
+  }
+  renderedTrendAmountMode = isAmount
+
+  salesTrendInstance?.destroy()
+  salesTrendInstance = null
+
+  const ctx = salesTrend.value.getContext('2d')
+  if (!ctx) return
+
   const config = createLineChartConfig({
     yAxisTitle: isAmount ? '销售金额(元)' : '订单数量',
     tooltipFormatter: context => {
@@ -368,29 +392,16 @@ function renderSalesTrendChart() {
     type: 'line',
     data: {
       labels,
-      datasets: [
-        {
-          label: isAmount ? '销售金额' : '订单数量',
-          data: salesData,
-          borderColor: () => chartColors.primary[0],
-          backgroundColor: () => chartColors.primary[4],
-          tension: 0.4,
-          fill: true
-        }
-      ]
+      datasets
     },
     options: config
   })
 }
 
 // 渲染客户销售排名柱状图
-function renderCustomerRankChart() {
+let renderedCustomerCountMode = null
+function renderCustomerRankChart({ silent = false } = {}) {
   if (!customerRank.value) return
-  customerRankInstance?.destroy()
-  customerRankInstance = null
-
-  const ctx = customerRank.value.getContext('2d')
-  if (!ctx) return
 
   const customers = topCustomers.value
   const labels = customers.length > 0 ? customers.map(c => c.name || '未知客户') : ['暂无数据']
@@ -399,6 +410,31 @@ function renderCustomerRankChart() {
   const data = customers.length > 0
     ? customers.map(c => (useOrderCount ? toNumber(c.orderCount ?? c.order_count) : toNumber(c.sales)))
     : [0]
+
+  const datasets = [
+    {
+      label: useOrderCount ? '订单数量' : '销售金额',
+      data,
+      backgroundColor: () => chartColors.primary[0],
+      borderColor: () => chartColors.primary[1],
+      borderWidth: 1
+    }
+  ]
+
+  if (
+    silent &&
+    renderedCustomerCountMode === useOrderCount &&
+    updateChartData(customerRankInstance, labels, datasets)
+  ) {
+    return
+  }
+  renderedCustomerCountMode = useOrderCount
+
+  customerRankInstance?.destroy()
+  customerRankInstance = null
+
+  const ctx = customerRank.value.getContext('2d')
+  if (!ctx) return
 
   const config = createBarChartConfig({
     yAxisTitle: useOrderCount ? '订单数量' : '销售金额(元)',
@@ -411,32 +447,26 @@ function renderCustomerRankChart() {
     type: 'bar',
     data: {
       labels,
-      datasets: [
-        {
-          label: useOrderCount ? '订单数量' : '销售金额',
-          data,
-          backgroundColor: () => chartColors.primary[0],
-          borderColor: () => chartColors.primary[1],
-          borderWidth: 1
-        }
-      ]
+      datasets
     },
     options: config
   })
 }
 
 // 渲染所有图表
-async function renderCharts() {
+async function renderCharts({ silent = false } = {}) {
   await nextTick()
-  renderSalesTrendChart()
-  renderCustomerRankChart()
+  renderSalesTrendChart({ silent })
+  renderCustomerRankChart({ silent })
 }
 
 // 加载数据
-async function loadData() {
+async function loadData({ silent = false } = {}) {
   const version = ++loadVersion
-  loading.value = true
-  loadError.value = ''
+  if (!silent) {
+    loading.value = true
+    loadError.value = ''
+  }
   try {
     const [statsRes, trendRes, ordersRes] = await Promise.allSettled([
       salesApi.getSalesStatistics(),
@@ -481,16 +511,22 @@ async function loadData() {
     if (statsRes.status === 'rejected') failures.push('销售统计加载失败')
     if (trendRes.status === 'rejected') failures.push('销售趋势加载失败')
     if (ordersRes.status === 'rejected') failures.push('销售订单加载失败')
-    loadError.value = failures.length ? `${failures.join('；')}，请刷新重试，已显示的数据可能为上次结果。` : ''
-    if (!failures.length) lastUpdated.value = new Date()
-    currentPage.value = 1
-    await renderCharts()
+    if (!failures.length) {
+      loadError.value = ''
+      lastUpdated.value = new Date()
+    } else if (!silent) {
+      loadError.value = `${failures.join('；')}，请刷新重试，已显示的数据可能为上次结果。`
+    }
+    if (!silent) currentPage.value = 1
+    await renderCharts({ silent })
   } catch (error) {
     if (version !== loadVersion) return
-    console.error('加载销售数据失败:', error)
-    loadError.value = '销售概览加载失败，请刷新重试。'
+    if (!silent) {
+      console.error('加载销售数据失败:', error)
+      loadError.value = '销售概览加载失败，请刷新重试。'
+    }
   } finally {
-    if (version === loadVersion) loading.value = false
+    if (version === loadVersion && !silent) loading.value = false
   }
 }
 
@@ -499,7 +535,8 @@ watch(salesTrendType, () => {
   renderSalesTrendChart()
 })
 
-usePageRequestScope({ onResume: () => { void loadData() } })
+usePageRequestScope({ onResume: () => { void loadData({ silent: true }) } })
+useDashboardRealtimeSync('sales', () => loadData({ silent: true }))
 
 onMounted(async () => {
   await loadData()

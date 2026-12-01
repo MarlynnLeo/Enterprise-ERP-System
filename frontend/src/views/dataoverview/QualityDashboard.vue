@@ -13,7 +13,7 @@
         <span v-if="lastUpdated" class="last-updated">
           最后更新: {{ new Date(lastUpdated).toLocaleTimeString() }}
         </span>
-        <el-button :loading="refreshing" @click="loadData">刷新</el-button>
+        <el-button :loading="refreshing" @click="() => loadData()">刷新</el-button>
       </template>
     </PageHeader>
 
@@ -181,13 +181,19 @@ import { formatDate } from '@/utils/helpers/dateUtils';
 
 import { computed, ref, nextTick, onMounted, onBeforeUnmount, reactive, watch } from 'vue';
 import { usePageRequestScope } from '@/composables/usePageRequestScope';
+import { useDashboardRealtimeSync } from '@/composables/useDashboardRealtimeSync';
 import { useRouter } from 'vue-router';
 import Chart from '@/utils/chartCore';
 import { ElMessage } from 'element-plus/es/components/message/index';
 import { Search } from '@element-plus/icons-vue';
 import { qualityApi } from '@/api';
 import { usePaginatedFetching } from '@/composables/useDataFetching';
-import { createLineChartConfig, createPieChartConfig, chartColors } from '@/utils/chartConfig';
+import {
+  createLineChartConfig,
+  createPieChartConfig,
+  chartColors,
+  updateChartData,
+} from '@/utils/chartConfig';
 import { getCssTokenValue } from '@/utils/designTokens';
 
 // 权限计算属性
@@ -293,35 +299,38 @@ const refreshing = computed(
   () => statisticsLoading.value || passRateLoading.value || defectTypeLoading.value || loading.value
 );
 
-async function loadData() {
-  await Promise.all([
-    loadStatistics(),
-    loadDefectItems(),
-    initPassRateChart(),
-    initDefectTypeChart(),
+async function loadData({ silent = false } = {}) {
+  const results = await Promise.allSettled([
+    loadStatistics({ silent }),
+    loadDefectItems({}, !silent, { silent }),
+    initPassRateChart({ silent }),
+    initDefectTypeChart({ silent }),
   ]);
-  if (!disposed) {
+  const allSucceeded = results.every((result) => result.status === 'fulfilled' && result.value !== false);
+  if (!disposed && allSucceeded) {
     lastUpdated.value = new Date();
   }
 }
 
 usePageRequestScope({
   onResume: () => {
-    void loadData();
+    void loadData({ silent: true });
   },
 });
+
+useDashboardRealtimeSync('quality', () => loadData({ silent: true }));
 
 onMounted(() => {
   void loadData();
 });
 
 // 各区域独立加载，避免一个请求失败清空其他区域的数据。
-async function loadStatistics() {
-  statisticsLoading.value = true;
+async function loadStatistics({ silent = false } = {}) {
+  if (!silent) statisticsLoading.value = true;
   try {
     // 拦截器解包业务响应后仍保留 AxiosResponse，业务数据在 response.data。
     const { data } = await qualityApi.getQualityStatistics();
-    if (disposed) return;
+    if (disposed) return false;
 
     if (data) {
       // 更新统计数据
@@ -342,25 +351,31 @@ async function loadStatistics() {
         types: data.defects?.types || 0,
       };
     }
+    return true;
   } catch (error) {
-    if (disposed) return;
-    console.error('获取质量统计数据失败:', error);
-    ElMessage.error('获取质量统计数据失败，请稍后重试');
+    if (disposed) return false;
+    if (!silent) {
+      console.error('获取质量统计数据失败:', error);
+      ElMessage.error('获取质量统计数据失败，请稍后重试');
+    }
+    return false;
   } finally {
-    if (!disposed) statisticsLoading.value = false;
+    if (!disposed && !silent) statisticsLoading.value = false;
   }
 }
 
 // 初始化合格率趋势图表
-async function initPassRateChart() {
+async function initPassRateChart({ silent = false } = {}) {
   const request = ++passRateRequest;
   const isCurrent = () => !disposed && request === passRateRequest;
-  passRateLoading.value = true;
-  passRateMessage.value = '';
+  if (!silent) {
+    passRateLoading.value = true;
+    passRateMessage.value = '';
+  }
   try {
     const monthCount = Number(timeRange.value) || 12;
     const { data } = await qualityApi.getQualityTrends({ months: monthCount });
-    if (!isCurrent()) return;
+    if (!isCurrent()) return false;
 
     const now = new Date();
     const monthEntries = Array.from({ length: monthCount }, (_, index) => {
@@ -386,14 +401,37 @@ async function initPassRateChart() {
     const processData = seriesFor('process');
     const finalData = seriesFor('final');
 
+    if (!hasTrendData) {
+      passRateChartInstance?.destroy();
+      passRateChartInstance = null;
+      passRateMessage.value = '所选时段暂无检验数据';
+      return true;
+    }
+    passRateMessage.value = '';
+    await nextTick();
+    if (!isCurrent() || !passRateChart.value) return false;
+
+    const passRateSeries = [
+      { label: '来料检验', data: incomingData, palette: 'primary' },
+      { label: '过程检验', data: processData, palette: 'success' },
+      { label: '成品检验', data: finalData, palette: 'warning' },
+    ];
+    const labels = monthEntries.map((item) => item.label);
+    const datasets = passRateSeries.map(({ label, data: seriesData, palette }) => ({
+      label,
+      data: seriesData,
+      borderColor: () => chartColors[palette][0],
+      backgroundColor: () => chartColors[palette][4],
+      tension: 0.4,
+      fill: true,
+    }));
+
+    if (silent && updateChartData(passRateChartInstance, labels, datasets)) {
+      return true;
+    }
+
     passRateChartInstance?.destroy();
     passRateChartInstance = null;
-    if (!hasTrendData) {
-      passRateMessage.value = '所选时段暂无检验数据';
-      return;
-    }
-    await nextTick();
-    if (!isCurrent() || !passRateChart.value) return;
 
     const config = createLineChartConfig({
       yAxisFormatter: (value) => (value <= 100 ? `${value}%` : ''),
@@ -404,55 +442,49 @@ async function initPassRateChart() {
     config.scales.y.max = 110;
     config.scales.y.ticks.stepSize = 20;
 
-    const passRateSeries = [
-      { label: '来料检验', data: incomingData, palette: 'primary' },
-      { label: '过程检验', data: processData, palette: 'success' },
-      { label: '成品检验', data: finalData, palette: 'warning' },
-    ];
-
     passRateChartInstance = new Chart(passRateChart.value.getContext('2d'), {
       type: 'line',
       data: {
-        labels: monthEntries.map((item) => item.label),
-        datasets: passRateSeries.map(({ label, data: seriesData, palette }) => ({
-          label,
-          data: seriesData,
-          borderColor: () => chartColors[palette][0],
-          backgroundColor: () => chartColors[palette][4],
-          tension: 0.4,
-          fill: true,
-        })),
+        labels,
+        datasets,
       },
       options: config,
     });
+    return true;
   } catch (error) {
-    if (!isCurrent()) return;
-    passRateChartInstance?.destroy();
-    passRateChartInstance = null;
-    console.error('初始化合格率趋势图表失败:', error);
-    passRateMessage.value = '合格率趋势加载失败，请稍后重试';
-    ElMessage.error(passRateMessage.value);
+    if (!isCurrent()) return false;
+    if (!silent) {
+      passRateChartInstance?.destroy();
+      passRateChartInstance = null;
+      console.error('初始化合格率趋势图表失败:', error);
+      passRateMessage.value = '合格率趋势加载失败，请稍后重试';
+      ElMessage.error(passRateMessage.value);
+    }
+    return false;
   } finally {
-    if (isCurrent()) passRateLoading.value = false;
+    if (isCurrent() && !silent) passRateLoading.value = false;
   }
 }
 
 // 初始化不良原因分类图表
-async function initDefectTypeChart() {
-  defectTypeLoading.value = true;
-  defectTypeMessage.value = '';
+async function initDefectTypeChart({ silent = false } = {}) {
+  if (!silent) {
+    defectTypeLoading.value = true;
+    defectTypeMessage.value = '';
+  }
   try {
     const { data } = await qualityApi.getQualityTrends({ months: 6 });
-    if (disposed) return;
+    if (disposed) return false;
     const defectTypes = data?.defectTypes || [];
-    defectTypeChartInstance?.destroy();
-    defectTypeChartInstance = null;
     if (defectTypes.length === 0) {
+      defectTypeChartInstance?.destroy();
+      defectTypeChartInstance = null;
       defectTypeMessage.value = '近6个月暂无不良原因记录';
-      return;
+      return true;
     }
+    defectTypeMessage.value = '';
     await nextTick();
-    if (disposed || !defectTypeChart.value) return;
+    if (disposed || !defectTypeChart.value) return false;
 
     // 颜色配置重置为新版科幻组合
     const backgroundColors = () => [
@@ -463,6 +495,21 @@ async function initDefectTypeChart() {
       chartColors.danger[0],
       chartColors.info[0],
     ];
+
+    const labels = defectTypes.map((item) => item.defectType || '未知');
+    const datasets = [
+      {
+        data: defectTypes.map((item) => Number(item.count) || 0),
+        backgroundColor: backgroundColors,
+      },
+    ];
+
+    if (silent && updateChartData(defectTypeChartInstance, labels, datasets)) {
+      return true;
+    }
+
+    defectTypeChartInstance?.destroy();
+    defectTypeChartInstance = null;
 
     const config = createPieChartConfig({
       tooltipFormatter: function (context) {
@@ -477,11 +524,10 @@ async function initDefectTypeChart() {
     defectTypeChartInstance = new Chart(defectTypeChart.value.getContext('2d'), {
       type: 'pie',
       data: {
-        labels: defectTypes.map((item) => item.defectType || '未知'),
+        labels,
         datasets: [
           {
-            data: defectTypes.map((item) => Number(item.count) || 0),
-            backgroundColor: backgroundColors,
+            ...datasets[0],
             borderWidth: config.elements?.arc?.borderWidth || 2,
             borderColor: config.elements?.arc?.borderColor || getCssTokenValue('surface'),
           },
@@ -489,15 +535,19 @@ async function initDefectTypeChart() {
       },
       options: config,
     });
+    return true;
   } catch (error) {
-    if (disposed) return;
-    defectTypeChartInstance?.destroy();
-    defectTypeChartInstance = null;
-    console.error('初始化不良原因分类图表失败:', error);
-    defectTypeMessage.value = '不良原因分类加载失败，请稍后重试';
-    ElMessage.error(defectTypeMessage.value);
+    if (disposed) return false;
+    if (!silent) {
+      defectTypeChartInstance?.destroy();
+      defectTypeChartInstance = null;
+      console.error('初始化不良原因分类图表失败:', error);
+      defectTypeMessage.value = '不良原因分类加载失败，请稍后重试';
+      ElMessage.error(defectTypeMessage.value);
+    }
+    return false;
   } finally {
-    if (!disposed) defectTypeLoading.value = false;
+    if (!disposed && !silent) defectTypeLoading.value = false;
   }
 }
 

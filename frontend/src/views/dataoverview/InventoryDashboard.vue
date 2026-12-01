@@ -13,7 +13,7 @@
         <span v-if="lastUpdated" class="last-updated">
           最后更新: {{ new Date(lastUpdated).toLocaleTimeString() }}
         </span>
-        <el-button :loading="loading" @click="loadData">刷新</el-button>
+        <el-button :loading="loading" @click="() => loadData()">刷新</el-button>
       </template>
     </PageHeader>
     <el-alert v-if="loadError" :title="loadError" type="error" :closable="false" show-icon class="mb-md" />
@@ -157,6 +157,7 @@
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { usePageRequestScope } from '@/composables/usePageRequestScope'
+import { useDashboardRealtimeSync } from '@/composables/useDashboardRealtimeSync'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import Chart from '@/utils/chartCore'
@@ -167,7 +168,8 @@ import { handleTableRowView } from '@/utils/tableRowView'
 import {
   chartColors,
   createLineChartConfig,
-  createPieChartConfig
+  createPieChartConfig,
+  updateChartData
 } from '@/utils/chartConfig'
 import { alphaColor } from '@/utils/designTokens'
 
@@ -302,49 +304,52 @@ const destroyCharts = () => {
   categoryInstance = null
 }
 
-const renderCharts = async () => {
+const renderCharts = async ({ silent = false } = {}) => {
   await nextTick()
-  destroyCharts()
+
+  const trendLabels = monthlyTrend.value.map(item => item.label)
+  const trendDatasets = [
+    {
+      label: '入库',
+      data: monthlyTrend.value.map(item => item.inbound),
+      borderColor: () => chartColors.success[0],
+      backgroundColor: () => chartColors.success[4],
+      tension: 0.4,
+      fill: true
+    },
+    {
+      label: '出库',
+      data: monthlyTrend.value.map(item => item.outbound),
+      borderColor: () => chartColors.warning[0],
+      backgroundColor: () => chartColors.warning[4],
+      tension: 0.4,
+      fill: true
+    }
+  ]
 
   if (inventoryTrendChart.value) {
-    const config = createLineChartConfig({
-      tooltipFormatter: context => {
-        return `${context.dataset.label}: ${formatQuantity(context.raw)}`
-      },
-      fill: true
-    })
+    const updatedInPlace = silent && updateChartData(inventoryTrendInstance, trendLabels, trendDatasets)
+    if (!updatedInPlace) {
+      inventoryTrendInstance?.destroy()
+      const config = createLineChartConfig({
+        tooltipFormatter: context => {
+          return `${context.dataset.label}: ${formatQuantity(context.raw)}`
+        },
+        fill: true
+      })
 
-    inventoryTrendInstance = new Chart(inventoryTrendChart.value.getContext('2d'), {
-      type: 'line',
-      data: {
-        labels: monthlyTrend.value.map(item => item.label),
-        datasets: [
-          {
-            label: '入库',
-            data: monthlyTrend.value.map(item => item.inbound),
-            borderColor: () => chartColors.success[0],
-            backgroundColor: () => chartColors.success[4],
-            tension: 0.4,
-            fill: true
-          },
-          {
-            label: '出库',
-            data: monthlyTrend.value.map(item => item.outbound),
-            borderColor: () => chartColors.warning[0],
-            backgroundColor: () => chartColors.warning[4],
-            tension: 0.4,
-            fill: true
-          }
-        ]
-      },
-      options: config
-    })
+      inventoryTrendInstance = new Chart(inventoryTrendChart.value.getContext('2d'), {
+        type: 'line',
+        data: {
+          labels: trendLabels,
+          datasets: trendDatasets
+        },
+        options: config
+      })
+    }
   }
 
   if (categoryChart.value) {
-    const config = createPieChartConfig({
-      tooltipFormatter: context => `${context.label}: ${formatQuantity(context.raw)}`
-    })
     const hasCategoryData = categoryDistribution.value.length > 0
     const labels = hasCategoryData
       ? categoryDistribution.value.map(item => item.label)
@@ -355,48 +360,62 @@ const renderCharts = async () => {
     const bgColors = () => hasCategoryData
       ? chartColors.gradient
       : [alphaColor('textPrimary', 0.08)]
-
-    categoryInstance = new Chart(categoryChart.value.getContext('2d'), {
-      type: 'doughnut',
-      data: {
-        labels,
-        datasets: [
-          {
-            data,
-            backgroundColor: bgColors
-          }
-        ]
-      },
-      options: {
-        ...config,
-        cutout: '62%'
+    const categoryDatasets = [
+      {
+        data,
+        backgroundColor: bgColors
       }
-    })
+    ]
+
+    const updatedInPlace = silent && updateChartData(categoryInstance, labels, categoryDatasets)
+    if (!updatedInPlace) {
+      categoryInstance?.destroy()
+      const config = createPieChartConfig({
+        tooltipFormatter: context => `${context.label}: ${formatQuantity(context.raw)}`
+      })
+      categoryInstance = new Chart(categoryChart.value.getContext('2d'), {
+        type: 'doughnut',
+        data: {
+          labels,
+          datasets: categoryDatasets
+        },
+        options: {
+          ...config,
+          cutout: '62%'
+        }
+      })
+    }
   }
 }
 
-const loadData = async () => {
+const loadData = async ({ silent = false } = {}) => {
   const version = ++loadVersion
-  loading.value = true
-  loadError.value = ''
+  if (!silent) {
+    loading.value = true
+    loadError.value = ''
+  }
   try {
     const response = await inventoryApi.getDashboardSummary()
     if (version !== loadVersion) return
     dashboardData.value = parseDataObject(response, { enableLog: false }) || {}
+    loadError.value = ''
     lastUpdated.value = new Date()
-    await renderCharts()
+    await renderCharts({ silent })
   } catch (error) {
     if (version !== loadVersion) return
-    loadError.value = '库存概览加载失败，请刷新重试，当前显示的数据可能为上次结果。'
-    console.error('获取库存看板数据失败:', error)
-    ElMessage.error(getApiErrorMessage(error, '获取库存看板数据失败'))
+    if (!silent) {
+      loadError.value = '库存概览加载失败，请刷新重试，当前显示的数据可能为上次结果。'
+      console.error('获取库存看板数据失败:', error)
+      ElMessage.error(getApiErrorMessage(error, '获取库存看板数据失败'))
+    }
   } finally {
-    if (version === loadVersion) loading.value = false
+    if (version === loadVersion && !silent) loading.value = false
   }
 }
 
-usePageRequestScope({ onResume: () => { void loadData() } })
-onMounted(loadData)
+usePageRequestScope({ onResume: () => { void loadData({ silent: true }) } })
+useDashboardRealtimeSync('inventory', () => loadData({ silent: true }))
+onMounted(() => { void loadData() })
 onBeforeUnmount(() => { loadVersion += 1; destroyCharts() })
 </script>
 
