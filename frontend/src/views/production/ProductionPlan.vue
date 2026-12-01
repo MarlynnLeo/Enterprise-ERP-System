@@ -2750,7 +2750,7 @@ onBeforeUnmount(() => {
                 </span>
               </template>
             </el-table-column>
-            <el-table-column v-if="authStore.hasPermission('purchase:requisitions:create')" label="采购" width="108" align="center">
+            <el-table-column v-if="authStore.hasPermission('purchase:requisitions:create')" label="采购" width="84" align="center">
               <template #default="{ row }">
                 <el-button
                   :type="summaryRequestedMaterials[row.id] ? 'success' : 'primary'"
@@ -2758,7 +2758,7 @@ onBeforeUnmount(() => {
                   size="small"
                   @click="openSummaryPurchaseDialog([row])"
                 >
-                  {{ summaryRequestedMaterials[row.id] ? '已申请' : '采购申请' }}
+                  {{ summaryRequestedMaterials[row.id] ? '已申请' : '申请' }}
                 </el-button>
               </template>
             </el-table-column>
@@ -2838,7 +2838,7 @@ onBeforeUnmount(() => {
               </span>
             </template>
           </el-table-column>
-          <el-table-column label="申请数量" width="155" align="center">
+          <el-table-column label="申请数量" width="150" align="center">
             <template #default="{ row }">
               <el-input-number
                 v-model="row.quantity"
@@ -2846,9 +2846,8 @@ onBeforeUnmount(() => {
                 :max="99999999.99"
                 :precision="2"
                 :step="1"
-                controls-position="right"
                 size="small"
-                style="width: 132px"
+                style="width: 100%"
               />
             </template>
           </el-table-column>
