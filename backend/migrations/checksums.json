@@ -347,5 +347,6 @@
   "20261120000001_audit_closure_schema_fixes.js": "24ae36f1004d03fd18938c3a8a3fe452ceee895de01b791a5162cb108d23bcc2",
   "20261121000001_clean_audit_residual_data_and_roles.js": "f5623cd397c564cceda4a45fe31356b9dcff237555206ecc4ac333240b33f737",
   "20261122000001_add_erp_performance_indexes.js": "aec726bd244ed2b9e21d6920d78d2a3ede7f02cee525ef9d4db1968d5dad009d",
-  "20261124000001_create_user_ui_preferences.js": "927f273fbfd7047477e2c43631f4e13363bbf33a0a39fa5159b8c40c6421297c"
+  "20261124000001_create_user_ui_preferences.js": "927f273fbfd7047477e2c43631f4e13363bbf33a0a39fa5159b8c40c6421297c",
+  "20261201000001_grant_planner_full_production_permissions.js": "5ef0c17f55ab9ab643084c50038381bb093230e84705ba236989e766faff9b35"
 }

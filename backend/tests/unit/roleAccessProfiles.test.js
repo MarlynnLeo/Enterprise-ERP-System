@@ -218,10 +218,17 @@ describe('roleAccessProfiles', () => {
 
     const planner = getProfile('production_planner');
     expect(permissionAllowed('production:plans:create', planner)).toBe(true);
+    expect(permissionAllowed('production:plans:approve', planner)).toBe(true);
     expect(permissionAllowed('production:plans:pushdown', planner)).toBe(true);
     expect(permissionAllowed('production:tasks:update', planner)).toBe(true);
     expect(permissionAllowed('production:process:view', planner)).toBe(true);
     expect(permissionAllowed('production:reports:create', planner)).toBe(true);
+    expect(permissionAllowed('production:equipment:view', planner)).toBe(true);
+    expect(permissionAllowed('production:mrp:execute', planner)).toBe(true);
+    expect(permissionAllowed('production:shortage:view', planner)).toBe(true);
+    expect(permissionAllowed('production:gantt', planner)).toBe(true);
+    expect(permissionAllowed('production:assembly:execute', planner)).toBe(true);
+    expect(permissionAllowed('system:workflow:use', planner)).toBe(true);
     expect(menuAllowed({ path: '/production/plan', permission: 'production:plans' }, planner)).toBe(
       true
     );
@@ -234,14 +241,28 @@ describe('roleAccessProfiles', () => {
     expect(
       menuAllowed({ path: '/production/report', permission: 'production:reports' }, planner)
     ).toBe(true);
-    expect(permissionAllowed('production:equipment:view', planner)).toBe(false);
+    expect(menuAllowed({ path: '/production/mrp', permission: 'production:mrp' }, planner)).toBe(
+      true
+    );
+    expect(
+      menuAllowed({ path: '/production/shortage', permission: 'production:shortage' }, planner)
+    ).toBe(true);
     expect(permissionAllowed('finance:entries:view', planner)).toBe(false);
 
     const planning = getProfile('production_planning');
     expect(permissionAllowed('purchase:orders:create', planning)).toBe(true);
+    expect(permissionAllowed('purchase:orders:approve', planning)).toBe(false);
     expect(permissionAllowed('sales:orders:create', planning)).toBe(true);
+    expect(permissionAllowed('sales:orders:approve', planning)).toBe(false);
     expect(permissionAllowed('production:plans:create', planning)).toBe(true);
+    expect(permissionAllowed('production:plans:approve', planning)).toBe(true);
     expect(permissionAllowed('production:tasks:update', planning)).toBe(true);
+    expect(permissionAllowed('production:equipment:view', planning)).toBe(true);
+    expect(permissionAllowed('production:mrp:execute', planning)).toBe(true);
+    expect(permissionAllowed('production:shortage:view', planning)).toBe(true);
+    expect(permissionAllowed('production:gantt', planning)).toBe(true);
+    expect(permissionAllowed('production:assembly:execute', planning)).toBe(true);
+    expect(permissionAllowed('system:workflow:use', planning)).toBe(true);
     expect(permissionAllowed('purchase:price:view', planning)).toBe(true);
     expect(permissionAllowed('sales:price:view', planning)).toBe(true);
     expect(menuAllowed({ path: '/purchase/orders', permission: 'purchase:orders' }, planning)).toBe(
@@ -251,6 +272,9 @@ describe('roleAccessProfiles', () => {
     expect(
       menuAllowed({ path: '/production/plan', permission: 'production:plans' }, planning)
     ).toBe(true);
+    expect(menuAllowed({ path: '/production/mrp', permission: 'production:mrp' }, planning)).toBe(
+      true
+    );
     expect(permissionAllowed('finance:entries:view', planning)).toBe(false);
     expect(permissionAllowed('inventory:outbound:create', planning)).toBe(false);
   });

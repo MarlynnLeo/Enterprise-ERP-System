@@ -213,8 +213,14 @@ class RoleAccessService {
     return this.grantPermissionCodesWithKnex(knex, role.id, codes, 'profile');
   }
 
-  static async applyAllWithKnex(knex) {
-    const roles = await knex('roles').select('id', 'code', 'name', 'is_super_admin');
+  static async applyRolesWithKnex(knex, { roleCodes = null } = {}) {
+    const rolesQuery = knex('roles').select('id', 'code', 'name', 'is_super_admin');
+    if (Array.isArray(roleCodes) && roleCodes.length > 0) {
+      rolesQuery.whereIn('code', roleCodes);
+    }
+    const roles = await rolesQuery;
+    if (!roles.length) return [];
+
     const menus = await knex('menus').select(
       'id',
       'path',
@@ -280,6 +286,10 @@ class RoleAccessService {
       );
     }
     return summary;
+  }
+
+  static async applyAllWithKnex(knex) {
+    return this.applyRolesWithKnex(knex);
   }
 }
 
