@@ -382,6 +382,101 @@ const confirmPlanBatch = async () => {
     planAction.value = ''
   }
 }
+
+// 多计划物料需求与缺料汇总查看
+const planMaterialSummaryVisible = ref(false)
+const planMaterialSummaryLoading = ref(false)
+const planMaterialSummaryData = ref(null)
+const summaryOnlyShortage = ref(false)
+const summaryMaterialKeyword = ref('')
+const planMaterialSummarySession = useDialogLoadSession(
+  planMaterialSummaryVisible,
+  planMaterialSummaryLoading
+)
+
+const filteredSummaryMaterials = computed(() => {
+  const list = planMaterialSummaryData.value?.materials || []
+  const kw = summaryMaterialKeyword.value.trim().toLowerCase()
+  return list.filter((item) => {
+    if (summaryOnlyShortage.value && !(Number(item.shortageQuantity) > 0)) return false
+    if (!kw) return true
+    return [item.code, item.name, item.specification]
+      .some((val) => String(val || '').toLowerCase().includes(kw))
+  })
+})
+
+const filteredSummaryStats = computed(() => {
+  const list = filteredSummaryMaterials.value
+  return list.reduce(
+    (acc, item) => {
+      acc.required += Number(item.requiredQuantity) || 0
+      acc.shortage += Number(item.shortageQuantity) || 0
+      return acc
+    },
+    { required: 0, shortage: 0 }
+  )
+})
+
+const formatPlanBreakdown = (item) => {
+  const rows = item?.planBreakdown || []
+  if (!rows.length) return '-'
+  return rows
+    .map((entry) => `${entry.planCode || entry.planId} × ${formatQuantity(entry.requiredQuantity)}`)
+    .join('；')
+}
+
+const getSummaryTableTotals = ({ columns, data }) => {
+  const sums = []
+  columns.forEach((column, index) => {
+    if (index === 0) {
+      sums[index] = '合计'
+      return
+    }
+    if (column.property === 'requiredQuantity') {
+      const total = data.reduce((sum, row) => sum + (Number(row.requiredQuantity) || 0), 0)
+      sums[index] = formatQuantity(total)
+      return
+    }
+    if (column.property === 'shortageQuantity') {
+      const total = data.reduce((sum, row) => sum + (Number(row.shortageQuantity) || 0), 0)
+      sums[index] = formatQuantity(total)
+      return
+    }
+    sums[index] = ''
+  })
+  return sums
+}
+
+const openMultiPlanMaterialSummary = async (rows) => {
+  if (planDetailBusy.value || planBatchLoading.value || planMaterialSummaryLoading.value) return
+  if (!authStore.hasPermission('production:plans:view')) {
+    ElMessage.error('无权查看生产计划物料汇总')
+    return
+  }
+  const uniqueIds = [
+    ...new Set((rows || []).map((row) => Number(row?.id)).filter((id) => Number.isInteger(id) && id > 0))
+  ]
+  if (!uniqueIds.length) {
+    ElMessage.warning('请先勾选至少一条生产计划')
+    return
+  }
+  summaryOnlyShortage.value = false
+  summaryMaterialKeyword.value = ''
+  planMaterialSummaryData.value = null
+  const session = planMaterialSummarySession.begin()
+  if (!session) return
+  try {
+    const response = await productionApi.getPlansMaterialSummary(uniqueIds)
+    if (!session.isCurrent()) return
+    planMaterialSummaryData.value = parseDataObject(response, { enableLog: false })
+  } catch (error) {
+    if (!session.isCurrent()) return
+    ElMessage.error(`获取物料汇总失败：${getApiErrorMessage(error, '请稍后重试')}`)
+    planMaterialSummaryVisible.value = false
+  } finally {
+    session.finish()
+  }
+}
 const planStats = ref({
   total: 0,
   draft: 0,
@@ -1868,6 +1963,13 @@ onBeforeUnmount(() => {
           </template>
         <template #batch-actions="{ rows }">
           <el-button
+            v-permission="'production:plans:view'"
+            size="small"
+            type="primary"
+            :disabled="!rows.length"
+            @click="openMultiPlanMaterialSummary(rows)"
+          >物料汇总查看</el-button>
+          <el-button
             v-permission="'production:plans:delete'"
             size="small"
             type="danger"
@@ -2362,11 +2464,215 @@ onBeforeUnmount(() => {
         </span>
       </template>
         </AppDialog>
+    <AppDialog
+      v-model="planMaterialSummaryVisible"
+      title="多计划物料需求与缺料汇总"
+      mode="view"
+      content-width="wide"
+      :loading="planMaterialSummaryLoading"
+    >
+      <div :aria-busy="planMaterialSummaryLoading" class="summary-dialog-body">
+        <template v-if="planMaterialSummaryData">
+          <el-alert
+            v-if="planMaterialSummaryData.skippedPlans?.length"
+            type="info"
+            :closable="false"
+            class="mb-12"
+            :title="`已勾选 ${planMaterialSummaryData.summary?.selectedPlanCount || 0} 条计划，其中 ${planMaterialSummaryData.skippedPlans.length} 条（已完成/已取消）已自动跳过：${planMaterialSummaryData.skippedPlans.map(p => p.code || p.id).join('、')}`"
+          />
+          <div class="summary-kpi-grid">
+            <div class="summary-kpi-card">
+              <div class="summary-kpi-label">参与核算计划</div>
+              <div class="summary-kpi-value">{{ planMaterialSummaryData.summary?.includedPlanCount || 0 }} 条</div>
+            </div>
+            <div class="summary-kpi-card">
+              <div class="summary-kpi-label">物料种类 / 缺料种数</div>
+              <div class="summary-kpi-value">
+                {{ planMaterialSummaryData.summary?.materialCount || 0 }} 种
+                <span v-if="planMaterialSummaryData.summary?.shortageMaterialCount" class="text-danger summary-kpi-sub">
+                  (缺料 {{ planMaterialSummaryData.summary.shortageMaterialCount }} 种)
+                </span>
+              </div>
+            </div>
+            <div class="summary-kpi-card">
+              <div class="summary-kpi-label">物料需求合计</div>
+              <div class="summary-kpi-value text-primary">
+                {{ formatQuantity(planMaterialSummaryData.summary?.totalRequiredQuantity || 0) }}
+              </div>
+            </div>
+            <div class="summary-kpi-card">
+              <div class="summary-kpi-label">合计缺料</div>
+              <div
+                class="summary-kpi-value"
+                :class="(planMaterialSummaryData.summary?.totalShortageQuantity || 0) > 0 ? 'text-danger' : 'text-success'"
+              >
+                {{ formatQuantity(planMaterialSummaryData.summary?.totalShortageQuantity || 0) }}
+              </div>
+            </div>
+          </div>
+
+          <div v-if="planMaterialSummaryData.plans?.length" class="summary-plan-tags">
+            <span class="summary-plan-tags__label">已汇总计划：</span>
+            <el-tag
+              v-for="plan in planMaterialSummaryData.plans"
+              :key="plan.id"
+              size="small"
+              type="info"
+              class="mr-6 mb-4"
+            >
+              {{ plan.code }} · {{ plan.productName || plan.productCode }} × {{ formatQuantity(plan.quantity) }}
+            </el-tag>
+          </div>
+
+          <div class="summary-filter-bar">
+            <el-input
+              v-model="summaryMaterialKeyword"
+              placeholder="筛选物料编码 / 名称 / 规格"
+              clearable
+              size="small"
+              style="width: 240px"
+            />
+            <el-switch
+              v-model="summaryOnlyShortage"
+              active-text="仅看缺料物料"
+              size="small"
+            />
+            <span class="summary-filter-meta">
+              当前显示 {{ filteredSummaryMaterials.length }} 种物料 ·
+              需求合计 <strong>{{ formatQuantity(filteredSummaryStats.required) }}</strong> ·
+              缺料合计 <strong :class="filteredSummaryStats.shortage > 0 ? 'text-danger' : 'text-success'">{{ formatQuantity(filteredSummaryStats.shortage) }}</strong>
+            </span>
+          </div>
+
+          <el-table
+            :data="filteredSummaryMaterials"
+            border
+            class="w-full"
+            max-height="420"
+            show-summary
+            :summary-method="getSummaryTableTotals"
+          >
+            <el-table-column label="层级" width="65">
+              <template #default="{ row }">
+                <el-tag size="small" :type="getLevelTagType(row.level)" :class="getLevelTagClass(row.level)">
+                  L{{ row.level || 1 }}
+                </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column prop="code" label="物料编码" width="125" show-overflow-tooltip />
+            <el-table-column prop="name" label="物料名称" min-width="130" show-overflow-tooltip />
+            <el-table-column prop="specification" label="规格型号" min-width="150" show-overflow-tooltip>
+              <template #default="{ row }">{{ row.specification || '-' }}</template>
+            </el-table-column>
+            <el-table-column prop="unit" label="单位" width="60">
+              <template #default="{ row }">{{ row.unit || '-' }}</template>
+            </el-table-column>
+            <el-table-column prop="requiredQuantity" label="物料合计" width="100" align="right">
+              <template #default="{ row }">
+                <span class="font-weight-600">{{ formatQuantity(row.requiredQuantity) }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column prop="stockQuantity" label="当前库存" width="95" align="right">
+              <template #default="{ row }">{{ formatQuantity(row.stockQuantity) }}</template>
+            </el-table-column>
+            <el-table-column prop="availableQuantity" label="可用库存" width="95" align="right">
+              <template #default="{ row }">{{ formatQuantity(row.availableQuantity) }}</template>
+            </el-table-column>
+            <el-table-column prop="shortageQuantity" label="合计缺料" width="100" align="right">
+              <template #default="{ row }">
+                <span :class="Number(row.shortageQuantity) > 0 ? 'text-danger font-weight-600' : 'text-success'">
+                  {{ formatQuantity(row.shortageQuantity) }}
+                </span>
+              </template>
+            </el-table-column>
+            <el-table-column label="库存状态" width="82" align="center">
+              <template #default="{ row }">
+                <el-tag :type="row.shortageQuantity > 0 ? 'danger' : 'success'" size="small">
+                  {{ row.shortageQuantity > 0 ? '缺料' : '充足' }}
+                </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="涉及计划明细" min-width="200" show-overflow-tooltip>
+              <template #default="{ row }">{{ formatPlanBreakdown(row) }}</template>
+            </el-table-column>
+          </el-table>
+        </template>
+        <EmptyState v-else-if="!planMaterialSummaryLoading" description="暂无可汇总的物料需求" />
+      </div>
+      <template #footer>
+        <el-button @click="planMaterialSummaryVisible = false">关闭</el-button>
+      </template>
+    </AppDialog>
   </div>
 </template>
 <style scoped>
 .text-danger {
   color: var(--color-danger);
+}
+.text-success {
+  color: var(--color-success);
+}
+.summary-dialog-body {
+  min-height: 220px;
+}
+.summary-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.summary-kpi-card {
+  padding: 12px 14px;
+  border: 1px solid var(--el-border-color-light, #e4e7ed);
+  border-radius: 6px;
+  background: var(--el-fill-color-blank, #fff);
+}
+.summary-kpi-label {
+  font-size: 12px;
+  color: var(--color-text-secondary, #909399);
+  margin-bottom: 4px;
+}
+.summary-kpi-value {
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.summary-kpi-sub {
+  font-size: 12px;
+  font-weight: 500;
+  margin-left: 4px;
+}
+.summary-plan-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-bottom: 12px;
+}
+.summary-plan-tags__label {
+  font-size: 13px;
+  color: var(--color-text-secondary, #606266);
+  margin-right: 6px;
+}
+.summary-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+.summary-filter-meta {
+  margin-left: auto;
+  font-size: 13px;
+  color: var(--color-text-secondary, #606266);
+}
+.mb-12 {
+  margin-bottom: 12px;
+}
+.mr-6 {
+  margin-right: 6px;
+}
+.mb-4 {
+  margin-bottom: 4px;
 }
 .task-detail {
   padding: 20px;

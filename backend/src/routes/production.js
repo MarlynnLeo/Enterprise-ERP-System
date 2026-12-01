@@ -192,6 +192,11 @@ router.get(
   requirePermission('production:plans:view'),
   productionController.getProductionPlans
 );
+router.post(
+  '/plans/material-summary',
+  requirePermission('production:plans:view'),
+  productionController.getPlansMaterialSummary
+);
 router.get(
   '/plans/:id',
   requirePermission('production:plans:view'),

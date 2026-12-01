@@ -8,8 +8,9 @@
 const { pool } = require('../../config/db');
 const { logger } = require('../../utils/logger');
 const { roundQuantity } = require('../../utils/quantity');
+const Precision = require('../../utils/precision');
 const BomExplosionService = require('../BomExplosionService');
-const { PRODUCTION_STATUS_KEYS } = require('../../constants/systemConstants');
+const { PRODUCTION_STATUS_KEYS, getProductionStatusText } = require('../../constants/systemConstants');
 
 const MATERIAL_ALLOCATION_PLAN_STATUSES = Object.freeze([
   PRODUCTION_STATUS_KEYS.MATERIAL_ISSUED,
@@ -17,26 +18,17 @@ const MATERIAL_ALLOCATION_PLAN_STATUSES = Object.freeze([
   PRODUCTION_STATUS_KEYS.INSPECTION,
 ]);
 
-/**
- * 智能净需求 MRP 推演引擎 (Option 3: 动态库存抵扣式算法)
- * 完全解决父子组件的双重计算问题 (Double Counting)
- */
-async function calculateMaterialRequirementsWithStock(
-  productId,
-  bomId,
-  quantity,
-  planIdToExclude = null
-) {
-  // 1. 利用现有的粗展平获取涉及到的所有可能物料的字典，便于一次性查库存
-  const explosionResult = await BomExplosionService.explodeBom(productId, bomId, quantity, false);
-  if (!explosionResult || explosionResult.length === 0) {
-    return [];
-  }
+const SKIPPED_SUMMARY_PLAN_STATUSES = new Set([
+  PRODUCTION_STATUS_KEYS.CANCELLED,
+  PRODUCTION_STATUS_KEYS.COMPLETED,
+]);
 
-  const allMaterialIds = [...new Set(explosionResult.map((item) => item.material_id))];
-  const materialInfoMap = new Map();
-  const materialTraceMap = new Map();
-  for (const item of explosionResult) {
+function collectExplosionMetadata(
+  explosionResult = [],
+  materialInfoMap = new Map(),
+  materialTraceMap = new Map()
+) {
+  for (const item of explosionResult || []) {
     if (!materialInfoMap.has(item.material_id)) {
       materialInfoMap.set(item.material_id, {
         code: item.material_code,
@@ -65,8 +57,17 @@ async function calculateMaterialRequirementsWithStock(
     if (item.source_bom_id) trace.sourceBomIds.add(item.source_bom_id);
     trace.isLeaf = trace.isLeaf && item.is_leaf !== false;
   }
+  return { materialInfoMap, materialTraceMap };
+}
 
-  // 2. 批量查验全局真实可用库存字典
+async function loadMaterialStockSnapshot(materialIds = [], excludePlanIds = []) {
+  const uniqueIds = [...new Set((materialIds || []).map((id) => Number(id)).filter((id) => id > 0))];
+  const dynamicStockMap = new Map();
+  const originalStockMap = new Map();
+  if (!uniqueIds.length) {
+    return { dynamicStockMap, originalStockMap };
+  }
+
   const [planMaterialColumns] = await pool.query(
     `
     SELECT COLUMN_NAME
@@ -80,13 +81,23 @@ async function calculateMaterialRequirementsWithStock(
     ? 'COALESCE(ppm.issue_quantity, ppm.required_quantity, 0)'
     : 'COALESCE(ppm.required_quantity, 0)';
 
+  const excludeIds = [
+    ...new Set(
+      (Array.isArray(excludePlanIds) ? excludePlanIds : [excludePlanIds])
+        .map((id) => Number(id))
+        .filter((id) => Number.isInteger(id) && id > 0)
+    ),
+  ];
   let allocationExcludeClause = '';
   const queryParams = [MATERIAL_ALLOCATION_PLAN_STATUSES];
-  if (planIdToExclude) {
-    allocationExcludeClause = ` AND pp.id != ? `;
-    queryParams.push(planIdToExclude);
+  if (excludeIds.length === 1) {
+    allocationExcludeClause = ' AND pp.id != ? ';
+    queryParams.push(excludeIds[0]);
+  } else if (excludeIds.length > 1) {
+    allocationExcludeClause = ` AND pp.id NOT IN (${excludeIds.map(() => '?').join(',')}) `;
+    queryParams.push(...excludeIds);
   }
-  queryParams.push(allMaterialIds);
+  queryParams.push(uniqueIds);
 
   const [stockInfo] = await pool.query(
     `
@@ -105,7 +116,8 @@ async function calculateMaterialRequirementsWithStock(
       SELECT ppm.material_id, SUM(${allocationQuantityExpression}) as allocated_quantity
       FROM production_plan_materials ppm
       JOIN production_plans pp ON ppm.plan_id = pp.id
-      WHERE pp.status IN (?)
+      WHERE pp.deleted_at IS NULL
+        AND pp.status IN (?)
         ${allocationExcludeClause}
       GROUP BY ppm.material_id
     ) alloc ON m.id = alloc.material_id
@@ -114,18 +126,43 @@ async function calculateMaterialRequirementsWithStock(
     queryParams
   );
 
-  // 游标库存：推演过程边扣减边变化
-  const dynamicStockMap = new Map();
-  // 原始库存：保留展示给前端看
-  const originalStockMap = new Map();
-
   for (const row of stockInfo) {
-    dynamicStockMap.set(row.material_id, Number(row.available_quantity) || 0);
+    const stockQuantity = Number(row.stock_quantity) || 0;
+    const availableQuantity = Number(row.available_quantity) || 0;
+    dynamicStockMap.set(row.material_id, availableQuantity);
     originalStockMap.set(row.material_id, {
-      stockQuantity: Number(row.stock_quantity) || 0,
-      availableQuantity: Number(row.available_quantity) || 0,
+      stockQuantity,
+      availableQuantity,
     });
   }
+
+  return { dynamicStockMap, originalStockMap };
+}
+
+/**
+ * 智能净需求 MRP 推演引擎 (Option 3: 动态库存抵扣式算法)
+ * 完全解决父子组件的双重计算问题 (Double Counting)
+ */
+async function calculateMaterialRequirementsWithStock(
+  productId,
+  bomId,
+  quantity,
+  planIdToExclude = null
+) {
+  // 1. 利用现有的粗展平获取涉及到的所有可能物料的字典，便于一次性查库存
+  const explosionResult = await BomExplosionService.explodeBom(productId, bomId, quantity, false);
+  if (!explosionResult || explosionResult.length === 0) {
+    return [];
+  }
+
+  const allMaterialIds = [...new Set(explosionResult.map((item) => item.material_id))];
+  const { materialInfoMap, materialTraceMap } = collectExplosionMetadata(explosionResult);
+
+  // 2. 批量查验全局真实可用库存字典
+  const { dynamicStockMap, originalStockMap } = await loadMaterialStockSnapshot(
+    allMaterialIds,
+    planIdToExclude ? [planIdToExclude] : []
+  );
 
   // 3. 调用企业级单一事实来源（BomExplosionService 高级净推演能力）
   const netReqMap = new Map();
@@ -313,8 +350,304 @@ async function calculateAndInsertMaterials(
   }
 }
 
+/**
+ * 多生产计划联合汇总物料需求与缺料核算（共享同一库存游标，避免重复扣减与漏算叠加缺料）
+ */
+async function summarizePlansMaterialRequirements(planIds = []) {
+  const orderedUniqueIds = [
+    ...new Set((planIds || []).map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0)),
+  ];
+  if (!orderedUniqueIds.length) {
+    return {
+      plans: [],
+      skippedPlans: [],
+      materials: [],
+      summary: {
+        selectedPlanCount: 0,
+        includedPlanCount: 0,
+        skippedPlanCount: 0,
+        materialCount: 0,
+        shortageMaterialCount: 0,
+        sufficientMaterialCount: 0,
+        totalRequiredQuantity: 0,
+        totalAvailableQuantity: 0,
+        totalAllocatedQuantity: 0,
+        totalShortageQuantity: 0,
+      },
+    };
+  }
+
+  const [planRows] = await pool.query(
+    `SELECT pp.id, pp.code, pp.name, pp.status, pp.quantity, pp.product_id, pp.bom_id,
+            pp.contract_code, pp.start_date, pp.end_date,
+            m.code AS product_code, m.name AS product_name, m.specs AS specification,
+            u.name AS unit
+     FROM production_plans pp
+     LEFT JOIN materials m ON pp.product_id = m.id
+     LEFT JOIN units u ON m.unit_id = u.id
+     WHERE pp.id IN (${orderedUniqueIds.map(() => '?').join(',')})
+       AND pp.deleted_at IS NULL
+     ORDER BY pp.start_date IS NULL ASC, pp.start_date ASC, pp.id ASC`,
+    orderedUniqueIds
+  );
+
+  const includedPlans = [];
+  const skippedPlans = [];
+  for (const plan of planRows) {
+    if (SKIPPED_SUMMARY_PLAN_STATUSES.has(plan.status)) {
+      skippedPlans.push({
+        id: plan.id,
+        code: plan.code,
+        name: plan.name,
+        status: plan.status,
+        productName: plan.product_name || '',
+        reason: `${getProductionStatusText(plan.status)}计划不参与备料汇总`,
+      });
+      continue;
+    }
+    includedPlans.push(plan);
+  }
+
+  const materialInfoMap = new Map();
+  const materialTraceMap = new Map();
+  const planSources = [];
+  const allCandidateMaterialIds = new Set();
+
+  for (const plan of includedPlans) {
+    let bomId = plan.bom_id || null;
+    if (!bomId && plan.product_id) {
+      try {
+        const resolved = await resolveBomForProduct(plan.product_id, null, pool);
+        bomId = resolved.bomId;
+      } catch {
+        bomId = null;
+      }
+    }
+
+    if (bomId && plan.product_id && Number(plan.quantity) > 0) {
+      const explosionResult = await BomExplosionService.explodeBom(
+        plan.product_id,
+        bomId,
+        Number(plan.quantity),
+        false
+      );
+      if (explosionResult && explosionResult.length > 0) {
+        collectExplosionMetadata(explosionResult, materialInfoMap, materialTraceMap);
+        for (const item of explosionResult) {
+          allCandidateMaterialIds.add(item.material_id);
+        }
+        planSources.push({ plan, mode: 'bom', bomId });
+        continue;
+      }
+    }
+
+    const [storedMaterials] = await pool.query(
+      `SELECT ppm.material_id, ppm.level, ppm.required_quantity,
+              m.code AS material_code, m.name AS material_name,
+              m.specs AS material_specs, u.name AS unit_name
+       FROM production_plan_materials ppm
+       JOIN materials m ON ppm.material_id = m.id
+       LEFT JOIN units u ON m.unit_id = u.id
+       WHERE ppm.plan_id = ?
+       ORDER BY ppm.level ASC, m.code ASC`,
+      [plan.id]
+    );
+    for (const row of storedMaterials) {
+      allCandidateMaterialIds.add(row.material_id);
+      if (!materialInfoMap.has(row.material_id)) {
+        materialInfoMap.set(row.material_id, {
+          code: row.material_code,
+          name: row.material_name,
+          specification: row.material_specs || '',
+          specs: row.material_specs || '',
+          unit: row.unit_name || '',
+        });
+      }
+      if (!materialTraceMap.has(row.material_id)) {
+        materialTraceMap.set(row.material_id, {
+          minLevel: Number(row.level) || 1,
+          paths: [row.material_code].filter(Boolean),
+          parentMaterialIds: new Set(),
+          sourceBomIds: new Set(),
+          isLeaf: true,
+        });
+      }
+    }
+    planSources.push({ plan, mode: 'stored', storedMaterials });
+  }
+
+  const includedPlanIds = includedPlans.map((p) => p.id);
+  const { dynamicStockMap, originalStockMap } = await loadMaterialStockSnapshot(
+    [...allCandidateMaterialIds],
+    includedPlanIds
+  );
+
+  const aggregated = new Map();
+  const mergePlanMaterial = (plan, matId, req) => {
+    const reqQty = roundQuantity(Number(req.requiredQuantity) || 0);
+    if (reqQty <= 0) return;
+
+    const issueQty = roundQuantity(Number(req.issueQuantity) || 0);
+    const shortageQty = roundQuantity(Number(req.shortageQuantity) || 0);
+    const grossQty = roundQuantity(Number(req.grossRequiredQuantity) || reqQty);
+
+    if (!aggregated.has(matId)) {
+      aggregated.set(matId, {
+        materialId: matId,
+        requiredQuantity: 0,
+        issueQuantity: 0,
+        shortageQuantity: 0,
+        grossRequiredQuantity: 0,
+        minLevel: Number(req.level) || 1,
+        planBreakdown: [],
+      });
+    }
+    const entry = aggregated.get(matId);
+    entry.requiredQuantity = roundQuantity(Precision.add(entry.requiredQuantity, reqQty));
+    entry.issueQuantity = roundQuantity(Precision.add(entry.issueQuantity, issueQty));
+    entry.shortageQuantity = roundQuantity(Precision.add(entry.shortageQuantity, shortageQty));
+    entry.grossRequiredQuantity = roundQuantity(Precision.add(entry.grossRequiredQuantity, grossQty));
+    if (req.level) {
+      entry.minLevel = Math.min(entry.minLevel, Number(req.level) || 1);
+    }
+    entry.planBreakdown.push({
+      planId: plan.id,
+      planCode: plan.code,
+      productName: plan.product_name || '',
+      requiredQuantity: reqQty,
+      issueQuantity: issueQty,
+      shortageQuantity: shortageQty,
+    });
+  };
+
+  for (const source of planSources) {
+    const { plan } = source;
+    if (source.mode === 'bom') {
+      const perPlanReqMap = new Map();
+      await BomExplosionService.explodeBom(
+        plan.product_id,
+        source.bomId,
+        Number(plan.quantity),
+        false,
+        {
+          netStockMap: dynamicStockMap,
+          netReqMap: perPlanReqMap,
+        }
+      );
+      for (const [matId, req] of perPlanReqMap.entries()) {
+        mergePlanMaterial(plan, matId, req);
+      }
+    } else {
+      for (const row of source.storedMaterials) {
+        const reqQty = roundQuantity(Number(row.required_quantity) || 0);
+        if (reqQty <= 0) continue;
+        const available = roundQuantity(Math.max(Number(dynamicStockMap.get(row.material_id)) || 0, 0));
+        const issueQty = roundQuantity(Math.min(reqQty, available));
+        const shortageQty = roundQuantity(Math.max(Precision.sub(reqQty, issueQty), 0));
+        dynamicStockMap.set(row.material_id, roundQuantity(Precision.sub(available, issueQty)));
+        mergePlanMaterial(plan, row.material_id, {
+          requiredQuantity: reqQty,
+          issueQuantity: issueQty,
+          shortageQuantity: shortageQty,
+          grossRequiredQuantity: reqQty,
+          level: row.level || 1,
+        });
+      }
+    }
+  }
+
+  const materials = [];
+  for (const [matId, item] of aggregated.entries()) {
+    const info = materialInfoMap.get(matId) || {
+      code: 'N/A',
+      name: '未知物料',
+      specification: '',
+      specs: '',
+      unit: '',
+    };
+    const trace = materialTraceMap.get(matId) || {
+      minLevel: item.minLevel || 1,
+      paths: [info.code].filter(Boolean),
+      isLeaf: true,
+    };
+    const stock = originalStockMap.get(matId) || { stockQuantity: 0, availableQuantity: 0 };
+    materials.push({
+      materialId: matId,
+      code: info.code,
+      name: info.name,
+      specification: info.specification,
+      specs: info.specs,
+      unit: info.unit,
+      level: trace.minLevel || item.minLevel || 1,
+      isLeaf: trace.isLeaf,
+      bomPath: trace.paths.join(' | '),
+      requiredQuantity: item.requiredQuantity,
+      grossRequiredQuantity: item.grossRequiredQuantity,
+      stockQuantity: roundQuantity(stock.stockQuantity),
+      availableQuantity: roundQuantity(stock.availableQuantity),
+      allocatedQuantity: item.issueQuantity,
+      shortageQuantity: item.shortageQuantity,
+      stockStatus: item.shortageQuantity > 0 ? 'shortage' : 'sufficient',
+      planCount: item.planBreakdown.length,
+      planBreakdown: item.planBreakdown,
+    });
+  }
+
+  materials.sort((a, b) => {
+    if ((b.shortageQuantity > 0) !== (a.shortageQuantity > 0)) {
+      return b.shortageQuantity > 0 ? 1 : -1;
+    }
+    if (b.shortageQuantity !== a.shortageQuantity) {
+      return b.shortageQuantity - a.shortageQuantity;
+    }
+    if (a.level !== b.level) return a.level - b.level;
+    return String(a.code || '').localeCompare(String(b.code || ''));
+  });
+
+  const summary = {
+    selectedPlanCount: planRows.length,
+    includedPlanCount: includedPlans.length,
+    skippedPlanCount: skippedPlans.length,
+    materialCount: materials.length,
+    shortageMaterialCount: materials.filter((m) => m.shortageQuantity > 0).length,
+    sufficientMaterialCount: materials.filter((m) => m.shortageQuantity <= 0).length,
+    totalRequiredQuantity: roundQuantity(
+      materials.reduce((acc, m) => Precision.add(acc, m.requiredQuantity), 0)
+    ),
+    totalAvailableQuantity: roundQuantity(
+      materials.reduce((acc, m) => Precision.add(acc, m.availableQuantity), 0)
+    ),
+    totalAllocatedQuantity: roundQuantity(
+      materials.reduce((acc, m) => Precision.add(acc, m.allocatedQuantity), 0)
+    ),
+    totalShortageQuantity: roundQuantity(
+      materials.reduce((acc, m) => Precision.add(acc, m.shortageQuantity), 0)
+    ),
+  };
+
+  return {
+    plans: includedPlans.map((p) => ({
+      id: p.id,
+      code: p.code,
+      name: p.name,
+      status: p.status,
+      quantity: roundQuantity(Number(p.quantity) || 0),
+      productId: p.product_id,
+      productCode: p.product_code || '',
+      productName: p.product_name || '',
+      specification: p.specification || '',
+      unit: p.unit || '',
+      contractCode: p.contract_code || '',
+    })),
+    skippedPlans,
+    materials,
+    summary,
+  };
+}
+
 module.exports = {
   calculateMaterialRequirementsWithStock,
   calculateAndInsertMaterials,
   resolveBomForProduct,
+  summarizePlansMaterialRequirements,
 };

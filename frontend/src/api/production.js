@@ -66,6 +66,7 @@ export const productionApi = {
   getTodaySequence: () => api.get('/production/today-sequence'),
   getProductionPlans: (params = {}, config = {}) => api.get('/production/plans', { ...config, params }),
   getProductionPlan: (id) => api.get(`/production/plans/${id}`),
+  getPlansMaterialSummary: (planIds) => api.post('/production/plans/material-summary', { planIds }),
   createProductionPlan: (data) => api.post('/production/plans', data),
   updateProductionPlan: (id, data) => api.put(`/production/plans/${id}`, data),
   deleteProductionPlan: (id) => api.delete(`/production/plans/${id}`),

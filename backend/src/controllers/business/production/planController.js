@@ -16,6 +16,7 @@ const {
   calculateMaterialRequirementsWithStock,
   calculateAndInsertMaterials,
   resolveBomForProduct,
+  summarizePlansMaterialRequirements,
 } = require('../../../services/business/MaterialCalculationService');
 const {
   PRODUCTION_STATUS_KEYS,
@@ -435,6 +436,53 @@ exports.getPlanMaterials = async (req, res) => {
     ResponseHandler.success(res, formattedMaterials);
   } catch (error) {
     logger.error('获取生产计划物料需求失败:', error);
+    handleError(res, error);
+  }
+};
+
+/**
+ * 批量汇总多条生产计划的物料需求与缺料情况
+ */
+exports.getPlansMaterialSummary = async (req, res) => {
+  try {
+    const rawIds = req.body?.planIds ?? req.body?.ids ?? [];
+    const planIds = [
+      ...new Set(
+        (Array.isArray(rawIds) ? rawIds : [])
+          .map((value) => Number(value))
+          .filter((id) => Number.isInteger(id) && id > 0)
+      ),
+    ];
+
+    if (!planIds.length) {
+      return ResponseHandler.error(res, '请至少选择一条生产计划', 'VALIDATION_ERROR', 400);
+    }
+    if (planIds.length > 200) {
+      return ResponseHandler.error(
+        res,
+        '单次最多同时汇总 200 条生产计划',
+        'VALIDATION_ERROR',
+        400
+      );
+    }
+
+    if (
+      !(await ScopeGuard.denyUnlessAllAccess(
+        res,
+        pool,
+        req,
+        'production_plan',
+        planIds,
+        '包含无权查看的生产计划'
+      ))
+    ) {
+      return;
+    }
+
+    const summary = await summarizePlansMaterialRequirements(planIds);
+    ResponseHandler.success(res, summary);
+  } catch (error) {
+    logger.error('批量汇总生产计划物料需求失败:', error);
     handleError(res, error);
   }
 };

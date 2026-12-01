@@ -20,6 +20,7 @@ module.exports = {
   getTodayMaxSequence: planController.getTodayMaxSequence,
   getProductionPlans: planController.getProductionPlans,
   getPlanMaterials: planController.getPlanMaterials,
+  getPlansMaterialSummary: planController.getPlansMaterialSummary,
   getProductionPlanById: planController.getProductionPlanById,
   createProductionPlan: planController.createProductionPlan,
   updateProductionPlan: planController.updateProductionPlan,
