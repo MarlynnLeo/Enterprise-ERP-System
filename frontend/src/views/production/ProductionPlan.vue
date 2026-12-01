@@ -444,25 +444,12 @@ const calcSummaryColWidth = (headerText, values, minWidth, maxWidth = 420) => {
 
 const summaryColumnWidths = computed(() => {
   const rows = filteredSummaryMaterials.value
+  const unitWidth = calcSummaryColWidth('单位', rows.map((r) => r.unit || '-'), 72, 110)
   return {
     code: calcSummaryColWidth('物料编码', rows.map((r) => r.code || ''), 120, 220),
     name: calcSummaryColWidth('物料名称', rows.map((r) => r.name || ''), 160, 320),
     specification: calcSummaryColWidth('规格型号', rows.map((r) => r.specification || '-'), 180, 360),
-    unit: calcSummaryColWidth('单位', rows.map((r) => r.unit || '-'), 72, 110),
-    requiredQuantity: calcSummaryColWidth(
-      '物料合计',
-      [...rows.map((r) => formatQuantity(r.requiredQuantity)), formatQuantity(filteredSummaryStats.value.required)],
-      115,
-      180
-    ),
-    stockQuantity: calcSummaryColWidth('当前库存', rows.map((r) => formatQuantity(r.stockQuantity)), 110, 170),
-    availableQuantity: calcSummaryColWidth('可用库存', rows.map((r) => formatQuantity(r.availableQuantity)), 110, 170),
-    shortageQuantity: calcSummaryColWidth(
-      '合计缺料',
-      [...rows.map((r) => formatQuantity(r.shortageQuantity)), formatQuantity(filteredSummaryStats.value.shortage)],
-      115,
-      180
-    ),
+    unit: unitWidth,
     planBreakdown: calcSummaryColWidth('涉及计划明细', rows.map((r) => formatPlanBreakdown(r)), 240, 480),
   }
 })
@@ -2596,18 +2583,18 @@ onBeforeUnmount(() => {
             <el-table-column prop="unit" label="单位" :width="summaryColumnWidths.unit" align="center">
               <template #default="{ row }">{{ row.unit || '-' }}</template>
             </el-table-column>
-            <el-table-column prop="requiredQuantity" label="物料合计" :width="summaryColumnWidths.requiredQuantity" align="right">
+            <el-table-column prop="requiredQuantity" label="合计" :width="summaryColumnWidths.unit" align="right" show-overflow-tooltip>
               <template #default="{ row }">
                 <span class="font-weight-600">{{ formatQuantity(row.requiredQuantity) }}</span>
               </template>
             </el-table-column>
-            <el-table-column prop="stockQuantity" label="当前库存" :width="summaryColumnWidths.stockQuantity" align="right">
+            <el-table-column prop="stockQuantity" label="当前" :width="summaryColumnWidths.unit" align="right" show-overflow-tooltip>
               <template #default="{ row }">{{ formatQuantity(row.stockQuantity) }}</template>
             </el-table-column>
-            <el-table-column prop="availableQuantity" label="可用库存" :width="summaryColumnWidths.availableQuantity" align="right">
+            <el-table-column prop="availableQuantity" label="可用" :width="summaryColumnWidths.unit" align="right" show-overflow-tooltip>
               <template #default="{ row }">{{ formatQuantity(row.availableQuantity) }}</template>
             </el-table-column>
-            <el-table-column prop="shortageQuantity" label="合计缺料" :width="summaryColumnWidths.shortageQuantity" align="right">
+            <el-table-column prop="shortageQuantity" label="缺料" :width="summaryColumnWidths.unit" align="right" show-overflow-tooltip>
               <template #default="{ row }">
                 <span :class="Number(row.shortageQuantity) > 0 ? 'text-danger font-weight-600' : 'text-success'">
                   {{ formatQuantity(row.shortageQuantity) }}
