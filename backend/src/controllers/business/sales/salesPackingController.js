@@ -500,10 +500,13 @@ async function generateProductionAndPurchasePlans(
     userInfo = userInfo || {};
     // Serialize retries for this order before testing for existing documents.
     const [orderRows] = await connection.execute(
-      'SELECT order_no, contract_code FROM sales_orders WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
+      'SELECT order_no, contract_code, status FROM sales_orders WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
       [salesOrderId]
     );
     if (!orderRows.length) throw new Error('销售订单不存在，不能生成备货单据');
+    if (orderRows[0].status === 'cancelled') {
+      throw new Error('销售订单已取消，不能生成备货单据');
+    }
     const salesOrderNo = orderRows[0].order_no;
     const contractCode = orderRows[0].contract_code || '';
     const linkDocument = (targetType, targetId, targetCode) =>

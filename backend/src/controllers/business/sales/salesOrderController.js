@@ -34,7 +34,9 @@ const {
   INVENTORY_RECONCILE_SALES_ORDER_STATUSES,
   assertSalesOrderEditable,
 } = require('../../../utils/sales/salesOrderEditPolicy');
-const { DOCUMENT_LINK_TYPES: DocType } = require('../../../constants/documentLinkTypes');
+const {
+  revokeGeneratedDocumentsForSalesOrder,
+} = require('../../../utils/sales/salesOrderFollowUpCleanup');
 const {
   assertSalesLineQuantities,
   assertActiveSalesMaterials,
@@ -70,107 +72,19 @@ function assertSalesOrderItemPrices(items = []) {
  * state. During an order edit, only untouched draft documents may be replaced.
  * Anything already progressing must be handled in its own module first.
  */
-async function prepareGeneratedDocumentsForSalesOrderEdit(connection, salesOrderId, salesOrderNo) {
-  const [links] = await connection.execute(
-    `SELECT target_type, target_id
-     FROM document_links
-     WHERE source_type = ? AND source_id = ?
-       AND target_type IN (?, ?)`,
-    [DocType.SALES_ORDER, salesOrderId, DocType.PRODUCTION_PLAN, DocType.PURCHASE_REQUISITION]
-  );
-
-  const targets = new Map(links.map((link) => [`${link.target_type}:${link.target_id}`, link]));
-
-  // Document links are the primary relation. The remark lookup keeps older
-  // generated documents safe when link creation was deferred or failed.
-  if (salesOrderNo) {
-    const [plans] = await connection.execute(
-      `SELECT id AS target_id, '${DocType.PRODUCTION_PLAN}' AS target_type
-       FROM production_plans
-       WHERE status = 'draft' AND remark LIKE ?`,
-      [`%${salesOrderNo}%`]
-    );
-    plans.forEach((plan) => targets.set(`${plan.target_type}:${plan.target_id}`, plan));
-
-    const [requisitions] = await connection.execute(
-      `SELECT id AS target_id, '${DocType.PURCHASE_REQUISITION}' AS target_type
-       FROM purchase_requisitions
-       WHERE status = 'draft' AND remarks LIKE ?`,
-      [`%${salesOrderNo}%`]
-    );
-    requisitions.forEach((requisition) =>
-      targets.set(`${requisition.target_type}:${requisition.target_id}`, requisition)
-    );
-  }
-
-  for (const link of targets.values()) {
-    if (link.target_type === DocType.PRODUCTION_PLAN) {
-      const [plans] = await connection.execute(
-        'SELECT id, status FROM production_plans WHERE id = ? FOR UPDATE',
-        [link.target_id]
-      );
-      if (plans.length === 0) continue;
-
-      const plan = plans[0];
-      if (plan.status !== 'draft') {
-        const error = new Error(
-          `生产计划 ${link.target_id} 已进入${plan.status}状态，无法通过销售订单修改明细。`
-        );
-        error.statusCode = 400;
-        throw error;
-      }
-
-      const [activeTasks] = await connection.execute(
-        `SELECT COUNT(*) AS count
-         FROM production_tasks
-         WHERE plan_id = ? AND status <> 'cancelled'`,
-        [plan.id]
-      );
-      if (Number(activeTasks[0]?.count || 0) > 0) {
-        const error = new Error(
-          `生产计划 ${link.target_id} 已生成生产任务，无法修改销售订单明细。`
-        );
-        error.statusCode = 400;
-        throw error;
-      }
-
-      await connection.execute(
-        `UPDATE production_plans
-         SET status = 'cancelled', updated_at = NOW()
-         WHERE id = ? AND status = 'draft'`,
-        [plan.id]
-      );
-    } else if (link.target_type === DocType.PURCHASE_REQUISITION) {
-      const [requisitions] = await connection.execute(
-        'SELECT id, status FROM purchase_requisitions WHERE id = ? FOR UPDATE',
-        [link.target_id]
-      );
-      if (requisitions.length === 0) continue;
-
-      const requisition = requisitions[0];
-      if (requisition.status !== 'draft') {
-        const error = new Error(
-          `采购申请 ${link.target_id} 已进入${requisition.status}状态，无法通过销售订单修改明细。`
-        );
-        error.statusCode = 400;
-        throw error;
-      }
-
-      await connection.execute(
-        `UPDATE purchase_requisitions
-         SET status = 'cancelled'
-         WHERE id = ? AND status = 'draft'`,
-        [requisition.id]
-      );
-    }
-
-    await connection.execute(
-      `DELETE FROM document_links
-       WHERE source_type = ? AND source_id = ?
-         AND target_type = ? AND target_id = ?`,
-      [DocType.SALES_ORDER, salesOrderId, link.target_type, link.target_id]
-    );
-  }
+async function prepareGeneratedDocumentsForSalesOrderEdit(
+  connection,
+  salesOrderId,
+  salesOrderNo,
+  operator = 'system'
+) {
+  return revokeGeneratedDocumentsForSalesOrder(connection, {
+    salesOrderId,
+    salesOrderNo,
+    operator,
+    actionLabel: '修改销售订单明细',
+    unlinkDocuments: true,
+  });
 }
 
 const getAuthenticatedUserInfo = (req) => {
@@ -182,6 +96,12 @@ const getAuthenticatedUserInfo = (req) => {
     real_name: req.user?.realName || req.user?.real_name || req.user?.name || '',
   };
 };
+
+const getOperatorLabel = (req, fallbackId = null) =>
+  req.user?.realName ||
+  req.user?.real_name ||
+  req.user?.username ||
+  String(fallbackId ?? req.user?.id ?? 'system');
 
 exports.getSalesOrderOperators = async (req, res) => {
   try {
@@ -921,6 +841,14 @@ exports.updateOrderStatus = async (req, res) => {
       }
 
       const userId = getAuthenticatedUserId(req) || checkResult[0].created_by;
+      const cleanupResult = await revokeGeneratedDocumentsForSalesOrder(connection, {
+        salesOrderId: id,
+        salesOrderNo: checkResult[0].order_no,
+        operator: getOperatorLabel(req, userId),
+        actionLabel: '取消销售订单',
+        unlinkDocuments: false,
+      });
+
       await InventoryReservationService.releaseInventoryReservation(id, userId, connection);
       await connection.execute(
         `UPDATE sales_orders
@@ -928,7 +856,7 @@ exports.updateOrderStatus = async (req, res) => {
          WHERE id = ? AND deleted_at IS NULL`,
         [id]
       );
-      logger.info(`订单 ${id} 已取消，库存预留已释放`);
+      logger.info(`订单 ${id} 已取消，库存预留已释放`, cleanupResult);
     }
 
     // 获取更新后的订单
@@ -946,6 +874,14 @@ exports.updateOrderStatus = async (req, res) => {
   } catch (error) {
     await connection.rollback();
     logger.error('更新订单状态时出错:', error);
+    if (error.statusCode) {
+      return ResponseHandler.error(
+        res,
+        error.message,
+        error.code || 'VALIDATION_ERROR',
+        error.statusCode
+      );
+    }
     ResponseHandler.error(res, '更新订单状态失败', 'SERVER_ERROR', 500, error);
   } finally {
     connection.release();
@@ -1310,7 +1246,12 @@ exports.updateSalesOrder = async (req, res) => {
     );
 
     if (needsInventoryReconciliation) {
-      await prepareGeneratedDocumentsForSalesOrderEdit(connection, id, currentOrder.order_no);
+      await prepareGeneratedDocumentsForSalesOrderEdit(
+        connection,
+        id,
+        currentOrder.order_no,
+        getOperatorLabel(req)
+      );
       await InventoryReservationService.releaseInventoryReservation(
         id,
         getAuthenticatedUserId(req),
@@ -1552,10 +1493,18 @@ exports.deleteSalesOrder = async (req, res) => {
       );
     }
 
-    // 6. 删除前释放可能残留的 active 预留（draft/pending 通常无预留，防御性清理）
+    // 6. 删除前释放可能残留的 active 预留与草稿下游备货单据（防御性清理）
+    const actorId = getAuthenticatedUserId(req);
+    await revokeGeneratedDocumentsForSalesOrder(connection, {
+      salesOrderId: id,
+      salesOrderNo: order.order_no,
+      operator: getOperatorLabel(req, actorId),
+      actionLabel: '删除销售订单',
+      unlinkDocuments: true,
+    });
     await InventoryReservationService.releaseInventoryReservation(
       id,
-      getAuthenticatedUserId(req),
+      actorId,
       connection
     );
 
