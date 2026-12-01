@@ -200,6 +200,8 @@ const router = useRouter()
 const loading = ref(false)
 const loadError = ref('')
 let loadVersion = 0
+let loadEpoch = 0
+let activeForegroundLoads = 0
 const lastUpdated = ref(null)
 const salesTrendType = ref('amount') // 'amount' | 'count'
 
@@ -463,7 +465,9 @@ async function renderCharts({ silent = false } = {}) {
 // 加载数据
 async function loadData({ silent = false } = {}) {
   const version = ++loadVersion
+  const epoch = loadEpoch
   if (!silent) {
+    activeForegroundLoads += 1
     loading.value = true
     loadError.value = ''
   }
@@ -526,7 +530,14 @@ async function loadData({ silent = false } = {}) {
       loadError.value = '销售概览加载失败，请刷新重试。'
     }
   } finally {
-    if (version === loadVersion && !silent) loading.value = false
+    if (epoch === loadEpoch) {
+      if (!silent) {
+        activeForegroundLoads = Math.max(0, activeForegroundLoads - 1)
+      }
+      if (activeForegroundLoads === 0) {
+        loading.value = false
+      }
+    }
   }
 }
 
@@ -535,7 +546,17 @@ watch(salesTrendType, () => {
   renderSalesTrendChart()
 })
 
-usePageRequestScope({ onResume: () => { void loadData({ silent: true }) } })
+usePageRequestScope({
+  onLeave: () => {
+    loadVersion += 1
+    loadEpoch += 1
+    activeForegroundLoads = 0
+    loading.value = false
+  },
+  onResume: () => {
+    void loadData({ silent: Boolean(lastUpdated.value) })
+  }
+})
 useDashboardRealtimeSync('sales', () => loadData({ silent: true }))
 
 onMounted(async () => {

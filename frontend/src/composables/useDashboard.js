@@ -38,6 +38,7 @@ export function useDashboard(dashboardType, dataLoader, options = {}) {
   let disposed = false;
   let active = true;
   let requestId = 0;
+  let activeForegroundLoads = 0;
 
   /**
    * 加载数据
@@ -48,7 +49,10 @@ export function useDashboard(dashboardType, dataLoader, options = {}) {
     const isCurrent = () => !disposed && request === requestId;
     const silent = Boolean(requestOptions?.silent ?? !showLoading);
     const silentError = Boolean(requestOptions?.silentError);
-    loading.value = showLoading;
+    if (showLoading) {
+      activeForegroundLoads += 1;
+      loading.value = true;
+    }
     error.value = null;
 
     try {
@@ -67,7 +71,12 @@ export function useDashboard(dashboardType, dataLoader, options = {}) {
       handleDashboardError(err, dashboardType, statistics, showErrorMessage && !silentError);
       throw err;
     } finally {
-      if (isCurrent()) loading.value = false;
+      if (showLoading) {
+        activeForegroundLoads = Math.max(0, activeForegroundLoads - 1);
+      }
+      if (activeForegroundLoads === 0) {
+        loading.value = false;
+      }
     }
   };
 

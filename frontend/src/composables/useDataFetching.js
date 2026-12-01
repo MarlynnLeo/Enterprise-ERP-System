@@ -30,8 +30,12 @@ export function usePaginatedFetching(apiFunction, options = {}) {
   const params = ref({ ...defaultParams });
   const lastUpdated = ref(null);
   const pagination = reactive({ current: 1, pageSize, total: 0 });
+  let activeForegroundLoads = 0;
+  let loadEpoch = 0;
   const pageRequests = usePageRequestScope({
     onLeave: () => {
+      loadEpoch += 1;
+      activeForegroundLoads = 0;
       loading.value = false;
     },
     onResume: () => {
@@ -42,6 +46,7 @@ export function usePaginatedFetching(apiFunction, options = {}) {
   const fetchData = async (customParams = {}, showLoading = true, requestOptions = {}) => {
     const current = pageRequests.start('list');
     if (!current()) return null;
+    const epoch = loadEpoch;
     const silent = Boolean(requestOptions?.silent);
     if (requestOptions === true || requestOptions?.force) clearAllRequestCaches();
     const query = {
@@ -50,7 +55,10 @@ export function usePaginatedFetching(apiFunction, options = {}) {
       pageSize: pagination.pageSize,
       ...customParams,
     };
-    loading.value = showLoading;
+    if (showLoading) {
+      activeForegroundLoads += 1;
+      loading.value = true;
+    }
     error.value = null;
     try {
       // Invoke every logical query: the loader may read reactive filter values.
@@ -76,7 +84,12 @@ export function usePaginatedFetching(apiFunction, options = {}) {
       }
       return null;
     } finally {
-      if (current()) loading.value = false;
+      if (showLoading && epoch === loadEpoch) {
+        activeForegroundLoads = Math.max(0, activeForegroundLoads - 1);
+        if (activeForegroundLoads === 0) {
+          loading.value = false;
+        }
+      }
     }
   };
 

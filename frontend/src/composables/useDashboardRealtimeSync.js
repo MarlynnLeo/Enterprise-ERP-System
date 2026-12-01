@@ -92,12 +92,21 @@ export function useDashboardRealtimeSync(domain, onSilentRefresh, options = {}) 
   useVisibilityInterval(triggerSilentRefresh, pollIntervalMs, {
     immediate: false,
     pauseOnDeactivate: true,
-    runOnVisible,
+    runOnVisible: false,
   })
+
+  const handleVisibilityRefresh = () => {
+    if (!disposed && active && isVisible() && runOnVisible) {
+      scheduleSocketRefresh({ domains: [domain] })
+    }
+  }
 
   onMounted(() => {
     active = true
     ensureSocketSubscribed()
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibilityRefresh)
+    }
   })
 
   onActivated(() => {
@@ -117,6 +126,9 @@ export function useDashboardRealtimeSync(domain, onSilentRefresh, options = {}) 
     active = false
     pendingTrigger = false
     clearDebounce()
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', handleVisibilityRefresh)
+    }
     socketController?.disconnect()
     socketController = null
   })

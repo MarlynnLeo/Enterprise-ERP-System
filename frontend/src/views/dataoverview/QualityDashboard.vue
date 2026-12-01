@@ -206,6 +206,9 @@ let passRateChartInstance = null;
 let defectTypeChartInstance = null;
 let passRateRequest = 0;
 let disposed = false;
+let activeStatisticsLoads = 0;
+let activePassRateLoads = 0;
+let activeDefectTypeLoads = 0;
 
 // 图表配置
 const timeRange = ref('12');
@@ -313,8 +316,17 @@ async function loadData({ silent = false } = {}) {
 }
 
 usePageRequestScope({
+  onLeave: () => {
+    passRateRequest += 1;
+    activeStatisticsLoads = 0;
+    activePassRateLoads = 0;
+    activeDefectTypeLoads = 0;
+    statisticsLoading.value = false;
+    passRateLoading.value = false;
+    defectTypeLoading.value = false;
+  },
   onResume: () => {
-    void loadData({ silent: true });
+    void loadData({ silent: Boolean(lastUpdated.value) });
   },
 });
 
@@ -326,7 +338,10 @@ onMounted(() => {
 
 // 各区域独立加载，避免一个请求失败清空其他区域的数据。
 async function loadStatistics({ silent = false } = {}) {
-  if (!silent) statisticsLoading.value = true;
+  if (!silent) {
+    activeStatisticsLoads += 1;
+    statisticsLoading.value = true;
+  }
   try {
     // 拦截器解包业务响应后仍保留 AxiosResponse，业务数据在 response.data。
     const { data } = await qualityApi.getQualityStatistics();
@@ -360,7 +375,10 @@ async function loadStatistics({ silent = false } = {}) {
     }
     return false;
   } finally {
-    if (!disposed && !silent) statisticsLoading.value = false;
+    if (!silent) {
+      activeStatisticsLoads = Math.max(0, activeStatisticsLoads - 1);
+    }
+    if (!disposed && activeStatisticsLoads === 0) statisticsLoading.value = false;
   }
 }
 
@@ -369,6 +387,7 @@ async function initPassRateChart({ silent = false } = {}) {
   const request = ++passRateRequest;
   const isCurrent = () => !disposed && request === passRateRequest;
   if (!silent) {
+    activePassRateLoads += 1;
     passRateLoading.value = true;
     passRateMessage.value = '';
   }
@@ -462,13 +481,17 @@ async function initPassRateChart({ silent = false } = {}) {
     }
     return false;
   } finally {
-    if (isCurrent() && !silent) passRateLoading.value = false;
+    if (!silent) {
+      activePassRateLoads = Math.max(0, activePassRateLoads - 1);
+    }
+    if (!disposed && activePassRateLoads === 0) passRateLoading.value = false;
   }
 }
 
 // 初始化不良原因分类图表
 async function initDefectTypeChart({ silent = false } = {}) {
   if (!silent) {
+    activeDefectTypeLoads += 1;
     defectTypeLoading.value = true;
     defectTypeMessage.value = '';
   }
@@ -547,7 +570,10 @@ async function initDefectTypeChart({ silent = false } = {}) {
     }
     return false;
   } finally {
-    if (!disposed && !silent) defectTypeLoading.value = false;
+    if (!silent) {
+      activeDefectTypeLoads = Math.max(0, activeDefectTypeLoads - 1);
+    }
+    if (!disposed && activeDefectTypeLoads === 0) defectTypeLoading.value = false;
   }
 }
 

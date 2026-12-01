@@ -179,6 +179,8 @@ const loading = ref(false)
 const lastUpdated = ref(null)
 const loadError = ref('')
 let loadVersion = 0
+let loadEpoch = 0
+let activeForegroundLoads = 0
 const dashboardData = ref({})
 
 const alertCurrentPage = ref(1)
@@ -390,7 +392,9 @@ const renderCharts = async ({ silent = false } = {}) => {
 
 const loadData = async ({ silent = false } = {}) => {
   const version = ++loadVersion
+  const epoch = loadEpoch
   if (!silent) {
+    activeForegroundLoads += 1
     loading.value = true
     loadError.value = ''
   }
@@ -409,11 +413,28 @@ const loadData = async ({ silent = false } = {}) => {
       ElMessage.error(getApiErrorMessage(error, '获取库存看板数据失败'))
     }
   } finally {
-    if (version === loadVersion && !silent) loading.value = false
+    if (epoch === loadEpoch) {
+      if (!silent) {
+        activeForegroundLoads = Math.max(0, activeForegroundLoads - 1)
+      }
+      if (activeForegroundLoads === 0) {
+        loading.value = false
+      }
+    }
   }
 }
 
-usePageRequestScope({ onResume: () => { void loadData({ silent: true }) } })
+usePageRequestScope({
+  onLeave: () => {
+    loadVersion += 1
+    loadEpoch += 1
+    activeForegroundLoads = 0
+    loading.value = false
+  },
+  onResume: () => {
+    void loadData({ silent: Boolean(lastUpdated.value) })
+  }
+})
 useDashboardRealtimeSync('inventory', () => loadData({ silent: true }))
 onMounted(() => { void loadData() })
 onBeforeUnmount(() => { loadVersion += 1; destroyCharts() })
