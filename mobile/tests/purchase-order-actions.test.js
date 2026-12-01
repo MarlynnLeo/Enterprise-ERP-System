@@ -20,8 +20,8 @@ beforeEach(() => {
   Object.values(mocks).forEach(mock => mock.mockReset())
   route = reactive({ params: { id: '1' } })
   records = {
-    1: { id: 1, orderNo: 'PO1', status: 'draft', supplierId: 9, supplierName: '供应商一', items: [] },
-    2: { id: 2, orderNo: 'PO2', status: 'draft', supplierId: 10, supplierName: '供应商二', items: [] },
+    1: { id: 1, orderNo: 'PO1', status: 'draft', supplierId: 9, supplierName: '供应商一', totalAmount: 100, items: [{ id: 11, materialName: '物料一', quantity: 10, unitPrice: 10, totalPrice: 100 }] },
+    2: { id: 2, orderNo: 'PO2', status: 'draft', supplierId: 10, supplierName: '供应商二', totalAmount: 200, items: [{ id: 12, materialName: '物料二', quantity: 10, unitPrice: 20, totalPrice: 200 }] },
   }
   approval = { id: 88, businessType: 'purchase_order', businessId: 1 }
   mocks.get.mockImplementation(async url => ({ data: url === '/workflow/business' ? approval : { ...records[url.split('/').at(-1)] } }))
@@ -129,6 +129,24 @@ test('route detail loads ignore an older result and clear data after a failed ne
   route.params.id = '1'; await flushPromises()
   expect(wrapper.text()).not.toContain('PO2')
   expect(wrapper.text()).toContain('采购订单不存在或已被删除')
+})
+
+test('draft order with zero price disables submission and shows amount hint', async () => {
+  records[1] = {
+    id: 1,
+    orderNo: 'PO-ZERO',
+    status: 'draft',
+    supplierId: 9,
+    supplierName: '供应商一',
+    totalAmount: 0,
+    items: [{ id: 11, materialName: '螺钉', quantity: 1000, unitPrice: 0, totalPrice: 0 }],
+  }
+  await open()
+  const submitButton = wrapper.findAll('button').find(item => item.text() === '提交审批')
+  expect(submitButton.attributes('disabled')).toBeDefined()
+  expect(wrapper.text()).toContain('请先编辑订单并填写采购单价/金额后再提交审批')
+  await wrapper.vm.submitForApproval()
+  expect(mocks.put).not.toHaveBeenCalled()
 })
 
 test('late workflow response after route change cannot navigate to the old order approval', async () => {

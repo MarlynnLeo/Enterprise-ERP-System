@@ -17,7 +17,7 @@
           <span v-if="hasCustomColumnConfig" class="business-table__config-dot" aria-hidden="true" />
         </ElButton>
       </div>
-      <div class="journal-actions business-table__toolbar-actions" role="toolbar" :aria-label="`${title}操作`" tabindex="0" @click.stop @dblclick.stop @keydown.stop>
+      <div class="journal-actions business-table__toolbar-actions" role="toolbar" :aria-label="`${title}操作`" @click.stop @dblclick.stop @keydown.stop>
         <ElButton
           v-if="canOpen() && !isBatchMode"
           size="small"

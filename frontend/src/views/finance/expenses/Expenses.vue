@@ -99,7 +99,7 @@
           <strong>费用报销序时簿</strong>
           <TableInteractionHelp content="序时管理日常费用录入与全生命周期审批，单击选中行，双击查看详情并办理业务" />
         </div>
-        <div class="journal-actions" role="toolbar" aria-label="列表操作" tabindex="0">
+        <div class="journal-actions" role="toolbar" aria-label="列表操作">
           <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
             <el-button
               type="primary"
@@ -235,7 +235,7 @@
             </template>
           </BatchActionBar>
         </div>
-        <div tabindex="0" class="journal-selection" aria-live="polite">
+        <div class="journal-selection" aria-live="polite">
           <template v-if="selectedExpense">
             <span
               >已选单据：<strong>{{

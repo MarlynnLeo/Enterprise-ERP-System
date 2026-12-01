@@ -59,7 +59,7 @@
           <strong>在建工程序时台账</strong>
           <TableInteractionHelp content="序时归集在建工程成本，监控预算执行率并实施资产转固。单击行选中工程，双击卡片办理业务" />
         </div>
-        <div class="journal-actions" role="toolbar" aria-label="列表操作" tabindex="0">
+        <div class="journal-actions" role="toolbar" aria-label="列表操作">
           <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
             <el-button
               v-permission="'finance:assets:create'"
@@ -148,7 +148,7 @@
             </template>
           </BatchActionBar>
         </div>
-        <div tabindex="0" class="journal-selection" aria-live="polite">
+        <div class="journal-selection" aria-live="polite">
           <template v-if="selectedCIP">
             <span>已选工程：<strong>{{ selectedCIP.projectCode }}</strong></span>
             <span>名称：<strong>{{ selectedCIP.projectName }}</strong></span>

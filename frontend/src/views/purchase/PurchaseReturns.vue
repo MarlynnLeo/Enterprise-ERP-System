@@ -214,7 +214,7 @@
         </el-descriptions>
 
         <el-divider content-position="center">退货物料</el-divider>
-        <el-table :data="viewDialog.return.items || []" border class="w-full purchase-view-table">
+        <el-table :data="viewDialog.return.items || []" border class="w-full purchase-view-table" table-layout="fixed">
           <el-table-column type="index" label="序号" width="60"></el-table-column>
           <el-table-column label="物料名称" prop="materialName" min-width="150" show-overflow-tooltip></el-table-column>
           <el-table-column label="规格" prop="specification" min-width="150" show-overflow-tooltip></el-table-column>
@@ -237,9 +237,10 @@
         <InventoryApprovalPanel
           v-if="viewDialog.return?.id || viewDialog.return?.returnNumber || viewDialog.return?.returnNo"
           source-type="purchase_return"
-          :active="viewDialog.show"
+          :active="viewDialog.show && !viewDialog.loading"
           :source-id="viewDialog.return.id"
           :source-no="viewDialog.return.returnNumber || viewDialog.return.returnNo"
+          :prefetched="prefetchedReturnApproval"
           @changed="loadReturns"
         />
       </div>
@@ -422,6 +423,7 @@ import { baseDataApi } from '@/api';
 import { formatCurrency } from '@/utils/helpers/formatters';
 import printService from '@/services/printService';
 import InventoryApprovalPanel from '@/components/inventory/InventoryApprovalPanel.vue';
+import { preloadInventoryApprovalSnapshot } from '@/components/inventory/inventoryApprovalLoader';
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import {
   getPurchaseReturnStatusText,
@@ -511,9 +513,10 @@ const viewDialog = reactive({
   loading: false,
   return: {}
 });
+const prefetchedReturnApproval = ref(null);
 let detailRequestSequence = 0;
 let detailLoadedForSession = false;
-const invalidateReturnDetail = () => { detailLoadedForSession = false; detailRequestSequence += 1; viewDialog.loading = false; };
+const invalidateReturnDetail = () => { prefetchedReturnApproval.value = null; detailLoadedForSession = false; detailRequestSequence += 1; viewDialog.loading = false; };
 watch(() => viewDialog.show, visible => { if (!visible) invalidateReturnDetail(); }, { flush: 'sync' });
 onBeforeUnmount(invalidateReturnDetail);
 onDeactivated(() => { viewDialog.show = false; invalidateReturnDetail(); });
@@ -741,6 +744,16 @@ async function viewReturn(returnItem) {
     const response = await purchaseApi.getReturn(returnItem.id);
     if (request !== detailRequestSequence || !viewDialog.show) return;
     const returnData = response.data || response;
+    const approvalSnapshot = await preloadInventoryApprovalSnapshot({
+      canView: authStore.canViewInventoryApproval,
+      user: authStore.user,
+      revision: request,
+      sourceType: 'purchase_return',
+      sourceId: returnData?.id,
+      sourceNo: returnData?.returnNo || returnData?.returnNumber,
+    });
+    if (request !== detailRequestSequence || !viewDialog.show) return;
+    prefetchedReturnApproval.value = approvalSnapshot;
     // 设置详情数据
     viewDialog.return = {
       ...returnData,

@@ -441,19 +441,25 @@ router.post(
 /**
  * 质量统计相关路由
  */
+const QUALITY_OVERVIEW_PERMISSIONS = [
+  'quality:reports:view',
+  'dataoverview:quality',
+  'dataoverview:quality:view',
+];
+
 router.get(
   '/statistics',
-  requirePermission('quality:reports:view'),
+  requirePermission(QUALITY_OVERVIEW_PERMISSIONS),
   qualityStatCtrl.getQualityStatistics
 );
 router.get(
   '/defect-items',
-  requirePermission('quality:reports:view'),
+  requirePermission(QUALITY_OVERVIEW_PERMISSIONS),
   qualityStatCtrl.getDefectItems
 );
 router.get(
   '/trends',
-  requirePermission('quality:reports:view'),
+  requirePermission(QUALITY_OVERVIEW_PERMISSIONS),
   qualityStatCtrl.getQualityTrends
 );
 

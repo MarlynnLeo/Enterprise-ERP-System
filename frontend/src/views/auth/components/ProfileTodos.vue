@@ -986,11 +986,6 @@ const batchActions = [
   text-decoration: underline;
 }
 
-.todo-title-button:focus-visible {
-  outline: 2px solid var(--el-color-primary);
-  outline-offset: 2px;
-}
-
 .todo-detail {
   min-height: 120px;
 }

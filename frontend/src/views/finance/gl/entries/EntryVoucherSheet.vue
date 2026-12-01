@@ -358,10 +358,6 @@ const handleRowClick = (item, index) => {
 .voucher-lines tbody tr.selected-line:hover {
   background: var(--color-primary);
 }
-.voucher-lines tbody tr:focus-visible {
-  outline: 2px solid var(--color-primary);
-  outline-offset: -2px;
-}
 .voucher-lines .line-number { text-align: center; }
 .voucher-lines .amount { text-align: right; }
 .voucher-lines tfoot th { letter-spacing: 6px; }

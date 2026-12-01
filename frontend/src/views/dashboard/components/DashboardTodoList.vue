@@ -368,8 +368,7 @@ const handleAction = (task) => {
 .todo-action-button:hover,
 .todo-action-button:focus-visible {
   filter: brightness(1.06);
-  outline: 2px solid color-mix(in srgb, var(--color-primary) 35%, transparent);
-  outline-offset: 1px;
+  outline: none;
 }
 
 .todo-empty-state {

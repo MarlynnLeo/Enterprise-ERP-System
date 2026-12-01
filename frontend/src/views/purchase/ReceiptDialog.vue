@@ -39,7 +39,7 @@
       </el-descriptions>
 
       <el-divider content-position="center">入库成品明细</el-divider>
-      <el-table :data="receiptForm.items" border class="w-full">
+      <el-table :data="receiptForm.items" border class="w-full" table-layout="fixed">
         <el-table-column type="index" width="60" label="序号" />
         <el-table-column prop="productCode" label="成品编码" min-width="120" />
         <el-table-column prop="productName" label="成品名称" min-width="150" />
@@ -65,7 +65,8 @@
         source-type="outsourced_processing_receipt"
         :source-id="receiptForm.id || props.receiptId"
         :source-no="receiptForm.receiptNo"
-        :active="props.visible && viewOnly"
+        :active="props.visible && viewOnly && !receiptLoading"
+        :prefetched="prefetchedReceiptApproval"
         @changed="handleApprovalChanged"
       />
     </div>
@@ -248,6 +249,7 @@ import {
   getOutsourcedStatusColor
 } from '@/constants/systemConstants';
 import InventoryApprovalPanel from '@/components/inventory/InventoryApprovalPanel.vue';
+import { preloadInventoryApprovalSnapshot } from '@/components/inventory/inventoryApprovalLoader';
 import { getApiErrorMessage } from '@/utils/errorHandler'
 
 
@@ -346,9 +348,10 @@ const receiptFormRef = ref(null);
 const processing = ref(false);
 const receiptLoading = ref(false);
 const receiptRecord = ref(null);
+const prefetchedReceiptApproval = ref(null);
 let detailRequestSequence = 0;
 const isCurrentDetailRequest = (request) => request === detailRequestSequence && props.visible;
-const invalidateDetailRequest = () => { detailRequestSequence += 1; receiptLoading.value = false; };
+const invalidateDetailRequest = () => { prefetchedReceiptApproval.value = null; detailRequestSequence += 1; receiptLoading.value = false; };
 
 // 加工单选择相关状态
 const processingOrderOptions = ref([]);
@@ -495,6 +498,18 @@ const loadReceiptDetail = async (receiptId = props.receiptId) => {
     if (!isCurrentDetailRequest(request)) return;
     // 拦截器已解包，response.data 就是业务数据
     const data = response.data;
+    const approvalSnapshot = viewOnly.value
+      ? await preloadInventoryApprovalSnapshot({
+          canView: authStore.canViewInventoryApproval,
+          user: authStore.user,
+          revision: request,
+          sourceType: 'outsourced_processing_receipt',
+          sourceId: data.id || receiptId,
+          sourceNo: data.receiptNo || '',
+        })
+      : null;
+    if (!isCurrentDetailRequest(request)) return;
+    prefetchedReceiptApproval.value = approvalSnapshot;
 
     // 填充表单数据，使用工具函数确保数据格式正确
     receiptForm.processingId = ensureValidId(data.processingId);

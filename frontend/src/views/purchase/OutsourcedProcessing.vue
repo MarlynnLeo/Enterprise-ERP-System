@@ -203,7 +203,7 @@
         </el-descriptions>
 
         <el-divider content-position="center">发料物料明细</el-divider>
-        <el-table :data="viewData.materials || []" border class="w-full">
+        <el-table :data="viewData.materials || []" border class="w-full" table-layout="fixed">
           <el-table-column type="index" width="60" label="序号" />
           <el-table-column prop="materialCode" label="物料编码" min-width="120" />
           <el-table-column prop="materialName" label="物料名称" min-width="140" />
@@ -218,7 +218,7 @@
         </el-table>
 
         <el-divider content-position="center">加工成品明细</el-divider>
-        <el-table :data="viewData.products || []" border class="w-full">
+        <el-table :data="viewData.products || []" border class="w-full" table-layout="fixed">
           <el-table-column type="index" width="60" label="序号" />
           <el-table-column prop="productCode" label="成品编码" min-width="120" />
           <el-table-column prop="productName" label="成品名称" min-width="150" />
@@ -252,6 +252,7 @@
           :active="viewDialogVisible && !viewDialogLoading"
           :source-id="viewData.id"
           :source-no="viewData.processingNo"
+          :prefetched="prefetchedProcessingApproval"
           @changed="handleProcessingApprovalChanged"
         />
       </div>
@@ -623,6 +624,7 @@ import {
   getOutsourcedStatusColor
 } from '@/constants/systemConstants';
 import InventoryApprovalPanel from '@/components/inventory/InventoryApprovalPanel.vue';
+import { preloadInventoryApprovalSnapshot } from '@/components/inventory/inventoryApprovalLoader';
 
 const authStore = useAuthStore();
 
@@ -664,6 +666,7 @@ const processingStats = reactive({
 // 查看详情弹窗状态
 const viewDialogVisible = ref(false);
 const viewDialogLoading = ref(false);
+const prefetchedProcessingApproval = ref(null);
 let viewRequestSequence = 0;
 let detailLoadedForSession = false;
 const resubmittingProcessing = ref(false);
@@ -868,6 +871,16 @@ const handleViewProcessing = async (row) => {
     const response = await purchaseApi.outsourcedProcessing.getDetail(id);
     if (request !== viewRequestSequence || !viewDialogVisible.value) return;
     const data = response.data || {};
+    const approvalSnapshot = await preloadInventoryApprovalSnapshot({
+      canView: authStore.canViewInventoryApproval,
+      user: authStore.user,
+      revision: request,
+      sourceType: 'outsourced_processing_material',
+      sourceId: data.id,
+      sourceNo: data.processingNo || '',
+    });
+    if (request !== viewRequestSequence || !viewDialogVisible.value) return;
+    prefetchedProcessingApproval.value = approvalSnapshot;
     Object.assign(viewData, {
       id: data.id,
       processingNo: data.processingNo || '',
@@ -895,7 +908,7 @@ const handleViewProcessing = async (row) => {
   }
 };
 
-watch(viewDialogVisible, visible => { if (!visible) { detailLoadedForSession = false; viewRequestSequence += 1; viewDialogLoading.value = false; } }, { flush: 'sync' });
+watch(viewDialogVisible, visible => { if (!visible) { prefetchedProcessingApproval.value = null; detailLoadedForSession = false; viewRequestSequence += 1; viewDialogLoading.value = false; } }, { flush: 'sync' });
 onUnmounted(() => { viewRequestSequence += 1; });
 onDeactivated(() => { viewRequestSequence += 1; viewDialogVisible.value = false; });
 

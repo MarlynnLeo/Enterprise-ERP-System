@@ -43,7 +43,7 @@ class FinalInspectionReadinessService {
     );
     if (processes.length) throw invalid('生产工序尚未完成，不能创建、提交或放行终检');
     let [open] = await connection.query(
-      `SELECT id, inspection_type, status, result, unqualified_quantity, production_can_continue
+      `SELECT id, inspection_type, status, unqualified_quantity, production_can_continue
          FROM quality_inspections
         WHERE (task_id = ? OR (task_id IS NULL AND reference_id = ?))
           AND inspection_type IN ('first_article', 'process') AND deleted_at IS NULL
@@ -52,14 +52,9 @@ class FinalInspectionReadinessService {
             OR status NOT IN ('passed', 'completed', 'cancelled')
             OR (
               inspection_type = 'process'
-              AND (
-                result = 'failed'
-                OR (
-                  status = 'completed'
-                  AND COALESCE(unqualified_quantity, 0) > 0
-                  AND COALESCE(production_can_continue, 0) <> 1
-                )
-              )
+              AND status = 'completed'
+              AND COALESCE(unqualified_quantity, 0) > 0
+              AND COALESCE(production_can_continue, 0) <> 1
             )
           ) FOR UPDATE`,
       [taskId, taskId]

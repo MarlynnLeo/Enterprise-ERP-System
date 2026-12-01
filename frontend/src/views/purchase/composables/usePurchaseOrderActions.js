@@ -24,14 +24,64 @@ import { parseResponseData } from '@/utils/responseParser'
 import { useListDetailNavigation } from '@/composables/useListDetailNavigation'
 import { getApiErrorMessage } from '@/utils/errorHandler'
 
+const MASKED_AMOUNT_PLACEHOLDER = '***'
+
+function isMaskedAmountValue(value) {
+  return typeof value === 'string' && value.trim() === MASKED_AMOUNT_PLACEHOLDER
+}
+
+function isPositiveAmountValue(value) {
+  if (value === null || value === undefined || value === '') return false
+  const normalized = typeof value === 'string' ? value.replace(/,/g, '').trim() : value
+  const number = Number(normalized)
+  return Number.isFinite(number) && number > 0
+}
+
 /** 采购订单是否已设置有效供应商（用于提交审批前校验） */
 export function hasPurchaseOrderSupplier(order) {
   if (!order) return false
-  const id = order.supplierId ?? order.supplierId
+  const id = order.supplierId
   if (id === null || id === undefined || id === '' || id === 0 || id === '0') return false
-  const name = order.supplierName ?? order.supplierName
+  const name = order.supplierName
   if (name === '暂无设置供应商') return false
   return true
+}
+
+/** 采购订单是否已填写有效的采购单价与金额（无价格查看权限时后端脱敏为 ***，放行交由服务端校验） */
+export function hasPurchaseOrderAmount(order) {
+  if (!order) return false
+  const items = Array.isArray(order.items) ? order.items : null
+  if (items && items.length > 0) {
+    const allItemsPriced = items.every((item) => {
+      const rawPrice = item?.price ?? item?.unitPrice
+      if (isMaskedAmountValue(rawPrice)) return true
+      return isPositiveAmountValue(rawPrice)
+    })
+    if (!allItemsPriced) return false
+  }
+  const rawTotal = order.totalAmount
+  if (isMaskedAmountValue(rawTotal)) return true
+  if (rawTotal === null || rawTotal === undefined || rawTotal === '') {
+    return Boolean(items && items.length > 0)
+  }
+  return isPositiveAmountValue(rawTotal)
+}
+
+/** 获取草稿采购订单提交审核的前置阻塞原因，无阻塞返回空字符串 */
+export function getPurchaseOrderSubmitBlockReason(order) {
+  if (!order) return '订单信息不完整'
+  const missingSupplier = !hasPurchaseOrderSupplier(order)
+  const missingAmount = !hasPurchaseOrderAmount(order)
+  if (missingSupplier && missingAmount) {
+    return '请先编辑订单并设置供应商及采购金额后再提交审核'
+  }
+  if (missingSupplier) {
+    return '请先编辑订单并设置供应商后再提交审核'
+  }
+  if (missingAmount) {
+    return '请先编辑订单并填写采购单价/金额后再提交审核'
+  }
+  return ''
 }
 
 export function usePurchaseOrderActions(loadOrdersCallback, orderList) {
@@ -123,7 +173,7 @@ export function usePurchaseOrderActions(loadOrdersCallback, orderList) {
   const batchLoading = ref(false)
   const canBatchSubmit = computed(() => {
     if (selectedOrders.value.length === 0) return false
-    return selectedOrders.value.every(order => order.status === 'draft' && hasPurchaseOrderSupplier(order))
+    return selectedOrders.value.every(order => order.status === 'draft' && !getPurchaseOrderSubmitBlockReason(order))
   })
 
   // 统计数据
@@ -299,14 +349,17 @@ export function usePurchaseOrderActions(loadOrdersCallback, orderList) {
     try {
       const orderRes = await purchaseApi.getOrder(id)
       if (!orderRes || !orderRes.data) { ElMessage.error('获取订单信息失败，无法更新状态'); return }
-      const orderData = orderRes.data
+      const orderData = parseResponseData(orderRes, orderRes.data)
       const currentStatus = orderData.status
       if (currentStatus === status) { ElMessage.info(`订单当前已经是"${getPurchaseStatusLabel(status)}"状态`); return }
       if (!isValidStatusTransition(currentStatus, status)) { ElMessage.error(`无法将订单从"${getPurchaseStatusLabel(currentStatus)}"状态转换为"${getPurchaseStatusLabel(status)}"状态`); return }
-      // 提交审批前必须已设置供应商，否则审批通过后无法到货/补设供应商
-      if (status === 'pending' && !hasPurchaseOrderSupplier(orderData)) {
-        ElMessage.warning('请先编辑订单并设置供应商，再提交审批')
-        return
+      // 提交审批前必须已设置供应商与有效采购金额，避免 0 金额订单流转至入库环节受阻
+      if (status === 'pending') {
+        const blockReason = getPurchaseOrderSubmitBlockReason(orderData)
+        if (blockReason) {
+          ElMessage.warning(blockReason)
+          return
+        }
       }
       await ElMessageBox.confirm(`确定要${PURCHASE_STATUS_ACTION_TEXT[status] || '更新'}此采购订单吗？`, '提示', { confirmButtonText: '确定', cancelButtonText: '取消', type: 'warning' })
       await purchaseApi.updateOrderStatus(id, status)
@@ -460,13 +513,19 @@ export function usePurchaseOrderActions(loadOrdersCallback, orderList) {
         ElMessage.warning(`有 ${missingSupplier.length} 个订单未设置供应商，请先编辑设置后再提交审批`)
         return
       }
+      const missingAmount = orders.filter(order => !hasPurchaseOrderAmount(order))
+      if (missingAmount.length > 0) {
+        ElMessage.warning(`有 ${missingAmount.length} 个订单未填写采购单价/金额，请先编辑填写后再提交审批`)
+        return
+      }
       await ElMessageBox.confirm(`确定要批量提交选中的 ${orders.length} 个订单吗？`, '批量提交', { confirmButtonText: '确定', cancelButtonText: '取消', type: 'warning' })
       const response = await purchaseApi.batchUpdateOrderStatus(orders.map(order => order.id), 'pending')
       const data = parseResponseData(response, {})
       const successCount = Number(data.successCount) || 0
       const failCount = Number(data.failCount) || 0
+      const firstFailureMessage = Array.isArray(data.failures) ? data.failures.find(item => item?.message)?.message : ''
       if (successCount > 0) { ElMessage.success(`成功提交 ${successCount} 个订单${failCount > 0 ? `，${failCount} 个失败` : ''}`); clearSelection(); await refreshOrders() }
-      else ElMessage.error('批量提交失败')
+      else ElMessage.error(firstFailureMessage || '批量提交失败')
     } catch (error) { if (error !== 'cancel' && error !== 'close') { console.error('批量提交失败:', error); ElMessage.error(getRequestErrorMessage(error, '批量提交失败')) } }
     finally { batchLoading.value = false }
   }
@@ -479,6 +538,8 @@ export function usePurchaseOrderActions(loadOrdersCallback, orderList) {
     orderStats, formatDate, formatCurrency, getStatusText, getStatusType,
     getCountdownText, getCountdownType,
     hasPurchaseOrderSupplier,
+    hasPurchaseOrderAmount,
+    getPurchaseOrderSubmitBlockReason,
     viewOrder, viewRequisition, updateStatus, deleteOrder,
     openReceiveDialog, handleReceiveQuantityChange, confirmReceive, updateReceiving, submitPurchaseArrival,
     printOrder,

@@ -553,11 +553,6 @@ const formatOnlineTime = (seconds) => {
   background: var(--el-color-primary-light-9);
 }
 
-.profile-nav-item:focus-visible {
-  outline: 3px solid var(--el-color-primary-light-6);
-  outline-offset: 2px;
-}
-
 .nav-icon {
   width: 40px;
   height: 40px;

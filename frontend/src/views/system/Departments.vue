@@ -71,7 +71,7 @@
           <strong>组织机构序时台账</strong>
           <TableInteractionHelp content="管理组织架构层级，单击行选中办理业务，双击查看详情" />
         </div>
-        <div class="journal-actions" role="toolbar" aria-label="列表操作" tabindex="0">
+        <div class="journal-actions" role="toolbar" aria-label="列表操作">
           <div v-if="checkedRows.length < 2" class="journal-actions">
             <el-button size="small" :disabled="!selectedDepartment || loading || actionBusy" @click="handleView(selectedDepartment)">查看详情</el-button>
             <el-button
@@ -136,7 +136,7 @@
           </div>
           <BatchActionBar v-show="checkedRows.length > 1" :rows="checkedRows" :actions="batchActions" :refresh="loadDepartments" :loading="loading || actionBusy || saveLoading" @busy-change="actionBusy = $event" @complete="handleBatchComplete" />
         </div>
-        <div tabindex="0" class="journal-selection" aria-live="polite">
+        <div class="journal-selection" aria-live="polite">
           <span v-if="checkedRows.length">已勾选 <strong>{{ checkedRows.length }}</strong> 条机构</span>
           <template v-if="selectedDepartment">
             <span>编码：<strong>{{ selectedDepartment.code }}</strong></span>

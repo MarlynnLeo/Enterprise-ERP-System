@@ -737,4 +737,18 @@ describe('production plan detail navigation', () => {
     }))
     expect(messageError).not.toHaveBeenCalled()
   })
+
+  test('completed plans render a dash instead of falling back to raw sufficient text in the stock column', async () => {
+    const { ElTable, ElTableColumn } = await vi.importActual('element-plus/es/components/table/index')
+    await openDetailPage([
+      { ...plan(1), status: 'completed', materialStockStatus: 'sufficient' },
+      { ...plan(2), status: 'in_progress', materialStockStatus: 'sufficient' }
+    ], { ElTable, ElTableColumn })
+    const rows = wrapper.findAll('.business-journal .el-table__body tbody tr')
+    expect(rows).toHaveLength(2)
+    expect(rows[0].text()).not.toContain('sufficient')
+    expect(rows[0].text()).toContain('—')
+    expect(rows[1].text()).toContain('充足')
+    expect(rows[1].text()).not.toContain('sufficient')
+  })
 })

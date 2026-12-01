@@ -232,11 +232,13 @@
               v-model="currentItem.quantity"
               name="quantity"
               label="采购数量"
-              placeholder="请输入采购数量"
+              placeholder="请输入大于0的采购数量"
               type="number"
+              required
               :rules="[
                 { required: true, message: '请输入采购数量' },
-                { pattern: /^[0-9]+(\.[0-9]+)?$/, message: '请输入有效的数量' }
+                { pattern: /^[0-9]+(\.[0-9]+)?$/, message: '请输入有效的数量' },
+                { validator: (val) => Number(val) > 0, message: '采购数量必须大于0' }
               ]"
             />
 
@@ -244,11 +246,13 @@
               v-model="currentItem.unitPrice"
               name="unitPrice"
               label="单价"
-              placeholder="请输入单价"
+              placeholder="请输入大于0的单价"
               type="number"
+              required
               :rules="[
                 { required: true, message: '请输入单价' },
-                { pattern: /^[0-9]+(\.[0-9]+)?$/, message: '请输入有效的单价' }
+                { pattern: /^[0-9]+(\.[0-9]+)?$/, message: '请输入有效的单价' },
+                { validator: (val) => Number(val) > 0, message: '采购单价必须大于0' }
               ]"
             />
 
@@ -578,6 +582,14 @@ import { getBusinessDate } from '@/utils/format'
       // 计算小计
       const quantity = parseFloat(currentItem.quantity) || 0
       const unitPrice = parseFloat(currentItem.unitPrice) || 0
+      if (quantity <= 0) {
+        showToast('采购数量必须大于0')
+        return
+      }
+      if (unitPrice <= 0) {
+        showToast('采购单价必须大于0')
+        return
+      }
       currentItem.totalPrice = quantity * unitPrice
 
       if (editingIndex.value >= 0) {
@@ -655,17 +667,21 @@ import { getBusinessDate } from '@/utils/format'
 
       const items = order.items || []
       orderItems.value = Array.isArray(items)
-        ? items.map((item) => ({
-            materialId: item.materialId,
-            materialName: item.materialName || item.name || '',
-            materialCode: item.materialCode || item.code || '',
-            specification: item.specification || item.specs || '',
-            quantity: item.quantity,
-            unitPrice: item.unitPrice,
-            totalPrice: item.amount || item.totalPrice || (Number(item.quantity) || 0) * (Number(item.unitPrice) || 0),
-            unit: item.unit || item.unitName || '件',
-            remarks: item.remarks || ''
-          }))
+        ? items.map((item) => {
+            const rawPrice = Number(item.unitPrice ?? item.price)
+            const unitPrice = Number.isFinite(rawPrice) && rawPrice > 0 ? rawPrice : ''
+            return {
+              materialId: item.materialId,
+              materialName: item.materialName || item.name || '',
+              materialCode: item.materialCode || item.code || '',
+              specification: item.specification || item.specs || '',
+              quantity: item.quantity,
+              unitPrice,
+              totalPrice: unitPrice === '' ? 0 : (item.amount || item.totalPrice || (Number(item.quantity) || 0) * unitPrice),
+              unit: item.unit || item.unitName || '件',
+              remarks: item.remarks || ''
+            }
+          })
         : []
     } catch (error) {
       console.error('加载采购订单失败:', error)
@@ -690,6 +706,16 @@ import { getBusinessDate } from '@/utils/format'
 
       if (orderItems.value.length === 0) {
         showToast('请添加订单明细')
+        return
+      }
+
+      const invalidPriceIndex = orderItems.value.findIndex((item) => {
+        const qty = parseFloat(item.quantity)
+        const price = parseFloat(item.unitPrice)
+        return !Number.isFinite(qty) || qty <= 0 || !Number.isFinite(price) || price <= 0
+      })
+      if (invalidPriceIndex >= 0) {
+        showToast(`第 ${invalidPriceIndex + 1} 行数量或单价无效，请填写大于0的金额后再保存`)
         return
       }
 

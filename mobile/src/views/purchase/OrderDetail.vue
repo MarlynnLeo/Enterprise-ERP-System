@@ -144,12 +144,12 @@
             block
             @click="submitForApproval"
             :loading="actionLoading"
-            :disabled="!hasSupplier"
+            :disabled="Boolean(submitBlockReason)"
             style="margin-bottom: 10px"
           >
             提交审批
           </Button>
-          <div v-if="!hasSupplier" class="supplier-hint">请先编辑订单并设置供应商后再提交审批</div>
+          <div v-if="submitBlockReason" class="supplier-hint">{{ submitBlockReason }}</div>
           <Button
             v-permission="'purchase:orders:delete'"
             type="danger"
@@ -271,9 +271,49 @@
 
   // === 状态操作 === //
 
+  const MASKED_AMOUNT_PLACEHOLDER = '***'
+  const isMaskedAmount = (value) => typeof value === 'string' && value.trim() === MASKED_AMOUNT_PLACEHOLDER
+  const isPositiveAmount = (value) => {
+    if (value === null || value === undefined || value === '') return false
+    const num = Number(typeof value === 'string' ? value.replace(/,/g, '').trim() : value)
+    return Number.isFinite(num) && num > 0
+  }
+
   const hasSupplier = computed(() => {
     const id = order.value?.supplierId
     return !(id === null || id === undefined || id === '' || id === 0 || id === '0')
+  })
+
+  const hasValidAmount = computed(() => {
+    if (!order.value) return false
+    const items = Array.isArray(orderItems.value) ? orderItems.value : []
+    if (items.length > 0) {
+      const allPriced = items.every((item) => {
+        const rawPrice = item?.unitPrice ?? item?.price
+        return isMaskedAmount(rawPrice) || isPositiveAmount(rawPrice)
+      })
+      if (!allPriced) return false
+    }
+    const rawTotal = order.value.totalAmount
+    if (isMaskedAmount(rawTotal)) return true
+    if (rawTotal === null || rawTotal === undefined || rawTotal === '') {
+      return items.length > 0
+    }
+    return isPositiveAmount(rawTotal)
+  })
+
+  const submitBlockReason = computed(() => {
+    if (!order.value) return ''
+    if (!hasSupplier.value && !hasValidAmount.value) {
+      return '请先编辑订单并设置供应商及采购金额后再提交审批'
+    }
+    if (!hasSupplier.value) {
+      return '请先编辑订单并设置供应商后再提交审批'
+    }
+    if (!hasValidAmount.value) {
+      return '请先编辑订单并填写采购单价/金额后再提交审批'
+    }
+    return ''
   })
 
   // 草稿 → 提交审批 (draft → pending)
@@ -282,8 +322,8 @@
     const orderId = order.value.id
     actionLoading.value = true
     try {
-      if (!hasSupplier.value) {
-        showToast('请先编辑订单并设置供应商后再提交审批')
+      if (submitBlockReason.value) {
+        showToast(submitBlockReason.value)
         return
       }
       await showConfirmDialog({ title: '提交审批', message: '确定提交该订单进行审批？' })

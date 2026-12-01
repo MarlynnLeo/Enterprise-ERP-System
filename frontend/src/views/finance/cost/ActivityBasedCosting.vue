@@ -49,7 +49,7 @@
               <strong>作业定义序时台账</strong>
               <TableInteractionHelp content="管理作业成本池与动因分配率。单击行选中作业，双击快速打开编辑对话框" />
             </div>
-            <div class="journal-actions" role="toolbar" aria-label="列表操作" tabindex="0">
+            <div class="journal-actions" role="toolbar" aria-label="列表操作">
               <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
                 <el-button
                   v-if="canCreateActivity"
@@ -109,7 +109,7 @@
                 </template>
               </BatchActionBar>
             </div>
-            <div tabindex="0" class="journal-selection" aria-live="polite">
+            <div class="journal-selection" aria-live="polite">
               <template v-if="selectedActivity">
                 <span>作业编码：<strong>{{ selectedActivity.code }}</strong></span>
                 <span>作业名称：<strong>{{ selectedActivity.name }}</strong></span>

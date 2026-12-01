@@ -910,8 +910,6 @@ async function handleClearChat() {
   border-color: var(--color-primary);
   background: var(--color-bg-base);
   box-shadow: none;
-  outline: 2px solid var(--color-primary);
-  outline-offset: 2px;
 }
 .composer-textarea,
 .composer-textarea:focus,
@@ -1656,15 +1654,5 @@ textarea.composer-textarea:focus-visible {
 .quick-pill-card {
   text-align: left;
   font: inherit;
-}
-.icon-pill-btn:focus-visible,
-.quick-pill-card:focus-visible,
-.composer-send-btn:focus-visible,
-.inspector-tab-btn:focus-visible,
-.text-tool-btn:focus-visible,
-.guide-card:focus-visible,
-.rf-chip:focus-visible {
-  outline: 2px solid var(--color-primary);
-  outline-offset: 2px;
 }
 </style>

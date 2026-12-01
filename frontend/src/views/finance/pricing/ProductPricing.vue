@@ -83,7 +83,7 @@
           <strong>产品销售定价序时台账</strong>
           <TableInteractionHelp content="管理产品BOM核算成本、成本加成率与建议售价。单击行选中产品，双击快速打开定价策略抽屉" />
         </div>
-        <div class="journal-actions" role="toolbar" aria-label="列表操作" tabindex="0">
+        <div class="journal-actions" role="toolbar" aria-label="列表操作">
           <div v-if="pricingCheckedRows.length < 2" class="journal-actions">
             <el-button
               v-if="selectedProduct"
@@ -136,7 +136,7 @@
             <span>已勾选 {{ pricingCheckedRows.length }} 种产品；请逐种核对成本与售价后调整定价。</span>
           </div>
         </div>
-        <div tabindex="0" class="journal-selection" aria-live="polite">
+        <div class="journal-selection" aria-live="polite">
           <template v-if="selectedProduct && pricingCheckedRows.length < 2">
             <span>产品编码：<strong>{{ selectedProduct.productCode }}</strong></span>
             <span>产品名称：<strong>{{ selectedProduct.productName }}</strong></span>

@@ -333,12 +333,6 @@
   background: var(--color-bg-hover) !important;
 }
 
-:root[data-theme] .module-page:not(.dashboard-page) .stat-card[role="button"]:focus-visible,
-:root[data-theme] .settlement-dashboard .stat-card[role="button"]:focus-visible {
-  outline: 2px solid var(--color-primary);
-  outline-offset: -2px;
-}
-
 /* 财务摘要和嵌套统计采用相同紧凑横向摘要条密度 */
 :root[data-theme] .module-page:not(.dashboard-page) .summary-row:has(.stat-card),
 :root[data-theme] .module-page:not(.dashboard-page) .el-row.mb-md:has(> .el-col > .stat-card),

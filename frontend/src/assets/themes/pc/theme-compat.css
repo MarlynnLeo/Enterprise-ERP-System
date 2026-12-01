@@ -998,16 +998,8 @@
 }
 
 /* ======================================================
-   el-descriptions — 暗色主题兜底（文字色由 theme-components.css 统一）
+   el-descriptions — 边框与明暗表面由 theme-components.css 统一治理
    ====================================================== */
-[data-theme] .el-descriptions__label,
-[data-theme] .el-descriptions__content {
-  background: var(--color-bg-section);
-}
-
-[data-theme] .el-descriptions__body .el-descriptions__cell {
-  border-color: var(--color-border-base);
-}
 
 /* ======================================================
    el-collapse — 暗色主题兜底

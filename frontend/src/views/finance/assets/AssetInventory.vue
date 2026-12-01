@@ -59,7 +59,7 @@
           <strong>资产盘点序时台账</strong>
           <TableInteractionHelp content="管理资产账实核对任务与盘点盈亏报告。单击行选中任务，双击快速打开盘点执行与报告" />
         </div>
-        <div class="journal-actions" role="toolbar" aria-label="列表操作" tabindex="0">
+        <div class="journal-actions" role="toolbar" aria-label="列表操作">
           <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
             <el-button
               v-permission="'finance:assets:create'"
@@ -104,7 +104,7 @@
             </template>
           </BatchActionBar>
         </div>
-        <div tabindex="0" class="journal-selection" aria-live="polite">
+        <div class="journal-selection" aria-live="polite">
           <template v-if="selectedInventory">
             <span>盘点单号：<strong>{{ selectedInventory.inventoryNo }}</strong></span>
             <span>标题：<strong>{{ selectedInventory.title }}</strong></span>

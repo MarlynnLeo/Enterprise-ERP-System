@@ -134,6 +134,9 @@ async function createMatch(ctx, receipt) {
   assert.equal(match.status, 'matched', 'Fixture PO and actual receipt quantities/prices must match without forced variance');
   await dataRow(ctx.page, match.match_no).waitFor();
   await snapshot(ctx, `match-${match.id}-matched`);
+  await ctx.asActor('reviewer');
+  await ctx.navigate(`${ctx.baseUrl}/finance/ap/three-way-match`);
+  await dataRow(ctx.page, match.match_no).waitFor();
   await action(ctx, 'POST', `/api/finance/integration/three-way-match/${match.id}/confirm`, async () => {
     await clickRecordAction(ctx.page, dataRow(ctx.page, match.match_no), '确认匹配');
     await confirmMessage(ctx);

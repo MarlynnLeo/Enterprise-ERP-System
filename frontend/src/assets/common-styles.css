@@ -800,8 +800,8 @@
   text-overflow: ellipsis;
 }
 
-/* Rich record summaries remain readable by keyboard and horizontal scroll. */
-:is(.module-page, .business-table) .journal-toolbar > .journal-selection[tabindex="0"] {
+/* Rich record summaries remain readable by horizontal scroll without focusing the container. */
+:is(.module-page, .business-table) .journal-toolbar > .journal-selection {
   overflow-x: auto;
   overflow-y: hidden;
 }
@@ -873,11 +873,6 @@
 
 :is(.module-page, .business-table) .journal-table.el-table tr.current-row :is(.el-link, .el-button.is-link, .el-button.is-text) {
   color: var(--color-primary-text, var(--color-primary)) !important;
-}
-
-.business-journal:focus-visible {
-  outline: 2px solid var(--color-primary);
-  outline-offset: 3px;
 }
 
 /* Keep both rows reserved on compact lists, even before a row is selected. */

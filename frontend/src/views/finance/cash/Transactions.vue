@@ -213,7 +213,7 @@
           <strong>银行流水序时簿</strong>
           <TableInteractionHelp content="序时记录银行账户收支流水，单击选中行，双击查看详情并办理业务" />
         </div>
-        <div class="journal-actions" role="toolbar" aria-label="列表操作" tabindex="0">
+        <div class="journal-actions" role="toolbar" aria-label="列表操作">
           <div
             v-if="checkedRows.length < 2 && !batchBusy && !transferBatchBusy"
             class="journal-actions"
@@ -376,7 +376,7 @@
             </template>
           </BatchActionBar>
         </div>
-        <div tabindex="0" class="journal-selection" aria-live="polite">
+        <div class="journal-selection" aria-live="polite">
           <template v-if="selectedTransaction">
             <span
               >已选单据：<strong>{{

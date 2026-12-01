@@ -257,7 +257,8 @@
       v-model="detailsVisible"
       title="出库单详情"
       mode="view"
-      width="1200px"
+      content-width="wide"
+      width="880px"
       :detail-navigation="salesOutboundViewNavigation"
       :detail-source="approvalTableRef"
       :detail-record="currentOutbound"
@@ -283,34 +284,35 @@
           :active="detailsVisible && !detailsLoading"
           :source-id="currentOutbound.id"
           :source-no="currentOutbound.outboundNo"
+          :prefetched="prefetchedOutboundApproval"
           @changed="handleApprovalChanged"
         />
 
         <el-divider>出库明细</el-divider>
 
-        <el-table :data="currentOutbound.items || []" class="w-full" border stripe>
-          <el-table-column type="index" label="序号" width="60" align="center" />
-          <el-table-column label="物料编码" min-width="140" show-overflow-tooltip>
+        <el-table :data="currentOutbound.items || []" class="w-full" border stripe table-layout="fixed">
+          <el-table-column type="index" label="序号" width="55" align="center" />
+          <el-table-column label="物料编码" width="120" show-overflow-tooltip>
             <template #default="{ row }">
               <span class="font-medium">{{ row.materialCode || row.productCode || row.code || '-' }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="物料名称" min-width="160" show-overflow-tooltip>
+          <el-table-column label="物料名称" width="160" show-overflow-tooltip>
             <template #default="{ row }">
               <span>{{ row.materialName || row.productName || row.name || '-' }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="规格" min-width="150" show-overflow-tooltip>
+          <el-table-column label="规格" min-width="220" show-overflow-tooltip>
             <template #default="{ row }">
               <span>{{ row.specification || row.specs || row.productSpecs || '-' }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="出库数量" width="110" align="right" header-align="right">
+          <el-table-column label="出库数量" width="95" align="right" header-align="right">
             <template #default="{ row }">
               <span class="font-bold text-primary">{{ row.quantity != null ? row.quantity : '-' }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="单位" width="80" align="center">
+          <el-table-column label="单位" width="70" align="center">
             <template #default="{ row }">
               <span>{{ row.unitName || row.unit || row.unit_name || '-' }}</span>
             </template>
@@ -690,6 +692,7 @@ import printService from '@/services/printService'
 import { Search, Refresh, Plus } from '@element-plus/icons-vue'
 import InventoryApprovalPanel from '@/components/inventory/InventoryApprovalPanel.vue'
 import InventoryBatchApproval from '@/components/inventory/InventoryBatchApproval.vue'
+import { preloadInventoryApprovalSnapshot } from '@/components/inventory/inventoryApprovalLoader'
 const authStore = useAuthStore()
 let detailRequestSequence = 0
 let detailLoadedForSession = false
@@ -742,6 +745,7 @@ const detailsLoading = ref(false)
 const dialogType = ref('create')
 const outboundFormRef = ref(null)
 const currentOutbound = ref(null)
+const prefetchedOutboundApproval = ref(null)
 // 客户产品查询相关
 const customerProductsDialogVisible = ref(false)
 const customerProductsLoading = ref(false)
@@ -924,6 +928,16 @@ const showDetails = async (row) => {
     if (request !== detailRequestSequence || !detailsVisible.value) return
     const data = parseResponseData(response, null)
     if (!data?.id) throw new Error('出库单详情为空')
+    const approvalSnapshot = await preloadInventoryApprovalSnapshot({
+      canView: authStore.canViewInventoryApproval,
+      user: authStore.user,
+      revision: request,
+      sourceType: 'sales_outbound',
+      sourceId: data.id,
+      sourceNo: data.outboundNo,
+    })
+    if (request !== detailRequestSequence || !detailsVisible.value) return
+    prefetchedOutboundApproval.value = approvalSnapshot
     currentOutbound.value = { ...data, items: data.items || [] }
     detailLoadedForSession = true
     setCurrentViewOutbound(row)
@@ -937,6 +951,7 @@ const showDetails = async (row) => {
 }
 
 const clearOutboundDetail = () => {
+  prefetchedOutboundApproval.value = null
   detailLoadedForSession = false
   detailRequestSequence += 1
   detailsLoading.value = false

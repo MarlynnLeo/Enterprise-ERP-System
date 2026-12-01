@@ -74,9 +74,9 @@ html.dark {
   color-scheme: dark;
 }
 
-:where(a, input, textarea, select, [tabindex]):focus-visible {
-  outline: 2px solid var(--color-primary-text);
-  outline-offset: 2px;
+:focus,
+:focus-visible {
+  outline: none !important;
 }
 
 button, input, select, textarea, optgroup, option, code, kbd, pre, samp {

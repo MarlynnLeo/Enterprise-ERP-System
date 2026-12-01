@@ -396,10 +396,21 @@ function renderCategoryChart() {
 
   const catList = Array.isArray(rawCategories.value) ? rawCategories.value : []
   const labels = catList.length > 0 ? catList.map(item => item.categoryName || item.name || '未分类') : ['暂无数据']
-  const data = catList.length > 0 ? catList.map(item => toNumber(item.totalAmount ?? item.amount ?? item.value)) : [0]
+  const hasNumericAmount = catList.some(item => {
+    const raw = item.totalAmount ?? item.amount ?? item.value
+    return raw != null && raw !== '' && raw !== '***' && Number.isFinite(Number(raw))
+  })
+  const useOrderCount = !hasNumericAmount && catList.some(item => Number(item.orderCount) > 0)
+  const data = catList.length > 0
+    ? catList.map(item => (useOrderCount
+      ? toNumber(item.orderCount)
+      : toNumber(item.totalAmount ?? item.amount ?? item.value)))
+    : [0]
 
   const config = createPieChartConfig({
-    tooltipFormatter: context => `${context.label}: ${formatCurrency(context.raw)}`
+    tooltipFormatter: context => (useOrderCount
+      ? `${context.label}: ${formatQuantity(context.raw)} 单`
+      : `${context.label}: ${formatCurrency(context.raw)}`)
   })
 
   categoryInstance = new Chart(ctx, {

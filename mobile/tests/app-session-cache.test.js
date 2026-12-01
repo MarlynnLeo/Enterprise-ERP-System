@@ -122,4 +122,38 @@ describe('mobile cached pages belong to one authenticated session', () => {
     await flushPromises()
     expect(stats()).toEqual(['444', '222', '333'])
   })
+
+  it('keeps guest login route mounted while auth state transitions during login', async () => {
+    let unmounted = false
+    const GuestLogin = defineComponent({
+      name: 'Login',
+      setup() {
+        return () => h('div', { class: 'guest-login-view' }, 'login')
+      },
+      beforeUnmount() {
+        unmounted = true
+      }
+    })
+    router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/login', name: 'Login', component: GuestLogin, meta: { allowGuest: true } },
+        { path: '/', name: 'Home', component: Home }
+      ]
+    })
+    auth.clearClientSession()
+    await router.push('/login')
+    await router.isReady()
+    wrapper = mount(App, {
+      global: { plugins: [pinia, router], stubs: { ErrorBoundary: { template: '<div><slot /></div>' } } }
+    })
+    await flushPromises()
+    const loginUid = wrapper.findComponent(GuestLogin).vm.$.uid
+    auth.user = { id: 2, username: 'account-B' }
+    auth.permissions = ['*']
+    auth.permissionsLoaded = true
+    await flushPromises()
+    expect(unmounted).toBe(false)
+    expect(wrapper.findComponent(GuestLogin).vm.$.uid).toBe(loginUid)
+  })
 })

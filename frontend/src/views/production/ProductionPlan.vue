@@ -1822,6 +1822,7 @@ onBeforeUnmount(() => {
                 未知
               </el-tag>
             </div>
+            <span v-else class="text-secondary">—</span>
           </template>
         </el-table-column>
         <template #actions="scope">

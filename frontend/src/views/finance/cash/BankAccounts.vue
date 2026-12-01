@@ -66,7 +66,7 @@
           <strong>银行账户序时台账</strong>
           <TableInteractionHelp content="序时管理银行账户资金状况与收支变动。单击行选中账户，双击查看交易明细" />
         </div>
-        <div class="journal-actions" role="toolbar" aria-label="列表操作" tabindex="0">
+        <div class="journal-actions" role="toolbar" aria-label="列表操作">
           <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
             <el-button
               v-permission="'finance:cash:create'"
@@ -134,7 +134,7 @@
             </template>
           </BatchActionBar>
         </div>
-        <div tabindex="0" class="journal-selection" aria-live="polite">
+        <div class="journal-selection" aria-live="polite">
           <template v-if="selectedAccount && selectedAccount.id">
             <span>已选账户：<strong>{{ selectedAccount.accountName }}</strong></span>
             <span>账号：<strong>{{ maskBankAccount(selectedAccount.accountNumber) }}</strong></span>

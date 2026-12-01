@@ -338,11 +338,6 @@ function applyFrame(id) {
   background: var(--color-bg-hover);
 }
 
-.frame-tile:focus-visible {
-  outline: 3px solid var(--color-primary-light-5);
-  outline-offset: 2px;
-}
-
 .frame-tile.active {
   border-color: var(--color-success);
   background: var(--color-success-light, color-mix(in srgb, var(--color-success) 8%, var(--color-bg-base)));

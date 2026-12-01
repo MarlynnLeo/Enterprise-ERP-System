@@ -151,12 +151,6 @@
 .workspace-layout .navigation-tabs .navigation-tabs__scroll { height: 28px; width: 28px; border-radius: 6px; }
 .workspace-layout .navigation-tabs .navigation-tabs__others { min-height: 28px; padding: 4px 8px; border-radius: 6px; color: var(--color-text-muted); }
 
-/* Scope shared control names to this shell; a focus ring must remain visible on each surface. */
-.workspace-layout .app-header :is(.icon-button, .search-trigger, .theme-selector, .notification-bell, .icon-button-wrapper, .user-info):focus-visible,
-.workspace-layout .navigation-tabs button:focus-visible {
-  outline: 2px solid var(--color-primary);
-  outline-offset: -2px;
-}
 .workspace-layout .app-header .user-info { border-radius: 6px !important; }
 .workspace-layout .app-header .user-info:hover {
   background: var(--color-bg-hover);
@@ -274,7 +268,6 @@
   background: var(--color-bg-base);
   color: var(--shell-sidebar-active-text, var(--color-primary-text, var(--color-primary)));
 }
-.workspace-layout .workspace-module:focus-visible { outline: 2px solid var(--workspace-rail-text); outline-offset: -2px; }
 .workspace-layout .workspace-rail__footer { display: none; }
 .workspace-layout .workspace-panel {
   display: flex;
@@ -369,8 +362,6 @@
 .workspace-layout .workspace-filter:focus-within {
   border-color: var(--color-primary);
   background: var(--color-bg-base);
-  outline: 2px solid color-mix(in srgb, var(--color-primary) 18%, transparent);
-  outline-offset: 0;
   box-shadow: none !important;
 }
 .workspace-layout .workspace-filter > .el-icon { flex: none; font-size: 14px; color: var(--color-text-muted); }
@@ -426,8 +417,6 @@
   display: none;
 }
 .workspace-layout .workspace-panel__menu .app-menu-item.is-active:hover { background: var(--color-primary-light-8) !important; }
-.workspace-layout .workspace-panel__menu .app-menu-item:focus-visible,
-.workspace-layout .workspace-panel__close:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; }
 .workspace-layout .workspace-panel__menu .app-menu-icon-badge {
   display: inline-flex;
   align-items: center;

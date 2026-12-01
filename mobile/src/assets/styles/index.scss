@@ -56,13 +56,9 @@ button:where([class]) {
   padding: 0;
 }
 
-button:focus:not(:focus-visible) {
-  outline: none;
-}
-
+button:focus,
 button:focus-visible {
-  outline: 2px solid var(--color-primary-text);
-  outline-offset: 2px;
+  outline: none;
 }
 
 // 输入框样式重置

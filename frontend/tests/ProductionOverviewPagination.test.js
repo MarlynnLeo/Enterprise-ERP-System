@@ -26,7 +26,7 @@ vi.mock('element-plus/es/components/message/index', () => ({ ElMessage: { warnin
 vi.mock('element-plus/es/components/message/style/css', () => ({}))
 
 const passthrough = { template: '<div><slot/><slot name="header"/></div>' }
-const Table = defineComponent({ name: 'ElTable', props: ['data'], setup: () => () => h('div') })
+const Table = defineComponent({ name: 'ElTable', props: ['data', 'maxHeight'], setup: () => () => h('div') })
 const Pagination = defineComponent({
   name: 'ElPagination', props: ['total', 'pageSize', 'currentPage'],
   emits: ['update:currentPage', 'current-change'], setup: () => () => h('div')
@@ -53,6 +53,7 @@ describe('production overview task query', () => {
     pagination.vm.$emit('current-change', 3)
     await flushPromises()
     expect(tasks).toHaveBeenLastCalledWith(expect.objectContaining({ page: 3, pageSize: 25 }))
+    expect(wrapper.getComponent(Table).props('maxHeight')).toBe(400)
     expect(wrapper.getComponent(Table).props('data')[0]).toMatchObject({ id: 51, specs: 'M8' })
     wrapper.vm.search = '生产中'
     await wrapper.vm.$nextTick()

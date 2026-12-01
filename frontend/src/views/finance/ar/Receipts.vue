@@ -117,7 +117,7 @@
           <strong>客户收款序时簿</strong>
           <TableInteractionHelp content="单击选中单据，双击查看单据并办理业务" />
         </div>
-        <div class="journal-actions" role="toolbar" aria-label="列表操作" tabindex="0">
+        <div class="journal-actions" role="toolbar" aria-label="列表操作">
           <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
             <el-button
               size="small"
@@ -170,7 +170,7 @@
             </template>
           </BatchActionBar>
         </div>
-        <div tabindex="0" class="journal-selection" aria-live="polite">
+        <div class="journal-selection" aria-live="polite">
           <template v-if="selectedReceipt">
             <span>已选收款：<strong>{{ selectedReceipt.receiptNumber }}</strong></span>
             <span>{{ selectedReceipt.customerName }}</span>

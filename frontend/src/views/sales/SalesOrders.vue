@@ -503,7 +503,8 @@
       v-model="detailsVisible"
       title="订单详情"
       mode="view"
-      width="1100px"
+      content-width="wide"
+      width="880px"
       :detail-navigation="orderViewNavigation"
       :detail-source="orderTableRef"
       :detail-record="currentOrder"
@@ -529,38 +530,38 @@
           </el-descriptions>
           <el-divider content-position="center">订单物料明细</el-divider>
           <el-table :data="currentOrder.items || []" border class="w-full purchase-view-table" table-layout="fixed">
-            <el-table-column label="物料编码" width="140" show-overflow-tooltip>
+            <el-table-column label="物料编码" width="108" show-overflow-tooltip>
               <template #default="{ row }">
                 {{ row.materialCode || row.productCode || row.code || '-' }}
               </template>
             </el-table-column>
-            <el-table-column label="物料名称" min-width="160" show-overflow-tooltip>
+            <el-table-column label="物料名称" width="140" show-overflow-tooltip>
               <template #default="{ row }">
                 {{ row.materialName || row.name || '-' }}
               </template>
             </el-table-column>
-            <el-table-column label="规格" width="120" show-overflow-tooltip>
+            <el-table-column label="规格" min-width="190" show-overflow-tooltip>
               <template #default="{ row }">
                 {{ row.specification || row.productSpecs || '-' }}
               </template>
             </el-table-column>
-            <el-table-column prop="quantity" label="数量" width="80" />
-            <el-table-column prop="unitName" label="单位" width="60" align="center" show-overflow-tooltip>
+            <el-table-column prop="quantity" label="数量" width="70" />
+            <el-table-column prop="unitName" label="单位" width="55" align="center" show-overflow-tooltip>
               <template #default="{ row }">
                 {{ row.unitName || row.unit || '-' }}
               </template>
             </el-table-column>
-            <el-table-column label="单价" width="100">
+            <el-table-column label="单价" width="85">
               <template #default="{ row }">
                 {{ formatCurrency(row.unitPrice) }}
               </template>
             </el-table-column>
-            <el-table-column label="金额" width="100">
+            <el-table-column label="金额" width="90">
               <template #default="{ row }">
                 {{ formatCurrency(row.amount) }}
               </template>
             </el-table-column>
-            <el-table-column prop="remarks" label="备注" min-width="140" show-overflow-tooltip>
+            <el-table-column prop="remarks" label="备注" width="85" show-overflow-tooltip>
               <template #default="{ row }">
                 {{ row.remarks || '-' }}
               </template>

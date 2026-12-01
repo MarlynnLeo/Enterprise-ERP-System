@@ -704,11 +704,6 @@ async function reloadSavedRecord() {
   font-size: 13px;
   cursor: pointer;
 }
-.workbench-edit:focus-visible,
-.workbench-controls select:focus-visible {
-  outline: 2px solid var(--color-primary, #2563eb);
-  outline-offset: 2px;
-}
 .workbench-loading {
   display: flex;
   align-items: center;

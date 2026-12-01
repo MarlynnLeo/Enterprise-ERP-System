@@ -111,6 +111,7 @@
   max-height: var(--app-dialog-modal-body-max-height);
   background-color: inherit;
   overflow: auto;
+  scrollbar-gutter: stable;
   box-sizing: border-box;
 }
 
@@ -162,8 +163,7 @@
 }
 
 .app-dialog-view-body .el-descriptions {
-  --el-descriptions-table-border: 1px solid
-    var(--el-border-color-lighter, var(--color-border-lighter));
+  --el-descriptions-table-border: 1px solid var(--color-border-base, var(--el-border-color, #e2e8f0));
 }
 
 .app-dialog-view-body .el-descriptions__label,

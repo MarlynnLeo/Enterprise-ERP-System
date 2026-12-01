@@ -15,6 +15,10 @@ const mocks = vi.hoisted(() => ({ list: vi.fn(), detail: vi.fn(), update: vi.fn(
 vi.mock('@/api/purchase', () => ({ purchaseApi: { outsourcedReceipts: {
   getList: mocks.list, getDetail: mocks.detail, updateStatus: mocks.update, receiveWithInspection: mocks.receive
 } }, createIdempotencyKey: mocks.idempotencyKey }))
+vi.mock('@/api/finance', () => ({ financeApi: { inventoryPostings: {
+  getBySource: vi.fn(async () => ({ data: {} })),
+  get: vi.fn(async () => ({ data: {} }))
+} } }))
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({
   hasPermission: () => mocks.allowed, hasChildPermission: () => false,
   permissionsLoaded: true, permissions: [], canViewInventoryApproval: true

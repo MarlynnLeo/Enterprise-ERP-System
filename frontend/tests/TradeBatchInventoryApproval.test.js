@@ -29,6 +29,12 @@ vi.mock('@/utils/optionLoaders', () => ({ loadLocationOptions: vi.fn(async () =>
 vi.mock('element-plus/es/components/message/index', () => ({ ElMessage: { error: mocks.error, warning: vi.fn(), success: vi.fn() } }))
 vi.mock('element-plus/es/components/message-box/index', () => ({ ElMessageBox: { confirm: mocks.confirm } }))
 vi.mock('@/services/printService', () => ({ default: {} }))
+vi.mock('@/api/finance', () => ({
+  inventoryPostings: {
+    getBySource: vi.fn(async () => ({ data: null })),
+    get: vi.fn(async () => ({ data: null })),
+  },
+}))
 vi.mock('@/components/inventory/InventoryApprovalPanel.vue', () => ({ default: {
   name: 'InventoryApprovalPanel', props: ['sourceId', 'active'], template: '<div />',
 } }))

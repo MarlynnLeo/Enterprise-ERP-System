@@ -16,67 +16,67 @@ ROOT = Path(__file__).resolve().parents[1]
 MANUALS = {
     "general": {
         "source": ROOT / "docs" / "ERP_操作手册与业务流程.md",
-        "output": ROOT / "docs" / "KACON_ERP_MES_操作手册与业务流程_V1.3.docx",
-        "version": "V1.3",
-        "date": "2026-08-03",
+        "output": ROOT / "docs" / "KACON_ERP_MES_操作手册与业务流程_V2.0.docx",
+        "version": "V2.0",
+        "date": "2026-11-30",
         "header": "KACON ERP/MES | 操作手册",
         "title": "KACON ERP/MES\n操作手册与业务流程",
-        "subtitle": "从主数据、业务单据到库存、生产、质量、财务和结账的统一操作指南",
+        "subtitle": "从主数据、业务单据、AI协同到库存财审、生产质量、多币种账簿与结账的统一操作指南",
         "meta": [
-            ("版本", "V1.3"),
-            ("整理日期", "2026-08-03"),
-            ("适用范围", "桌面端、移动端、系统管理员、各业务岗位及运维人员"),
-            ("编制依据", "当前代码、路由、权限、数据库迁移与自动化测试"),
+            ("版本", "V2.0"),
+            ("整理日期", "2026-11-30"),
+            ("适用范围", "桌面端、移动端、分流网关、系统管理员、各业务岗位及运维人员"),
+            ("编制依据", "当前源码、前后端路由、27个岗位权限基线、349个数据库迁移与全站审计验收"),
         ],
-        "callout": "本手册按系统当前实现整理。正式上线前，请由业务负责人用真实组织、仓库、会计科目和审批矩阵完成一次用户验收。",
-        "contents_callout": "快速定位：业务人员从第 5 节开始；主管重点阅读第 6、9、13 节；管理员和运维人员重点阅读第 4、7、11、12 节；移动端看第 8 节。目录条目可点击跳转。",
-        "subject": "ERP/MES 系统操作、端到端业务流程、上线初始化和运维",
-        "comments": "面向系统管理员、业务岗位和运维人员的综合操作说明",
-        "page_break_sections": {"13. 新用户可执行操作标准", "附录 A：岗位快速上手路径", "附录 B：上线验收核心场景"},
+        "callout": "本手册按 2026-11 最新系统实现与图文规范整理。正式上线或扩岗前，请结合岗位基线与测试账号完成闭环验收。",
+        "contents_callout": "快速定位：通用与AI新特性看第 5–6 节；端到端主流程看第 7 节；模块详解看第 8 节；移动端看第 9 节；管理员与运维看第 4、10–13 节。目录条目可点击跳转。",
+        "subject": "ERP/MES 系统操作、AI协同、端到端业务流程、上线初始化和运维",
+        "comments": "面向系统管理员、业务岗位和运维人员的图文综合操作说明（V2.0）",
+        "page_break_sections": {"14. 新用户可执行操作标准", "附录 A：岗位快速上手路径", "附录 B：上线验收核心场景"},
     },
     "department": {
         "source": ROOT / "docs" / "ERP_部门业务操作手册.md",
-        "output": ROOT / "docs" / "KACON_ERP_MES_部门业务操作手册_V1.3.docx",
-        "version": "V1.3",
-        "date": "2026-08-03",
+        "output": ROOT / "docs" / "KACON_ERP_MES_部门业务操作手册_V2.0.docx",
+        "version": "V2.0",
+        "date": "2026-11-30",
         "header": "KACON ERP/MES | 部门业务手册",
         "title": "KACON ERP/MES\n部门业务操作手册",
-        "subtitle": "给各部门同事的日常录入、审批、执行、交接与异常处理指南",
+        "subtitle": "给各部门同事的日常录入、AI协同、审批财审、交接与异常处理图文指南",
         "meta": [
-            ("版本", "V1.3"),
-            ("整理日期", "2026-08-03"),
+            ("版本", "V2.0"),
+            ("整理日期", "2026-11-30"),
             ("适用人员", "销售、采购、仓库、计划、生产、质量、财务、设备、人事及主管"),
-            ("使用目的", "统一部门操作、单据填写、审批交接和业务闭环"),
+            ("使用目的", "统一部门操作、单据填写、到货检验、独立财审、跨端协同和业务闭环"),
         ],
-        "callout": "本手册只说明业务操作。各部门应结合公司授权、合同、质量和财务制度执行，系统中没有的特殊业务请先向主管确认。",
-        "contents_callout": "快速定位：所有人先看第 3、4 节；销售看第 6、17 节；采购看第 7、17 节；仓库看第 8、19 节；计划/生产看第 9、18 节；质量看第 10、18 节；财务看第 11、17、18 节。目录条目可点击跳转。",
-        "subject": "ERP/MES 部门业务操作、审批、交接和异常处理",
-        "comments": "面向部门同事的业务操作说明",
+        "callout": "本手册只说明业务操作。各部门应结合岗位权限、单据内财审分离与公司财务制度执行，特殊业务请先向主管确认。",
+        "contents_callout": "快速定位：所有人先看第 3–4 节；AI协同看第 5 节；销售看第 7、18 节；采购看第 8、18 节；仓库看第 9、20 节；计划/生产看第 10、19 节；质量看第 11、19 节；财务看第 12、18、19 节。目录条目可点击跳转。",
+        "subject": "ERP/MES 部门业务操作、AI协同、审批财审、交接和异常处理",
+        "comments": "面向部门同事的图文业务操作说明（V2.0）",
         "bottom_margin": 0.6,
         "compact_numbered_sections": {
             "附录 B：业务单据交接模板",
             "附录 C：业务培训演练场景",
         },
-        "page_break_sections": {"17. 核心场景字段示例与预期结果"},
+        "page_break_sections": {"18. 核心场景字段示例与预期结果"},
     },
     "technical": {
         "source": ROOT / "docs" / "ERP_技术开发与交接文档.md",
-        "output": ROOT / "docs" / "KACON_ERP_MES_技术开发与交接文档_V1.1.docx",
-        "version": "V1.1",
-        "date": "2026-07-21",
+        "output": ROOT / "docs" / "KACON_ERP_MES_技术开发与交接文档_V2.0.docx",
+        "version": "V2.0",
+        "date": "2026-11-30",
         "header": "KACON ERP/MES | 技术交接文档",
         "title": "KACON ERP/MES\n技术开发与交接文档",
-        "subtitle": "面向后端、桌面端、移动端、数据库、部署和运维接手人员",
+        "subtitle": "面向后端、桌面端、移动端、数据库、AI平台、部署和运维接手人员",
         "meta": [
-            ("版本", "V1.1"),
-            ("整理日期", "2026-07-21"),
-            ("适用对象", "后端、桌面端、移动端、数据库、部署和运维接手人员"),
-            ("文档定位", "以当前代码和部署文件为准的开发、发布、排障与回滚指南"),
+            ("版本", "V2.0"),
+            ("整理日期", "2026-11-30"),
+            ("适用对象", "后端、桌面端、移动端、数据库、AI集成、部署和运维接手人员"),
+            ("文档定位", "以当前源码、349个迁移、分流网关与发布流水线为准的技术交接与运维指南"),
         ],
-        "callout": "这份文档描述当前仓库真实实现。接手开发前先阅读已知边界与高风险规则，不要根据页面名称推断后端一定存在对应工作流或接口。",
-        "contents_callout": "快速定位：先看第 2、3、4 节；本地开发看第 5、13、14、15 节；测试看第 7、17 节；运维发布看第 8、9、10、16、17 节。目录条目可点击跳转。",
-        "subject": "ERP/MES 技术架构、开发约定、部署运维和接手验收",
-        "comments": "面向后端、前端、数据库、部署和运维接手人员的技术交接说明",
+        "callout": "这份文档描述 2026-11 仓库真实实现。接手开发前请先阅读权限/数据范围边界、AI两阶段回执契约及不可变发布规范。",
+        "contents_callout": "快速定位：先看第 2、3、4 节；本地开发与AI/性能看第 5、12、15 节；发布与回滚看第 8、9、10、17 节；API/数据库/定时任务看第 13、14、16 节。目录条目可点击跳转。",
+        "subject": "ERP/MES 技术架构、开发约定、AI平台、部署运维和接手验收",
+        "comments": "面向后端、前端、数据库、部署和运维接手人员的图文技术交接说明（V2.0）",
         "page_break_sections": {"13. API、权限和错误约定", "14. 数据库、迁移和表族地图", "15. 环境变量矩阵", "16. 后台任务、事件和外部集成", "17. 测试基线、发布资产和接管运行手册", "附录 A：接手验收清单"},
     },
 }
@@ -376,6 +376,45 @@ def add_callout(doc, text):
     return table
 
 
+def add_code_block(doc, code_lines):
+    table = doc.add_table(rows=1, cols=1)
+    set_table_geometry(table, [TABLE_WIDTH])
+    cell = table.cell(0, 0)
+    set_cell_shading(cell, "F1F5F9")
+    set_cell_margins(cell, top=100, start=140, bottom=100, end=140)
+    p = cell.paragraphs[0]
+    p.paragraph_format.space_before = Pt(0)
+    p.paragraph_format.space_after = Pt(0)
+    p.paragraph_format.line_spacing = 1.15
+    run = p.add_run("\n".join(code_lines))
+    set_run_font(run, name="Consolas", size=9, color=BLACK)
+    doc.add_paragraph().paragraph_format.space_after = Pt(2)
+    return table
+
+
+def add_image(doc, alt_text, raw_path, source_dir):
+    candidate = (source_dir / raw_path).resolve()
+    if not candidate.exists():
+        candidate = (ROOT / raw_path).resolve()
+    if not candidate.exists():
+        add_callout(doc, f"[图片缺失：{raw_path}] {alt_text}")
+        return
+    p_img = doc.add_paragraph()
+    p_img.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    p_img.paragraph_format.space_before = Pt(6)
+    p_img.paragraph_format.space_after = Pt(2)
+    p_img.paragraph_format.keep_with_next = True
+    run_img = p_img.add_run()
+    run_img.add_picture(str(candidate), width=Inches(6.4))
+    if alt_text:
+        p_cap = doc.add_paragraph()
+        p_cap.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        p_cap.paragraph_format.space_before = Pt(0)
+        p_cap.paragraph_format.space_after = Pt(8)
+        run_cap = p_cap.add_run(alt_text)
+        set_run_font(run_cap, size=9.5, color=MUTED, bold=True)
+
+
 def parse_table(lines, start):
     rows = []
     i = start
@@ -476,7 +515,7 @@ def add_cover(doc, config):
         doc.add_paragraph().paragraph_format.space_after = Pt(12)
     kicker = doc.add_paragraph()
     kicker.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    run = kicker.add_run("ERP / MES OPERATOR GUIDE")
+    run = kicker.add_run("KACON ERP / MES · V2.0")
     set_run_font(run, size=11, color=BLUE, bold=True)
     title = doc.add_paragraph()
     title.alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -578,6 +617,21 @@ def build(config):
             continue
         if line.startswith("> "):
             add_callout(doc, line[2:].strip())
+            i += 1
+            continue
+        if line.startswith("```"):
+            code_lines = []
+            i += 1
+            while i < len(lines) and not lines[i].rstrip().startswith("```"):
+                code_lines.append(lines[i].rstrip("\n"))
+                i += 1
+            add_code_block(doc, code_lines)
+            if i < len(lines) and lines[i].rstrip().startswith("```"):
+                i += 1
+            continue
+        img_match = re.fullmatch(r"!\[(.*?)\]\((.*?)\)", line.strip())
+        if img_match:
+            add_image(doc, img_match.group(1).strip(), img_match.group(2).strip(), config["source"].parent)
             i += 1
             continue
         if line.startswith("|"):

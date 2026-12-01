@@ -463,11 +463,6 @@ input:disabled {
   opacity: 0.6;
   cursor: not-allowed;
 }
-input:focus-visible,
-.order-details-table-wrap:focus-visible {
-  outline: 2px solid var(--color-primary, #2563eb);
-  outline-offset: 2px;
-}
 .order-details-note,
 .order-details-totals {
   margin: 10px 0;

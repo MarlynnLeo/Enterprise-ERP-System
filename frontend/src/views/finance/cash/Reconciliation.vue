@@ -158,7 +158,7 @@
               <strong>账面未达流水</strong>
               <TableInteractionHelp content="先选择账面流水，再选择对应的银行明细确认匹配" />
             </div>
-            <div role="toolbar" aria-label="列表操作" tabindex="0" class="journal-actions">
+            <div role="toolbar" aria-label="列表操作" class="journal-actions">
               <el-button
                 v-if="selectedUnreconciledItem"
                 v-permission="'finance:cash:reconcile'"
@@ -259,7 +259,7 @@
               <strong>银行对账单记录</strong>
               <TableInteractionHelp content="单击行选中对账单流水，点击右侧匹配按钮或双击办理核对" />
             </div>
-            <div role="toolbar" aria-label="列表操作" tabindex="0" class="journal-actions">
+            <div role="toolbar" aria-label="列表操作" class="journal-actions">
               <el-button
                 v-if="selectedStatementRow"
                 v-permission="'finance:cash:reconcile'"
@@ -331,7 +331,7 @@
               <strong>已完成对账流水</strong>
               <TableInteractionHelp content="展示已核对完成的银行交易，单击选择记录，双击发起取消对账确认" />
             </div>
-            <div class="journal-actions" role="toolbar" aria-label="列表操作" tabindex="0">
+            <div class="journal-actions" role="toolbar" aria-label="列表操作">
               <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
                 <el-button
                   v-if="selectedReconciledItem"

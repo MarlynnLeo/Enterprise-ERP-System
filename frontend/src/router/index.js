@@ -322,8 +322,11 @@ router.beforeEach(async (to) => {
     const hasPermission = hasRoutePermission(authStore, requiredPermission)
 
     if (!hasPermission) {
-      ElMessage.error('您没有权限访问此页面')
-      return findFirstAccessibleRoute(authStore, to.path)
+      const fallback = findFirstAccessibleRoute(authStore, to.path)
+      if (to.path !== '/' || fallback === '/profile') {
+        ElMessage.error('您没有权限访问此页面')
+      }
+      return fallback
     }
   }
 })

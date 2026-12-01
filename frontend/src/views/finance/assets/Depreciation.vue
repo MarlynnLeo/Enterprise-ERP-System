@@ -96,7 +96,7 @@
           <strong>固定资产折旧序时簿</strong>
           <TableInteractionHelp content="按期间计算并序时计提固定资产折旧，单击行选中，支持单笔及批量计提" />
         </div>
-        <div role="toolbar" aria-label="列表操作" tabindex="0" class="journal-actions">
+        <div role="toolbar" aria-label="列表操作" class="journal-actions">
           <el-button
             type="primary"
             size="small"
@@ -163,7 +163,7 @@
             刷新
           </el-button>
         </div>
-        <div tabindex="0" class="journal-selection" aria-live="polite">
+        <div class="journal-selection" aria-live="polite">
           <template v-if="selectedAsset">
             <span>已选资产：<strong>{{ selectedAsset.assetCode }}</strong></span>
             <span>名称：<strong>{{ selectedAsset.assetName }}</strong></span>

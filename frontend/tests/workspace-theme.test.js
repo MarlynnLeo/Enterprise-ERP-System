@@ -102,19 +102,41 @@ describe('classic theme component contracts', () => {
     expect(violations).toEqual([])
   })
 
-  test('selected rail modules retain visible keyboard focus on their light surface', () => {
-    const tokens = collectRootTokens([readStyles('workspace')], 'workspace')
-    const layout = postcss.parse(fs.readFileSync(resolve(process.cwd(), 'src/views/workspace-layout.css'), 'utf8'))
-    let focusToken
-    layout.walkRules((rule) => {
-      if (rule.selector !== '.workspace-layout .workspace-module:focus-visible') return
-      rule.walkDecls('outline', (decl) => { focusToken = decl.value.match(/var\((--[\w-]+)\)/)[1] })
-    })
-    readStyles('workspace').walkRules((rule) => {
-      if (!rule.selector.includes('.workspace-module.is-selected:focus-visible')) return
-      rule.walkDecls('outline-color', (decl) => { focusToken = decl.value.match(/var\((--[\w-]+)\)/)[1] })
-    })
-    expect(contrastRatio(hexChannels(tokens.get(focusToken)), hexChannels(tokens.get('--color-bg-base')))).toBeGreaterThanOrEqual(3)
+  test('global and workspace focus states suppress blue focus outlines across regions', () => {
+    const styleFiles = [
+      'src/assets/main.css',
+      'src/assets/common-styles.css',
+      'src/assets/themes/pc/theme-components.css',
+      'src/assets/themes/pc/workspace.css',
+      'src/assets/stat-cards.css',
+      'src/assets/ui-utilities.css',
+      'src/views/workspace-layout.css'
+    ]
+    const mainCss = postcss.parse(fs.readFileSync(resolve(process.cwd(), 'src/assets/main.css'), 'utf8'))
+    expect(hasRuleDeclarations(mainCss, ':focus', { outline: 'none' })).toBe(true)
+    expect(hasRuleDeclarations(mainCss, ':focus-visible', { outline: 'none' })).toBe(true)
+
+    const indexHtml = fs.readFileSync(resolve(process.cwd(), 'index.html'), 'utf8')
+    const inlineCss = postcss.parse(indexHtml.match(/<style[^>]*>([\s\S]*?)<\/style>/)[1])
+    expect(hasRuleDeclarations(inlineCss, ':focus', { outline: 'none' })).toBe(true)
+    expect(hasRuleDeclarations(inlineCss, ':focus-visible', { outline: 'none' })).toBe(true)
+
+    const businessTableSource = fs.readFileSync(resolve(process.cwd(), 'src/components/common/BusinessTable.vue'), 'utf8')
+    expect(businessTableSource).not.toMatch(/business-table__toolbar-actions[^>]*tabindex/)
+
+    const violations = []
+    for (const file of styleFiles) {
+      const sheet = postcss.parse(fs.readFileSync(resolve(process.cwd(), file), 'utf8'))
+      sheet.walkRules((rule) => {
+        if (!/:focus(?:-visible|-within)?\b/.test(rule.selector)) return
+        rule.walkDecls(/^outline(?:-color)?$/, (decl) => {
+          if (!/^(?:none|0)$/.test(decl.value.trim())) {
+            violations.push(`${file} -> ${rule.selector}: ${decl.prop}: ${decl.value}`)
+          }
+        })
+      })
+    }
+    expect(violations).toEqual([])
   })
 
   test('selected dropdown and tab colors preserve disabled options', () => {
@@ -294,4 +316,24 @@ describe('classic theme component contracts', () => {
     expect(duplicateDividerOwners).toEqual([])
   })
 
+  test('bordered descriptions in detail dialogs preserve visible grid borders and distinct cell surfaces', () => {
+    const tokens = collectRootTokens([readStyles('workspace')], 'workspace')
+    expect(tokens.get('--color-border-base')).not.toBe(tokens.get('--color-bg-section'))
+    expect(tokens.get('--color-bg-section')).not.toBe(tokens.get('--color-bg-base'))
+
+    const dialog = postcss.parse(fs.readFileSync(resolve(process.cwd(), 'src/assets/dialog-system.css'), 'utf8'))
+    const shared = readStyles('theme-components')
+    expect(hasRuleDeclarations(dialog, '.app-dialog-view-body .el-descriptions', {
+      '--el-descriptions-table-border': '1px solid var(--color-border-base, var(--el-border-color, #e2e8f0))'
+    })).toBe(true)
+    expect(hasRuleDeclarations(shared, '[data-theme] .el-descriptions__label', {
+      background: 'var(--color-bg-section)'
+    })).toBe(true)
+    expect(hasRuleDeclarations(shared, '[data-theme] .el-descriptions__content', {
+      background: 'var(--color-bg-base)'
+    })).toBe(true)
+    expect(hasRuleDeclarations(shared, '[data-theme] .el-descriptions__body .el-descriptions__table.is-bordered .el-descriptions__cell', {
+      border: '1px solid var(--color-border-base)'
+    })).toBe(true)
+  })
 })

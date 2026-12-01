@@ -475,7 +475,7 @@
         </el-descriptions>
 
         <h3 class="mt-20">物料明细</h3>
-        <el-table :data="transferDetail.items || []" border style="width: 100%; margin-top: 10px">
+        <el-table :data="transferDetail.items || []" border table-layout="fixed" style="width: 100%; margin-top: 10px">
           <el-table-column type="index" label="序号" width="50"></el-table-column>
           <el-table-column
             prop="materialCode"
@@ -505,6 +505,7 @@
           :active="viewDialogVisible && !detailLoading"
           :source-id="transferDetail.id"
           :source-no="transferDetail.transferNo || ''"
+          :prefetched="prefetchedTransferApproval"
           @changed="handleTransferApprovalChanged"
         />
       </div>
@@ -551,6 +552,7 @@ import { SEARCH_CONFIG, searchMaterials, mapMaterialData } from '@/utils/searchC
 import printService from '@/services/printService';
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import InventoryApprovalPanel from '@/components/inventory/InventoryApprovalPanel.vue';
+import { preloadInventoryApprovalSnapshot } from '@/components/inventory/inventoryApprovalLoader';
 
 // 权限store
 const authStore = useAuthStore();
@@ -656,6 +658,7 @@ const transferForm = reactive({
 
 // 调拨单详情
 const transferDetail = ref({});
+const prefetchedTransferApproval = ref(null);
 
 const normalizeTransferItemForForm = (item = {}) => ({
   id: item.id,
@@ -721,7 +724,18 @@ const viewTransfer = async (id) => {
     const response = await inventoryApi.getTransferDetail(id);
     if (request !== detailRequestSequence || !viewDialogVisible.value) return;
     // 拦截器已解包，response.data 就是业务数据
-    transferDetail.value = { ...response.data, items: response.data?.items || [] };
+    const nextDetail = { ...response.data, items: response.data?.items || [] };
+    const approvalSnapshot = await preloadInventoryApprovalSnapshot({
+      canView: authStore.canViewInventoryApproval,
+      user: authStore.user,
+      revision: request,
+      sourceType: 'transfer',
+      sourceId: nextDetail?.id,
+      sourceNo: nextDetail?.transferNo || '',
+    });
+    if (request !== detailRequestSequence || !viewDialogVisible.value) return;
+    prefetchedTransferApproval.value = approvalSnapshot;
+    transferDetail.value = nextDetail;
     setCurrentViewTransfer({ id });
     detailLoadedForSession = true;
     const row = transferList.value.find((item) => String(item.id) === String(id));
@@ -740,6 +754,7 @@ const viewTransfer = async (id) => {
 };
 
 const clearTransferDetail = () => {
+  prefetchedTransferApproval.value = null;
   detailLoadedForSession = false;
   detailRequestSequence += 1;
   detailLoading.value = false;

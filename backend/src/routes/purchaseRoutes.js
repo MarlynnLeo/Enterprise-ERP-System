@@ -77,7 +77,7 @@ router.put(
 // 采购订单路由
 router.get(
   '/orders',
-  requirePermission('purchase:orders:view'),
+  requirePermission(['purchase:orders:view', 'dataoverview:purchase', 'dataoverview:purchase:view']),
   purchaseOrderController.getOrders
 );
 router.get(
@@ -146,7 +146,7 @@ router.get(
 // 采购综合统计数据（用于数据概览）
 router.get(
   '/dashboard-statistics',
-  requirePermission('purchase:reports:view'),
+  requirePermission(['purchase:reports:view', 'dataoverview:purchase', 'dataoverview:purchase:view']),
   purchaseOrderController.getPurchaseDashboardStats
 );
 

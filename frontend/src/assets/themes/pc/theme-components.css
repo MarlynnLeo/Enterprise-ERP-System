@@ -262,8 +262,7 @@
 }
 
 [data-theme] .el-button:focus-visible {
-  outline: 2px solid var(--color-primary);
-  outline-offset: 2px;
+  outline: none;
   box-shadow: none !important;
 }
 
@@ -414,16 +413,36 @@
 
 /* ========== Descriptions ========== */
 [data-theme] .el-descriptions {
+  --el-descriptions-table-border: 1px solid var(--color-border-base);
+  --el-descriptions-item-bordered-label-background: var(--color-bg-section);
   border-radius: var(--radius-md, 8px);
   overflow: hidden;
 }
 
+[data-theme] .el-descriptions__body:has(> .el-descriptions__table.is-bordered) {
+  border: 1px solid var(--color-border-base);
+  border-radius: var(--radius-md, 8px);
+  overflow: hidden;
+  background: var(--color-bg-base);
+}
+
+[data-theme] .el-descriptions__body .el-descriptions__table.is-bordered {
+  border-style: hidden;
+}
+
 [data-theme] .el-descriptions__label {
   color: var(--color-text-secondary) !important;
+  background: var(--color-bg-section) !important;
+  font-weight: 500;
 }
 
 [data-theme] .el-descriptions__content {
   color: var(--color-text-primary) !important;
+  background: var(--color-bg-base) !important;
+}
+
+[data-theme] .el-descriptions__body .el-descriptions__table.is-bordered .el-descriptions__cell {
+  border: 1px solid var(--color-border-base) !important;
 }
 
 /* ========== 业务页壳：module-page / 查询卡 / 页头卡 / 紧凑布局密度 ========== */
@@ -801,10 +820,6 @@
 
 :root[data-theme] .el-select__wrapper.is-disabled {
   background: var(--el-disabled-bg-color);
-}
-
-:root[data-theme] .workspace-layout .workspace-module.is-selected:focus-visible {
-  outline-color: var(--color-primary);
 }
 
 :root[data-theme] .el-popper.is-light {

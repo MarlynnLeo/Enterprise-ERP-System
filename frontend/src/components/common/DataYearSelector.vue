@@ -122,11 +122,6 @@ const handleSelectYear = (year) => {
   color: var(--color-primary);
 }
 
-.data-year-trigger:focus-visible {
-  outline: 2px solid var(--color-primary);
-  outline-offset: -2px;
-}
-
 .data-year-trigger__caret {
   opacity: 0.7;
 }

@@ -11,7 +11,12 @@
     <ErrorBoundary class="app-boundary">
       <main ref="appMainRef" class="app-main" role="main">
         <RouterView v-slot="{ Component, route: viewRoute }">
-          <KeepAlive :key="pageSessionKey" :include="keepAlivePages" :max="8">
+          <component
+            v-if="viewRoute.meta?.allowGuest"
+            :is="Component"
+            :key="viewRoute.path"
+          />
+          <KeepAlive v-else :key="pageSessionKey" :include="keepAlivePages" :max="8">
             <component :is="Component" :key="`${viewRoute.path}:${selectedDataYear}:${getRouteCacheVersion(viewRoute.path)}`" />
           </KeepAlive>
         </RouterView>

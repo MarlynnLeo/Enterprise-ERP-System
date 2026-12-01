@@ -5,7 +5,7 @@
         <h4 class="approval-panel__title">财务审核</h4>
         <p class="approval-panel__subtitle">业务单据完成后，由财务审核确认存货成本与入账凭证</p>
       </div>
-      <el-button text :loading="loading" @click="loadApproval">刷新</el-button>
+      <el-button text :loading="loading" @click="refreshApproval">刷新</el-button>
     </div>
 
     <el-alert v-if="loadError" :title="loadError" type="error" :closable="false" show-icon />
@@ -49,7 +49,7 @@
         <span>过账金额（元）：{{ costLabel(postingDetail.totalValue) }}</span>
       </div>
       <el-alert v-if="reviewIssue" :title="reviewIssue" type="warning" :closable="false" show-icon />
-      <el-table :data="postingDetail.lines" row-key="id" border class="w-full" max-height="320" empty-text="暂无过账明细">
+      <el-table :data="postingDetail.lines" row-key="id" border class="w-full" max-height="320" table-layout="fixed" empty-text="暂无过账明细">
         <el-table-column prop="lineNo" label="行号" width="65" />
         <el-table-column prop="materialCode" label="物料编码" min-width="130" show-overflow-tooltip />
         <el-table-column prop="materialName" label="物料名称" min-width="140" show-overflow-tooltip />
@@ -144,12 +144,20 @@ import { financeApi } from '@/api/finance'
 import { useAuthStore } from '@/stores/auth'
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import { directionLabel, formatAmount, lastReview, normalizePosting, postingReviewIssue, separationReason, signedMovementValue, sourceTypeLabel } from '@/views/finance/inventoryPostingModel'
+import {
+  buildApprovalActorKey,
+  buildApprovalSourceKey,
+  EMPTY_APPROVAL_STATE,
+  isActiveApprovalStatus,
+  normalizeApprovalEvent,
+} from './inventoryApprovalLoader'
 
 const props = defineProps({
   sourceType: { type: String, required: true },
   sourceId: { type: [Number, String], default: null },
   sourceNo: { type: String, default: '' },
   active: { type: Boolean, default: true },
+  prefetched: { type: Object, default: null },
 })
 
 const emit = defineEmits(['changed', 'loaded'])
@@ -159,16 +167,16 @@ const actionLoading = ref(false)
 const loadError = ref('')
 const loadedSourceKey = ref('')
 const postingDetail = ref(null)
-const emptyApproval = () => ({ movement: null, reversal: null, current: null, postings: [], events: [] })
-const approval = reactive(emptyApproval())
+const approval = reactive(EMPTY_APPROVAL_STATE())
 const authStore = useAuthStore()
 const canViewApproval = computed(() => authStore.canViewInventoryApproval)
 let requestSequence = 0
 let actionSequence = 0
 let contextVersion = 0
 let pageActive = true
-const sourceKey = computed(() => JSON.stringify([props.sourceType, props.sourceId, props.sourceNo]))
-const actorKey = computed(() => JSON.stringify([authStore.user?.id, authStore.user?.username]))
+let lastConsumedPrefetch = null
+const sourceKey = computed(() => buildApprovalSourceKey(props.sourceType, props.sourceId, props.sourceNo))
+const actorKey = computed(() => buildApprovalActorKey(authStore.user))
 const hasApprovalRecord = computed(() => Boolean(
   approval.current ||
   approval.movement ||
@@ -177,17 +185,8 @@ const hasApprovalRecord = computed(() => Boolean(
 ))
 
 const unwrap = (response) => response?.data ?? response ?? null
-const isActiveStatus = (status) => ['pending', 'approved'].includes(status)
-const normalizeEvent = (row) => ({
-  ...row,
-  postingDocumentId: row.postingDocumentId ?? row.posting_document_id,
-  eventType: row.eventType ?? row.event_type,
-  fromStatus: row.fromStatus ?? row.from_status,
-  toStatus: row.toStatus ?? row.to_status,
-  actorId: row.actorId ?? row.actor_id,
-  actorLabel: row.actorLabel ?? row.actor_label,
-  createdAt: row.createdAt ?? row.created_at,
-})
+const isActiveStatus = isActiveApprovalStatus
+const normalizeEvent = normalizeApprovalEvent
 
 const activePosting = computed(() => {
   if (isActiveStatus(approval.reversal?.financeStatus)) return approval.reversal
@@ -301,15 +300,39 @@ const eventType = (type) => ({
   finance_reversed: 'info',
 }[type] || 'primary')
 
-async function loadApproval() {
+function applyApprovalSnapshot({ approval: nextApproval, postingDetail: nextDetail, loadError: nextError }, key) {
+  Object.assign(approval, nextApproval || EMPTY_APPROVAL_STATE())
+  postingDetail.value = nextDetail || null
+  if (nextError) {
+    loadedSourceKey.value = ''
+    loadError.value = nextError
+    return false
+  }
+  loadError.value = ''
+  loadedSourceKey.value = key
+  emit('loaded', approval.movement ? (isReversalPending.value ? 'pending' : displayStatus.value) : null)
+  return true
+}
+
+async function loadApproval({ bypassPrefetch = false } = {}) {
   const request = ++requestSequence
   const key = sourceKey.value
-  Object.assign(approval, emptyApproval())
+  Object.assign(approval, EMPTY_APPROVAL_STATE())
   postingDetail.value = null
   loadedSourceKey.value = ''
   loadError.value = ''
   loading.value = false
   if (!pageActive || !props.active || !canViewApproval.value || !props.sourceType || (!props.sourceId && !props.sourceNo)) return false
+  if (
+    !bypassPrefetch &&
+    props.prefetched &&
+    props.prefetched !== lastConsumedPrefetch &&
+    props.prefetched.key === key &&
+    props.prefetched.actorKey === actorKey.value
+  ) {
+    lastConsumedPrefetch = props.prefetched
+    return applyApprovalSnapshot(props.prefetched, key)
+  }
   loading.value = true
   try {
     const response = await financeApi.inventoryPostings.getBySource({
@@ -319,25 +342,27 @@ async function loadApproval() {
     })
     if (request !== requestSequence || key !== sourceKey.value || !pageActive || !props.active) return false
     const payload = unwrap(response) || {}
-    Object.assign(approval, {
+    const nextApproval = {
       current: normalizePosting(payload.current),
       movement: normalizePosting(payload.movement),
       reversal: normalizePosting(payload.reversal),
       postings: (payload.postings || []).map(normalizePosting),
       events: (payload.events || []).map(normalizeEvent),
-    })
-    const current = activePosting.value
+    }
+    const current = isActiveStatus(nextApproval.reversal?.financeStatus)
+      ? nextApproval.reversal
+      : nextApproval.movement
+    let nextDetail = null
     if (current) {
       const detail = normalizePosting(unwrap(await financeApi.inventoryPostings.get(current.id)))
       if (request !== requestSequence || key !== sourceKey.value || !pageActive || !props.active) return false
       if (!detail || String(detail.id) !== String(current.id) || detail.financeStatus !== current.financeStatus) {
         throw new Error('审核状态已变化，请刷新后重新核对过账明细')
       }
-      postingDetail.value = detail
+      nextDetail = detail
     }
-    loadedSourceKey.value = key
-    emit('loaded', approval.movement ? (isReversalPending.value ? 'pending' : displayStatus.value) : null)
-    return true
+    // Commit header, events, and cost lines together so posting lines never insert above events mid-load.
+    return applyApprovalSnapshot({ approval: nextApproval, postingDetail: nextDetail, loadError: '' }, key)
   } catch (error) {
     if (request !== requestSequence || key !== sourceKey.value) return false
     loadError.value = getApiErrorMessage(error, '获取审批状态失败')
@@ -346,6 +371,8 @@ async function loadApproval() {
     if (request === requestSequence) loading.value = false
   }
 }
+
+const refreshApproval = () => loadApproval({ bypassPrefetch: true })
 
 async function runAction(kind) {
   const allowed = () => kind === 'reverse' ? canReverse.value : kind === 'approve' ? canApprove.value : canReject.value
@@ -385,7 +412,7 @@ async function runAction(kind) {
     ElMessage.success(kind === 'approve'
       ? (wasReversal ? '反审核已通过，库存已冲销' : '财务审核通过，已确认入账')
       : kind === 'reject' ? '审批已驳回' : '反审核申请已提交，待独立财务审核')
-    await loadApproval()
+    await refreshApproval()
     if (isCurrent()) emit('changed', approval)
   } catch (error) {
     if (isCurrent() && error !== 'cancel' && error !== 'close') {
@@ -393,7 +420,7 @@ async function runAction(kind) {
       // A conflict or interrupted response may mean another reviewer, or this request,
       // already changed the document. Re-read before offering another mutation.
       if (mutationStarted) {
-        await loadApproval()
+        await refreshApproval()
         if (isCurrent()) emit('changed', approval)
       }
     }
@@ -415,9 +442,9 @@ function invalidateContext() {
   loadError.value = ''
   loadedSourceKey.value = ''
   postingDetail.value = null
-  Object.assign(approval, emptyApproval())
+  Object.assign(approval, EMPTY_APPROVAL_STATE())
 }
-watch(() => [sourceKey.value, actorKey.value, canViewApproval.value, props.active], () => {
+watch(() => [sourceKey.value, actorKey.value, canViewApproval.value, props.active, props.prefetched], () => {
   invalidateContext()
   loadApproval()
 }, { immediate: true })
@@ -426,7 +453,7 @@ onActivated(() => {
   if (!pageActive) { pageActive = true; loadApproval() }
 })
 onBeforeUnmount(() => { pageActive = false; invalidateContext() })
-defineExpose({ refresh: loadApproval })
+defineExpose({ refresh: refreshApproval })
 </script>
 
 <style scoped>

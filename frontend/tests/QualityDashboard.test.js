@@ -82,7 +82,7 @@ let wrapper
 const openDashboard = () => {
   wrapper = mount(QualityDashboard, { global: {
     stubs: {
-      PageHeader: true,
+      PageHeader: { template: '<div data-testid="page-header"><slot name="actions"/></div>' },
       ElRow: Passthrough,
       ElCol: Passthrough,
       ElCard: Passthrough,
@@ -145,11 +145,12 @@ describe('quality dashboard API contract', () => {
       .toEqual(['40.0%', '100.0%', '66.7%', '2'])
     const line = latestLine()
     expect(line.data.datasets.map(dataset => dataset.data)).toEqual([
-      [null, null, null, null, 50, 30],
-      [null, null, null, null, null, 100],
-      [null, null, null, null, null, 50],
+      [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 50, 30],
+      [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 100],
+      [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 50],
     ])
-    expect(line.options.elements.point.radius).toBeGreaterThan(0)
+    expect(line.options.elements.point.radius).toBe(0)
+    expect(line.options.elements.point.hoverRadius).toBe(8)
     const pie = Chart.mock.calls.find(([, config]) => config.type === 'pie')[1]
     expect(pie.data.labels).toEqual(['尺寸超差', '外观不良'])
     expect(pie.data.datasets[0].data).toEqual([3, 1])
@@ -242,14 +243,14 @@ describe('quality dashboard API contract', () => {
     expect(wrapper.findComponent(Table).text()).toContain('QC-1')
 
     qualityApi.getQualityTrends.mockResolvedValue({ data: { trends } })
-    wrapper.findComponent(RadioGroup).vm.$emit('update:modelValue', '12')
+    wrapper.findComponent(RadioGroup).vm.$emit('update:modelValue', '6')
     await flushPromises()
-    expect(latestLine().data.labels).toHaveLength(12)
+    expect(latestLine().data.labels).toHaveLength(6)
     expect(latestLine().data.datasets[0].data.at(-1)).toBe(30)
     expect(wrapper.text()).not.toContain('合格率趋势加载失败')
   })
 
-  test('matches full year-month keys across the new year and keeps missing months empty', async () => {
+  test('matches full year-month keys across the new year and formats month labels', async () => {
     vi.setSystemTime(new Date(2027, 0, 14, 12))
     qualityApi.getQualityTrends.mockResolvedValue({ data: { trends: [
       { month: '2026-01', inspectionType: 'incoming', total: 10, passed: 5 },
@@ -258,8 +259,10 @@ describe('quality dashboard API contract', () => {
     ], defectTypes: [] } })
     openDashboard()
     await flushPromises()
-    expect(latestLine().data.labels).toEqual(['2026-08', '2026-09', '2026-10', '2026-11', '2026-12', '2027-01'])
-    expect(latestLine().data.datasets[0].data).toEqual([20, null, null, null, null, 90])
+    expect(latestLine().data.labels).toEqual([
+      '2月', '3月', '4月', '5月', '6月', '7月', '8月', '9月', '10月', '11月', '12月', '1月',
+    ])
+    expect(latestLine().data.datasets[0].data).toEqual([0, 0, 0, 0, 0, 0, 20, 0, 0, 0, 0, 90])
   })
 
   test('opens the inspection from a defect row', async () => {
@@ -275,17 +278,17 @@ describe('quality dashboard API contract', () => {
     const pending = []
     qualityApi.getQualityTrends.mockImplementation(params => new Promise(resolve => pending.push({ params, resolve })))
 
-    wrapper.findComponent(RadioGroup).vm.$emit('update:modelValue', '12')
-    await flushPromises()
     wrapper.findComponent(RadioGroup).vm.$emit('update:modelValue', '6')
     await flushPromises()
-    expect(pending.map(request => request.params.months)).toEqual([12, 6])
+    wrapper.findComponent(RadioGroup).vm.$emit('update:modelValue', '12')
+    await flushPromises()
+    expect(pending.map(request => request.params.months)).toEqual([6, 12])
 
     pending[1].resolve({ data: { trends: [{ month: '2026-09', inspectionType: 'incoming', total: 10, passed: 9 }] } })
     await flushPromises()
     pending[0].resolve({ data: { trends: [{ month: '2026-09', inspectionType: 'incoming', total: 10, passed: 1 }] } })
     await flushPromises()
-    expect(latestLine().data.labels).toHaveLength(6)
+    expect(latestLine().data.labels).toHaveLength(12)
     expect(latestLine().data.datasets[0].data.at(-1)).toBe(90)
   })
 
@@ -299,5 +302,40 @@ describe('quality dashboard API contract', () => {
     pending.forEach(resolve => resolve({ data: { trends, defectTypes: [] } }))
     await flushPromises()
     expect(Chart).not.toHaveBeenCalled()
+  })
+
+  test('renders smooth filled area pass-rate chart matching inventory style and supports refresh', async () => {
+    openDashboard()
+    await flushPromises()
+
+    const line = latestLine()
+    expect(line.options.elements.line.fill).toBe(true)
+    expect(line.options.elements.line.borderWidth).toBe(3)
+    expect(line.options.elements.point.radius).toBe(0)
+    expect(line.options.scales.y.max).toBe(110)
+    expect(line.options.scales.y.ticks.stepSize).toBe(20)
+    expect(line.options.scales.y.ticks.callback(100)).toBe('100%')
+    expect(line.options.scales.y.ticks.callback(110)).toBe('')
+    expect(line.data.datasets).toHaveLength(3)
+    line.data.datasets.forEach(dataset => {
+      expect(dataset.fill).toBe(true)
+      expect(dataset.tension).toBe(0.4)
+      expect(typeof dataset.backgroundColor).toBe('function')
+    })
+
+    const header = wrapper.find('[data-testid="page-header"]')
+    expect(header.text()).toContain('最后更新:')
+    expect(header.text()).toContain('刷新')
+
+    qualityApi.getQualityStatistics.mockClear()
+    qualityApi.getDefectItems.mockClear()
+    qualityApi.getQualityTrends.mockClear()
+
+    await header.find('el-button').trigger('click')
+    await flushPromises()
+
+    expect(qualityApi.getQualityStatistics).toHaveBeenCalledTimes(1)
+    expect(qualityApi.getDefectItems).toHaveBeenCalledTimes(1)
+    expect(qualityApi.getQualityTrends).toHaveBeenCalledTimes(2)
   })
 })

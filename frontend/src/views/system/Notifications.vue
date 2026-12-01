@@ -79,11 +79,11 @@
           <strong>通知列表</strong>
           <TableInteractionHelp content="勾选可多选；单条通知可查看详情、标记已读或删除，勾选两条及以上后在操作栏批量处理。" />
         </div>
-        <div class="journal-actions" role="toolbar" aria-label="通知列表操作" tabindex="0">
+        <div class="journal-actions" role="toolbar" aria-label="通知列表操作">
           <el-checkbox :model-value="allSelected" :indeterminate="indeterminate" :disabled="loading || mutationBusy" @change="toggleAllSelection">全选本页</el-checkbox>
           <BatchActionBar v-show="checkedRows.length > 1" :rows="checkedRows" :actions="batchActions" :refresh="refreshBatchNotifications" :loading="loading || mutationBusy" @busy-change="mutationBusy = $event" @complete="handleBatchComplete" />
         </div>
-        <div class="journal-selection" aria-live="polite" tabindex="0">
+        <div class="journal-selection" aria-live="polite">
           <span v-if="checkedRows.length">已勾选 {{ checkedRows.length }} 条通知</span>
           <el-button v-if="checkedRows.length" text :disabled="loading || mutationBusy" @click="clearSelection">取消选择</el-button>
           <span class="journal-count">本页 {{ notifications.length }} 条通知</span>

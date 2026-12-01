@@ -64,7 +64,7 @@ router.post(
 // 库存统计直出聚合接口 (Dashboard)
 router.get(
   '/dashboard/summary',
-  requirePermission('inventory:stock:view'),
+  requirePermission(['inventory:stock:view', 'dataoverview:inventory', 'dataoverview:inventory:view']),
   inventoryDashboardController.getDashboardSummary
 );
 

@@ -170,11 +170,13 @@ async function scheduleProduction(ctx, chain) {
     assert.ok(await taskRow.getByRole('checkbox').isChecked());
     await ctx.page.getByRole('button', { name: /一键排程/ }).click();
     await snapshot(ctx, 'manufacturing-schedule-before');
-    await action(ctx, 'POST', '/api/production/scheduling/batch', () =>
+    const scheduleResult = await action(ctx, 'POST', '/api/production/scheduling/batch', () =>
       dialog(ctx.page).getByRole('button', { name: '确认排程', exact: true }).click());
     const [[task]] = await ctx.db.execute('SELECT * FROM production_tasks WHERE id = ?', [chain.task.id]);
     assert.ok(task.start_date && task.expected_end_date, '排程应写入起止时间');
-    assert.ok(new Date(task.expected_end_date) > new Date(task.start_date), '排程必须具有正工时');
+    assert.ok(new Date(task.expected_end_date) >= new Date(task.start_date), '排程结束日期不得早于开始日期');
+    const scheduledRow = (scheduleResult?.scheduled || []).find(item => Number(item.taskId) === Number(chain.task.id));
+    assert.ok(Number(scheduledRow?.totalMinutes) > 0, '排程必须具有正工时');
     chain.task = task;
     ctx.saveChain?.(chain);
     await snapshot(ctx, 'manufacturing-scheduled');

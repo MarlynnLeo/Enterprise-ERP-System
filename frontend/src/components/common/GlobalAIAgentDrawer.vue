@@ -2,7 +2,7 @@
   <div class="global-ai-agent-container">
     <!-- 1. 全局右下角常驻动态卡通可爱宠物 (Kopi Cat AI 伴随萌宠) -->
     <CutePetCopilotTrigger
-      v-if="!isAiWorkspace"
+      v-if="!isAiWorkspace && !hideTrigger"
       :is-open="drawerVisible"
       :is-thinking="loading"
       @click="toggleDrawer"
@@ -240,6 +240,13 @@ import { KOPILOT_TOGGLE_EVENT } from '@/utils/cutePets';
 import { AI_QUICK_PROMPTS, resolveWebAiRoute } from '@/utils/aiAgentPresentation';
 import { isAiSessionRevoked } from '@/utils/aiOperationSession';
 import { escapeHtml } from '@/utils/htmlSecurity';
+
+defineProps({
+  hideTrigger: {
+    type: Boolean,
+    default: false
+  }
+});
 
 let loadedMarkdownRenderer = null;
 let markdownLoadPromise = null;
@@ -741,8 +748,6 @@ async function handleClearChat() {
   border-color: var(--color-primary);
   background: var(--color-bg-base);
   box-shadow: none;
-  outline: 2px solid var(--color-primary);
-  outline-offset: 2px;
 }
 .drawer-composer-textarea,
 .drawer-composer-textarea:focus,
@@ -960,12 +965,6 @@ textarea.drawer-composer-textarea:focus-visible {
   text-align: left;
   font: inherit;
   border-radius: var(--radius-md);
-}
-.hdr-btn:focus-visible,
-.quick-card-item:focus-visible,
-.drawer-send-btn:focus-visible {
-  outline: 2px solid var(--color-primary);
-  outline-offset: 2px;
 }
 </style>
 <style>

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { computed, defineComponent, h, inject, provide, reactive } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import InventoryApprovalPanel from '@/components/inventory/InventoryApprovalPanel.vue'
+import { buildApprovalActorKey, fetchInventoryApprovalSnapshot } from '@/components/inventory/inventoryApprovalLoader'
 
 const mocks = vi.hoisted(() => ({
   getBySource: vi.fn(), get: vi.fn(), approve: vi.fn(), reject: vi.fn(), reverse: vi.fn(),
@@ -404,5 +405,33 @@ describe('inline inventory finance approval', () => {
     expect(wrapper.text()).toContain('PST-103')
     expect(wrapper.text()).toContain('补发单号：OUT-11-S1')
     expect(wrapper.text()).toContain('待审核：2 笔')
+  })
+
+  test('commits events and posting lines together instead of inserting lines above events mid-load', async () => {
+    const details = deferred()
+    mocks.get.mockReturnValueOnce(details.promise)
+    await openPanel()
+    expect(wrapper.find('.approval-panel__events').exists()).toBe(false)
+    expect(wrapper.find('.approval-panel__details').exists()).toBe(false)
+    details.resolve({ data: { ...posting(), totalValue: '20.246912', lines: [{ material_code: 'LOCKED-1', signed_quantity: 1, unit_cost: 5, total_value: 5 }] } })
+    await flushPromises()
+    expect(wrapper.find('.approval-panel__details').exists()).toBe(true)
+    expect(wrapper.find('.approval-panel__events').exists()).toBe(true)
+  })
+
+  test('renders prefetched snapshot immediately without duplicate fetch until manual refresh', async () => {
+    const snapshot = await fetchInventoryApprovalSnapshot({ sourceType: 'inbound', sourceId: 11, sourceNo: 'IN-11' })
+    expect(mocks.getBySource).toHaveBeenCalledTimes(1)
+    expect(mocks.get).toHaveBeenCalledTimes(1)
+    await openPanel({
+      prefetched: { ...snapshot, actorKey: buildApprovalActorKey(auth.user), revision: 1 },
+    })
+    expect(mocks.getBySource).toHaveBeenCalledTimes(1)
+    expect(mocks.get).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('[data-test="posting-lines"]').text()).toContain('MAT-001')
+    expect(findButton('财务审核').attributes('disabled')).toBeUndefined()
+    await click('刷新')
+    expect(mocks.getBySource).toHaveBeenCalledTimes(2)
+    expect(mocks.get).toHaveBeenCalledTimes(2)
   })
 })

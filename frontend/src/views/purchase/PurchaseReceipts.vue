@@ -202,9 +202,10 @@
           ref="receiptApprovalRef"
           v-if="viewDialog.receipt?.id || viewDialog.receipt?.receiptNo"
           source-type="purchase_receipt"
-          :active="viewDialog.show"
+          :active="viewDialog.show && !detailLoading"
           :source-id="viewDialog.receipt.id"
           :source-no="viewDialog.receipt.receiptNo"
+          :prefetched="prefetchedReceiptApproval"
           @changed="loadReceipts"
           @loaded="status => viewDialog.receipt.financeStatus = status"
         />
@@ -215,7 +216,7 @@
             <EmptyState description="暂无物料数据" />
           </div>
         </template>
-        <el-table v-else :data="viewDialog.receipt.items || []" border class="w-full purchase-view-table">
+        <el-table v-else :data="viewDialog.receipt.items || []" border class="w-full purchase-view-table" table-layout="fixed">
           <el-table-column type="index" label="序号" width="60"></el-table-column>
           <el-table-column label="物料名称" prop="materialName" min-width="150">
             <template #default="scope">
@@ -542,6 +543,7 @@ import {
 } from '@/constants/systemConstants';
 import InventoryApprovalPanel from '@/components/inventory/InventoryApprovalPanel.vue';
 import InventoryBatchApproval from '@/components/inventory/InventoryBatchApproval.vue';
+import { preloadInventoryApprovalSnapshot } from '@/components/inventory/inventoryApprovalLoader';
 import { getApiErrorMessage } from '@/utils/errorHandler'
 
 // 初始化认证存储
@@ -682,10 +684,11 @@ const viewDialog = reactive({
   show: false,
   receipt: {}
 });
+const prefetchedReceiptApproval = ref(null);
 const receiptEditor = useDialogLoadSession(toRef(receiptDialog, 'show'));
 onDeactivated(() => { receiptDialog.show = false; receiptEditor.invalidate(); });
 let receiptDetailRequestSequence = 0;
-const invalidateReceiptDetail = () => { receiptDetailRequestSequence += 1; detailLoading.value = false; };
+const invalidateReceiptDetail = () => { prefetchedReceiptApproval.value = null; receiptDetailRequestSequence += 1; detailLoading.value = false; };
 watch(() => viewDialog.show, visible => { if (!visible) invalidateReceiptDetail(); }, { flush: 'sync' });
 onBeforeUnmount(invalidateReceiptDetail);
 onDeactivated(() => { viewDialog.show = false; invalidateReceiptDetail(); });
@@ -1120,6 +1123,16 @@ async function viewReceipt(receipt) {
     }
 
     if (request !== receiptDetailRequestSequence) return;
+    const approvalSnapshot = await preloadInventoryApprovalSnapshot({
+      canView: authStore.canViewInventoryApproval,
+      user: authStore.user,
+      revision: request,
+      sourceType: 'purchase_receipt',
+      sourceId: data.id,
+      sourceNo: data.receiptNo,
+    });
+    if (request !== receiptDetailRequestSequence) return;
+    prefetchedReceiptApproval.value = approvalSnapshot;
     viewDialog.receipt = data;
     setCurrentViewReceipt(receipt);
     viewDialog.show = true;

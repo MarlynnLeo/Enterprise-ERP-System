@@ -380,7 +380,7 @@
         </el-descriptions>
 
         <h3 class="mt-20">物料明细</h3>
-        <el-table :data="checkDetail.items || []" border style="width: 100%; margin-top: 10px;">
+        <el-table :data="checkDetail.items || []" border table-layout="fixed" style="width: 100%; margin-top: 10px;">
           <el-table-column type="index" label="序号" width="50"></el-table-column>
           <el-table-column prop="materialCode" label="物料编码" min-width="120"></el-table-column>
           <el-table-column prop="materialName" label="物料名称" min-width="140"></el-table-column>
@@ -404,6 +404,7 @@
           :active="viewDialogVisible && !detailLoading"
           :source-id="checkDetail.id"
           :source-no="checkDetail.checkNo"
+          :prefetched="prefetchedCheckApproval"
           @changed="handleCheckApprovalChanged"
         />
       </div>
@@ -459,6 +460,7 @@ import {
 } from '@/constants/systemConstants';
 import TableRowActions from '@/components/common/TableRowActions.vue';
 import InventoryApprovalPanel from '@/components/inventory/InventoryApprovalPanel.vue';
+import { preloadInventoryApprovalSnapshot } from '@/components/inventory/inventoryApprovalLoader';
 // 权限store
 const authStore = useAuthStore();
 const pageRequests = usePageRequestScope({
@@ -544,6 +546,7 @@ const checkForm = reactive({
 });
 // 盘点单详情
 const checkDetail = ref({});
+const prefetchedCheckApproval = ref(null);
 // 正在调整的盘点单
 const adjustingCheck = ref({});
 // 表单验证规则
@@ -629,7 +632,18 @@ const viewCheck = async (id) => {
   try {
     const response = await inventoryApi.getCheckDetail(id);
     if (!isCurrent()) return;
-    checkDetail.value = parseResponseData(response, {});
+    const detailData = parseResponseData(response, {});
+    const approvalSnapshot = await preloadInventoryApprovalSnapshot({
+      canView: authStore.canViewInventoryApproval,
+      user: authStore.user,
+      revision: request,
+      sourceType: 'check',
+      sourceId: detailData?.id,
+      sourceNo: detailData?.checkNo,
+    });
+    if (!isCurrent()) return;
+    prefetchedCheckApproval.value = approvalSnapshot;
+    checkDetail.value = detailData;
     setCurrentViewCheck({ id });
     detailLoadedForSession = true;
     const row = checkList.value.find(item => String(item.id) === String(id));
@@ -648,7 +662,7 @@ const viewCheck = async (id) => {
 };
 
 watch(viewDialogVisible, visible => {
-  if (!visible) { detailRequestSequence += 1; detailLoading.value = false; detailLoadedForSession = false; }
+  if (!visible) { prefetchedCheckApproval.value = null; detailRequestSequence += 1; detailLoading.value = false; detailLoadedForSession = false; }
 }, { flush: 'sync' });
 watch(checkDialogVisible, visible => {
   if (!visible) { pageRequests.start('editor'); pageRequests.start('warehouseItems'); checkDialogLoading.value = false; }

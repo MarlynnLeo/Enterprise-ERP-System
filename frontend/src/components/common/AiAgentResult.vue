@@ -1540,10 +1540,6 @@ summary {
   color: var(--color-primary, #2563eb);
   background: var(--color-primary-light-9, #eff6ff);
 }
-.ai-result-pagination .ai-result-action:focus-visible {
-  outline: 2px solid var(--color-primary, #2563eb);
-  outline-offset: 2px;
-}
 .ai-result-pagination .ai-result-note {
   min-width: 0;
   margin: 0;

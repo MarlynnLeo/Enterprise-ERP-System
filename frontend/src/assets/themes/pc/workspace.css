@@ -230,11 +230,6 @@
   color: var(--color-text-primary);
 }
 
-/* 已选模块使用浅色表面，内描边改用主色以免白色焦点环消失。 */
-:root[data-theme="workspace"] .workspace-layout .workspace-module.is-selected:focus-visible {
-  outline-color: var(--color-primary);
-}
-
 /* 提示参与字段布局，放大字号或换行时会自动留出空间，不覆盖下一字段。 */
 :root[data-theme="workspace"] .el-dialog .el-form-item__error:not(.el-form-item__error--inline) {
   position: static;

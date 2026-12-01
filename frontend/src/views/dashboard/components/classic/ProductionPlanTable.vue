@@ -249,11 +249,6 @@ const viewPlan = (plan) => {
   background: color-mix(in srgb, var(--color-primary) 4%, transparent);
 }
 
-.plan-row:focus-visible {
-  outline: 2px solid var(--color-primary);
-  outline-offset: -2px;
-}
-
 .plan-column-code { width: 140px; }
 .plan-column-name { width: auto; }
 .plan-column-specification { width: 110px; }

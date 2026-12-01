@@ -16,9 +16,10 @@
         outline: none;
         -webkit-tap-highlight-color: transparent;
       }
-      /* 遵循 W3C 规范：非键盘 Tab 激活的容器与元素不展示浏览器内置高对比度焦点环 */
-      :focus:not(:focus-visible) {
-        outline: none;
+      /* 遵循 W3C 规范及全站无聚焦外框约定：首帧即禁止任何蓝色/原生焦点轮廓，避免刷新瞬间闪烁 */
+      :focus,
+      :focus-visible {
+        outline: none !important;
       }
     </style>
   </head>

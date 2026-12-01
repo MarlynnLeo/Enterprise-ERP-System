@@ -9,4 +9,5 @@ Object.assign(process.env, {
   WEATHER_ENABLE_WTTR_FALLBACK:'false',
 });
 process.chdir(path.resolve(__dirname,'../../backend'));
-require('../../backend/src/index.js');
+const { startServer } = require('../../backend/src/index.js');
+startServer();

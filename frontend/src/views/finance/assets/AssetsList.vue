@@ -81,7 +81,7 @@
           <strong>固定资产序时台账</strong>
           <TableInteractionHelp content="序时管理固定资产卡片与生命周期变动，单击选中行，双击查看资产详情并办理业务" />
         </div>
-        <div class="journal-actions" role="toolbar" aria-label="列表操作" tabindex="0">
+        <div class="journal-actions" role="toolbar" aria-label="列表操作">
           <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
             <el-button
               type="primary"
@@ -197,7 +197,7 @@
             </template>
           </BatchActionBar>
         </div>
-        <div tabindex="0" class="journal-selection" aria-live="polite">
+        <div class="journal-selection" aria-live="polite">
           <template v-if="selectedAsset">
             <span>已选资产：<strong>{{ selectedAsset.assetCode }}</strong></span>
             <span>名称：<strong>{{ selectedAsset.assetName }}</strong></span>

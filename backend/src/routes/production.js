@@ -28,6 +28,9 @@ const CALENDAR_UPDATE_PERMISSIONS = ['production:calendar:update', 'production:t
 const TASK_READ_PERMISSIONS = [
   'production:tasks:view',
   'production:tasks',
+  'production:data-view',
+  'dataoverview:production',
+  'dataoverview:production:view',
   'production:reports:create',
   'production:process:view',
   'inventory:outbound:view',
@@ -59,45 +62,51 @@ router.use(desensitizeSensitiveResponse('view'));
 router.use(requirePriceMutationPermission('update'));
 
 // 仪表盘数据接口
+const PRODUCTION_OVERVIEW_PERMISSIONS = [
+  'production:data-view',
+  'dataoverview:production',
+  'dataoverview:production:view',
+  'production:plans:view',
+  'production:tasks:view',
+  'production:reports:view',
+];
+
 router.get(
   '/dashboard/statistics',
-  requirePermission([
-    'production:data-view',
-    'production:plans:view',
-    'production:tasks:view',
-    'production:reports:view',
-  ]),
+  requirePermission(PRODUCTION_OVERVIEW_PERMISSIONS),
   productionController.getDashboardStatistics
 );
 router.get(
   '/dashboard/trends',
-  requirePermission([
-    'production:data-view',
-    'production:plans:view',
-    'production:tasks:view',
-    'production:reports:view',
-  ]),
+  requirePermission(PRODUCTION_OVERVIEW_PERMISSIONS),
   productionController.getDashboardTrends
 );
 router.get(
   '/dashboard/process-completion',
-  requirePermission([
-    'production:data-view',
-    'production:plans:view',
-    'production:tasks:view',
-    'production:reports:view',
-  ]),
+  requirePermission(PRODUCTION_OVERVIEW_PERMISSIONS),
   productionController.getProcessCompletionRates
 );
 router.get(
   '/dashboard/pending-tasks',
-  requirePermission(['production:data-view', 'production:tasks:view', 'production:plans:view']),
+  requirePermission([
+    'production:data-view',
+    'dataoverview:production',
+    'dataoverview:production:view',
+    'production:tasks:view',
+    'production:plans:view',
+  ]),
   productionController.getPendingTasks
 );
 // 仪表盘生产计划接口 - 所有用户都可访问
 router.get(
   '/dashboard/plans',
-  requirePermission(['dashboard', 'production:data-view', 'production:plans:view']),
+  requirePermission([
+    'dashboard',
+    'production:data-view',
+    'dataoverview:production',
+    'dataoverview:production:view',
+    'production:plans:view',
+  ]),
   productionController.getDashboardProductionPlans
 );
 

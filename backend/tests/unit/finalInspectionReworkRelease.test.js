@@ -62,6 +62,13 @@ test('reworked first article is released consistently for production and final i
   await expect(hold.assertTaskQualityReleased(connection, { id: 41 })).resolves.toBeUndefined();
   await expect(readiness.validate(connection, final)).resolves.toBeUndefined();
   expect(connection.query.mock.calls.every(([sql]) => /^\s*SELECT/.test(sql))).toBe(true);
+  const qualitySqls = connection.query.mock.calls
+    .map(([sql]) => sql)
+    .filter((sql) => sql.includes('FROM quality_inspections'));
+  expect(qualitySqls.length).toBeGreaterThanOrEqual(2);
+  for (const sql of qualitySqls) {
+    expect(sql).not.toMatch(/(?:^|[\s,(])result(?:\s*[,=<>!]|\s+FROM)/i);
+  }
 });
 test.each([{ reinspectionQuantity: 4 }, { linked: false }, { ncpQuantity: 4 }])(
   'incomplete rework evidence still blocks final inspection: %j',

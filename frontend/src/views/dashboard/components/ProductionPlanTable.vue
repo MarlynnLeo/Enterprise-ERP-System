@@ -180,10 +180,6 @@ const viewPlan = (plan) => {
   outline: none;
 }
 
-.dashboard-native-table tbody tr:focus-visible {
-  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--color-primary) 35%, transparent);
-}
-
 .cell-ellipsis {
   overflow: hidden;
   text-overflow: ellipsis;

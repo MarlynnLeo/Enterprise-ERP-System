@@ -99,6 +99,26 @@ function assertPurchaseItemPrices(items = []) {
   );
 }
 
+async function assertOrderPricedForSubmission(connection, orderId) {
+  const [orderItems] = await connection.query(
+    'SELECT id, material_id, quantity, price FROM purchase_order_items WHERE order_id = ? ORDER BY id FOR SHARE',
+    [orderId]
+  );
+  if (!orderItems.length) {
+    throw purchaseValidationError('提交审批前请至少添加一条采购明细并填写金额');
+  }
+  try {
+    assertPurchaseItemPrices(orderItems);
+  } catch (error) {
+    if (error.statusCode === 400) {
+      throw purchaseValidationError(
+        `提交审批前请先编辑订单并填写采购单价和金额（${error.message}）`
+      );
+    }
+    throw error;
+  }
+}
+
 // 获取采购订单列表
 const getOrders = async (req, res) => {
   try {
@@ -756,6 +776,11 @@ const updateOrderStatus = async (req, res) => {
         throw new Error('提交审批前请先设置供应商');
       }
 
+      // 提交审批前必须维护有效的明细采购单价与金额，防止 0 金额订单流转至入库环节受阻
+      if (newStatus === 'pending') {
+        await assertOrderPricedForSubmission(connection, id);
+      }
+
       // 提交审批时尝试发起工作流
       let finalStatus = newStatus;
       if (newStatus === 'pending') {
@@ -918,6 +943,16 @@ const batchUpdateOrderStatus = async (req, res) => {
             message: '提交审批前请先设置供应商',
           });
           continue;
+        }
+
+        if (newStatus === 'pending') {
+          try {
+            await assertOrderPricedForSubmission(connection, id);
+          } catch (pricingError) {
+            if (!pricingError.statusCode || pricingError.statusCode >= 500) throw pricingError;
+            failures.push({ id, order_no: order.order_no, message: pricingError.message });
+            continue;
+          }
         }
 
         if (newStatus === 'cancelled') {

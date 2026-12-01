@@ -604,3 +604,62 @@ html.dark .app-shell {
 .pet-menu-avatar {
   flex-shrink: 0;
 }
+
+/* 数据概览全屏看板模式：隐藏左侧导航与顶部菜单栏，仅展示核心看板内容 */
+.app-shell.is-overview-fullscreen {
+  padding: 0;
+  gap: 0;
+}
+
+.app-shell.is-overview-fullscreen .workspace-navigation,
+.app-shell.is-overview-fullscreen .app-sidebar,
+.app-shell.is-overview-fullscreen .sidebar-backdrop,
+.app-shell.is-overview-fullscreen .app-header {
+  display: none !important;
+}
+
+.app-shell.is-overview-fullscreen > .main-container {
+  width: 100%;
+  height: 100%;
+  gap: 0;
+}
+
+.app-shell.is-overview-fullscreen #workspace-page,
+.app-shell.workspace-layout.is-overview-fullscreen #workspace-page {
+  margin: 0;
+  padding: 16px 20px;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: var(--color-bg-page);
+}
+
+@media (display-mode: fullscreen) {
+  .app-shell.is-dataoverview-route {
+    padding: 0;
+    gap: 0;
+  }
+
+  .app-shell.is-dataoverview-route .workspace-navigation,
+  .app-shell.is-dataoverview-route .app-sidebar,
+  .app-shell.is-dataoverview-route .sidebar-backdrop,
+  .app-shell.is-dataoverview-route .app-header {
+    display: none !important;
+  }
+
+  .app-shell.is-dataoverview-route > .main-container {
+    width: 100%;
+    height: 100%;
+    gap: 0;
+  }
+
+  .app-shell.is-dataoverview-route #workspace-page,
+  .app-shell.workspace-layout.is-dataoverview-route #workspace-page {
+    margin: 0;
+    padding: 16px 20px;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    background: var(--color-bg-page);
+  }
+}

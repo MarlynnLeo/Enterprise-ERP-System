@@ -15,7 +15,7 @@ async function main(){
     const prefix='CHAIN'+Date.now().toString().slice(-8);
     const [roles]=await db.query('SELECT id,code FROM roles WHERE status=1');
     const actors={};
-    for(const [name,roleCodes] of Object.entries({business:['admin'],finance:['finance_manager','cashier'],reviewer:['finance_manager','cashier']})){
+    for(const [name,roleCodes] of Object.entries({business:['admin'],finance:['finance_manager','cashier'],reviewer:['purchase_manager','finance_manager','cashier']})){
       const password=crypto.randomBytes(20).toString('base64url')+'aA1!';
       const data=await insert('users',{username:`${prefix}_${name}`,password:await requireBackend('bcryptjs').hash(password,10),real_name:`${prefix}_${name}`,status:1,role:'user'});
       for(const code of roleCodes){const role=roles.find(r=>r.code===code);if(!role)throw new Error(`Missing role ${code}`);await insert('user_roles',{user_id:data.id,role_id:role.id});}

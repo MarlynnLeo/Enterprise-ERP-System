@@ -45,7 +45,7 @@
           <strong>费用类别序时台账</strong>
           <TableInteractionHelp content="维护费用层级分类、记账科目绑定与启停状态。单击行选中类别，双击快速打开编辑对话框" />
         </div>
-        <div class="journal-actions" role="toolbar" aria-label="列表操作" tabindex="0">
+        <div class="journal-actions" role="toolbar" aria-label="列表操作">
           <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
             <el-button
               v-permission="'finance:expenses:create'"
@@ -120,7 +120,7 @@
             </template>
           </BatchActionBar>
         </div>
-        <div tabindex="0" class="journal-selection" aria-live="polite">
+        <div class="journal-selection" aria-live="polite">
           <template v-if="selectedCategory">
             <span>类型名称：<strong>{{ selectedCategory.name }}</strong></span>
             <span>编码：<strong>{{ selectedCategory.code }}</strong></span>

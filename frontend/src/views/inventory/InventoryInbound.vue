@@ -120,7 +120,7 @@
         </template>
         <el-table-column type="selection" width="55" fixed="left" :selectable="() => !loading" />
         <el-table-column prop="inboundNo" label="入库单号" width="135" />
-        <el-table-column prop="inboundType" label="入库类型" min-width="96" align="center" header-align="center" show-overflow-tooltip>
+        <el-table-column prop="inboundType" label="入库类型" width="110" align="center" header-align="center" show-overflow-tooltip>
           <template #default="{ row }">
             <span class="inbound-type-label">{{ getInboundTypeText(row.inboundType) }}</span>
           </template>
@@ -139,7 +139,7 @@
             <span v-else class="text-disabled">-</span>
           </template>
         </el-table-column>
-        <el-table-column prop="materialSpecs" label="型号规格" width="180" show-overflow-tooltip>
+        <el-table-column prop="materialSpecs" label="型号规格" min-width="180" show-overflow-tooltip>
           <template #default="{ row }">
             <span v-if="row.materialSpecs || row.specification">{{ row.materialSpecs || row.specification }}</span>
             <span v-else class="text-disabled">-</span>
@@ -154,8 +154,8 @@
         </el-table-column>
         <el-table-column prop="inboundDate" label="入库日期" width="100" />
         <el-table-column prop="locationName" label="仓库" width="100" />
-        <el-table-column prop="status" label="状态" column-key="status" :width="inboundColumnWidths.status" min-width="96"
-          align="center" header-align="center" class-name="content-fit-column" header-class-name="content-fit-column">
+        <el-table-column prop="status" label="状态" column-key="status" width="96"
+          align="center" header-align="center">
           <template #default="{ row }">
             <el-tag :type="getSingleStatusDisplay(row).type">
               {{ getSingleStatusDisplay(row).text }}
@@ -526,7 +526,7 @@
         <el-descriptions-item label="备注" :span="authStore.canViewInventoryApproval && currentInbound.financeStatus ? 1 : 2">{{ currentInbound.remarks }}</el-descriptions-item>
       </el-descriptions>
       <el-divider>入库明细</el-divider>
-      <el-table :data="currentInbound.items" border class="w-full">
+      <el-table :data="currentInbound.items" border class="w-full" table-layout="fixed">
         <el-table-column prop="materialCode" label="物料编码" width="120" />
         <el-table-column prop="materialName" label="物料名称" min-width="150" />
         <el-table-column prop="quantity" label="数量" width="100" />
@@ -540,6 +540,7 @@
         :active="viewDialogVisible && !viewLoading"
         :source-id="currentInbound.id"
         :source-no="currentInbound.inboundNo"
+        :prefetched="prefetchedInboundApproval"
         @changed="handleApprovalChanged"
       />
       </div>
@@ -690,7 +691,6 @@ import { searchMaterials } from '@/utils/searchConfig'
 import { parseListData, parsePaginatedData, parseResponseData } from '@/utils/responseParser'
 import { useListDetailNavigation } from '@/composables/useListDetailNavigation'
 import { usePageRequestScope } from '@/composables/usePageRequestScope'
-import { useTableColumnWidths } from '@/composables/useTableColumnWidths'
 import { loadLocationOptions } from '@/utils/optionLoaders'
 import {
   getInboundDisplayStatus as resolveInboundDisplayStatus,
@@ -700,6 +700,7 @@ import printService from '@/services/printService'
 import TableRowActions from '@/components/common/TableRowActions.vue'
 import InventoryApprovalPanel from '@/components/inventory/InventoryApprovalPanel.vue'
 import InventoryBatchApproval from '@/components/inventory/InventoryBatchApproval.vue'
+import { preloadInventoryApprovalSnapshot } from '@/components/inventory/inventoryApprovalLoader'
 const route = useRoute()
 // 权限store
 const authStore = useAuthStore()
@@ -747,10 +748,6 @@ const {
 } = useListDetailNavigation(tableData)
 const loading = ref(false)
 const inboundTableRef = ref(null)
-const inboundColumnWidths = useTableColumnWidths(inboundTableRef, {
-  status: undefined,
-  operations: 360,
-})
 const selectedInbounds = ref([])
 const canSelectInbound = (row) => !loading.value && canBatchApprove.value && row.status === 'completed' &&
   (!row.financeStatus || row.financeStatus === 'pending')
@@ -790,6 +787,7 @@ const dialogVisible = ref(false)
 const dialogType = ref('create')
 const viewDialogVisible = ref(false)
 const viewLoading = ref(false)
+const prefetchedInboundApproval = ref(null)
 const editingInbound = ref(false)
 const inboundActionBusy = ref(false)
 const submitLoading = ref(false)
@@ -1114,6 +1112,7 @@ const handlePrintInbound = async () => {
 }
 // 查看入库单
 const clearInboundDetail = () => {
+  prefetchedInboundApproval.value = null
   Object.keys(currentInbound).forEach(key => { delete currentInbound[key] })
   Object.assign(currentInbound, { id: null, inboundNo: '', status: '', financeStatus: null, items: [] })
 }
@@ -1128,8 +1127,18 @@ const handleView = async (id) => {
     if (request !== viewRequestSequence || !viewDialogVisible.value) return
     // 后端使用 ResponseHandler.success 返回，统一由 parser 解包
     const inboundData = parseResponseData(res)
+    const approvalSnapshot = await preloadInventoryApprovalSnapshot({
+      canView: authStore.canViewInventoryApproval,
+      user: authStore.user,
+      revision: request,
+      sourceType: 'inbound',
+      sourceId: inboundData?.id,
+      sourceNo: inboundData?.inboundNo,
+    })
+    if (request !== viewRequestSequence || !viewDialogVisible.value) return
     clearInboundDetail()
     Object.assign(currentInbound, inboundData)
+    prefetchedInboundApproval.value = approvalSnapshot
     setCurrentViewInbound({ id })
     detailLoadedForSession = true
     const row = tableData.value.find((item) => String(item.id) === String(id))
@@ -1245,7 +1254,7 @@ const handleApprovalChanged = async () => {
   if (viewDialogVisible.value && currentInbound.id === id) await handleView(id)
 }
 
-watch(viewDialogVisible, visible => { if (!visible) { detailLoadedForSession = false; viewRequestSequence += 1; editRequestSequence += 1; viewLoading.value = false; editingInbound.value = false } }, { flush: 'sync' })
+watch(viewDialogVisible, visible => { if (!visible) { detailLoadedForSession = false; prefetchedInboundApproval.value = null; viewRequestSequence += 1; editRequestSequence += 1; viewLoading.value = false; editingInbound.value = false } }, { flush: 'sync' })
 watch(dialogVisible, visible => { if (!visible) { editRequestSequence += 1; editingInbound.value = false } }, { flush: 'sync' })
 const invalidateInboundRequests = () => { clearInboundSelection(); viewRequestSequence += 1; taskSelectionSequence += 1; editRequestSequence += 1; viewLoading.value = false; editingInbound.value = false; clearInboundDetail() }
 onBeforeUnmount(invalidateInboundRequests)

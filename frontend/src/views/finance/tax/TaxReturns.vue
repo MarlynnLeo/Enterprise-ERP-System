@@ -69,7 +69,7 @@
           <strong>纳税申报序时台账</strong>
           <TableInteractionHelp content="序时管理企业增值税、所得税申报记录与税款缴纳流转。单击行选中申报单，双击查看申报详情并办理业务" />
         </div>
-        <div class="journal-actions" role="toolbar" aria-label="列表操作" tabindex="0">
+        <div class="journal-actions" role="toolbar" aria-label="列表操作">
           <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
             <el-button
               v-permission="'finance:tax:create'"
@@ -173,7 +173,7 @@
             </template>
           </BatchActionBar>
         </div>
-        <div tabindex="0" class="journal-selection" aria-live="polite">
+        <div class="journal-selection" aria-live="polite">
           <template v-if="selectedReturn">
             <span>期间：<strong>{{ selectedReturn.returnPeriod }}</strong></span>
             <span>

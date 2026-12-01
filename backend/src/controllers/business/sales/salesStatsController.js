@@ -15,7 +15,7 @@ const appCache = require('../../../utils/appCache');
 const { getConnection } = require('./salesShared');
 
 exports.getSalesStatistics = async (req, res) => {
-  const cacheKey = `dashboard:sales_stats:${req.user?.id || 'anon'}:${appCache.getRequestDataYear(req)}:${req.query?.startDate || ''}:${req.query?.endDate || ''}`;
+  const cacheKey = `dashboard:sales_stats:v2:${req.user?.id || 'anon'}:${appCache.getRequestDataYear(req)}:${req.query?.startDate || ''}:${req.query?.endDate || ''}`;
   const cached = await appCache.get(cacheKey);
   if (cached) {
     return ResponseHandler.success(res, cached);
@@ -145,7 +145,8 @@ exports.getSalesStatistics = async (req, res) => {
       `
       SELECT
         COALESCE(c.name, CONCAT('客户#', so.customer_id), '未知客户') as name,
-        COALESCE(SUM(so.total_amount), 0) as sales
+        COALESCE(SUM(so.total_amount), 0) as sales,
+        COUNT(*) as order_count
       FROM sales_orders so
       LEFT JOIN customers c ON so.customer_id = c.id
       ${orderScope.join}
@@ -213,6 +214,7 @@ exports.getSalesStatistics = async (req, res) => {
       top_customers: topCustomers.map((item) => ({
         name: item.name || '未知客户',
         sales: parseFloat(item.sales || 0),
+        order_count: parseInt(item.order_count || 0),
       })),
       top_products: topProducts.map((item) => ({
         name: item.name || '未知产品',

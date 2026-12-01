@@ -43,7 +43,7 @@
           <strong>外汇汇率序时台账</strong>
           <TableInteractionHelp content="维护各外币与记账本位币换算比率。单击行选中汇率记录，右上工具栏可快捷删除" />
         </div>
-        <div class="journal-actions" role="toolbar" aria-label="列表操作" tabindex="0">
+        <div class="journal-actions" role="toolbar" aria-label="列表操作">
           <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
             <el-button
               v-permission="'finance:exchange-rates:update'"
@@ -98,7 +98,7 @@
             </template>
           </BatchActionBar>
         </div>
-        <div tabindex="0" class="journal-selection" aria-live="polite">
+        <div class="journal-selection" aria-live="polite">
           <template v-if="selectedRate">
             <span>折算币种：<strong>{{ selectedRate.fromCurrency }} → {{ selectedRate.toCurrency }}</strong></span>
             <span>汇率：<strong>{{ Number(selectedRate.rate).toFixed(6) }}</strong></span>

@@ -288,6 +288,7 @@
         :active="detailDialogVisible && !detailLoading"
         :source-id="detailData.id"
         :source-no="detailData.scrapNo"
+        :prefetched="prefetchedScrapApproval"
         @changed="() => refreshAfterAction(detailData.id)"
       />
       <template #footer>
@@ -303,6 +304,7 @@ import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import { handleTableRowView } from '@/utils/tableRowView'
 import { useDictionaryStore } from '@/stores/dictionary'
+import { useAuthStore } from '@/stores/auth'
 import { ref, reactive, computed, onMounted, watch } from 'vue'
 import { useListDetailNavigation } from '@/composables/useListDetailNavigation'
 import { useDialogLoadSession } from '@/composables/useDialogLoadSession'
@@ -312,8 +314,10 @@ import { qualityApi } from '@/api/quality'
 import { normalizePaginationData } from '@/utils/helpers/typeUtils'
 import { parseResponseData } from '@/utils/responseParser'
 import InventoryApprovalPanel from '@/components/inventory/InventoryApprovalPanel.vue'
+import { preloadInventoryApprovalSnapshot } from '@/components/inventory/inventoryApprovalLoader'
 
 const dictStore = useDictionaryStore()
+const authStore = useAuthStore()
 const searchForm = reactive({
   scrapNo: '',
   ncpNo: '',
@@ -352,6 +356,8 @@ const detailDialogVisible = ref(false)
 
 const currentRow = ref({})
 const detailData = ref(null)
+const prefetchedScrapApproval = ref(null)
+let scrapApprovalRevision = 0
 
 const detailTableRef = ref(null)
 const { loading: detailLoading, begin: beginDetail } = useDialogLoadSession(detailDialogVisible)
@@ -375,7 +381,10 @@ const detailNavigation = computed(() => ({
   }
 }))
 watch(detailDialogVisible, visible => {
-  if (!visible) detailReady = false
+  if (!visible) {
+    detailReady = false
+    prefetchedScrapApproval.value = null
+  }
 }, { flush: 'sync' })
 
 const approveForm = reactive({
@@ -452,7 +461,18 @@ const viewDetail = async (row) => {
   try {
     const response = await qualityApi.scrapRecords.getDetail(row.id)
     if (!session.isCurrent()) return
-    detailData.value = { ...row, ...parseResponseData(response, {}) }
+    const nextDetail = { ...row, ...parseResponseData(response, {}) }
+    const approvalSnapshot = await preloadInventoryApprovalSnapshot({
+      canView: authStore.canViewInventoryApproval,
+      user: authStore.user,
+      revision: ++scrapApprovalRevision,
+      sourceType: 'scrap_record',
+      sourceId: nextDetail?.id,
+      sourceNo: nextDetail?.scrapNo,
+    })
+    if (!session.isCurrent()) return
+    prefetchedScrapApproval.value = approvalSnapshot
+    detailData.value = nextDetail
     detailReady = true
     setCurrentDetail(detailData.value)
     // 列表和详情共用当前记录状态，确保详情操作不会使用加载前的状态。

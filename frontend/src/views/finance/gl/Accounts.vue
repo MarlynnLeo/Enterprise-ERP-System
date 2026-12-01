@@ -75,7 +75,7 @@
           <strong>会计科目序时台账</strong>
           <TableInteractionHelp content="维护企业会计科目体系、核算属性与借贷方向。勾选可多选，单击行选中科目办理业务" />
         </div>
-        <div class="journal-actions" role="toolbar" aria-label="列表操作" tabindex="0">
+        <div class="journal-actions" role="toolbar" aria-label="列表操作">
           <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
             <el-button
               type="primary"
@@ -151,7 +151,7 @@
             </template>
           </BatchActionBar>
         </div>
-        <div tabindex="0" class="journal-selection" aria-live="polite">
+        <div class="journal-selection" aria-live="polite">
           <template v-if="selectedAccount">
             <span>已选科目：<strong>{{ selectedAccount.accountCode }}</strong></span>
             <span>名称：<strong>{{ selectedAccount.accountName }}</strong></span>

@@ -436,7 +436,7 @@
 
       <el-divider>出入库明细</el-divider>
 
-      <el-table :data="currentRecord.items || []" border class="w-full">
+      <el-table :data="currentRecord.items || []" border class="w-full" table-layout="fixed">
         <el-table-column label="序号" width="60" type="index" />
         <el-table-column label="物料编码" width="130" show-overflow-tooltip>
           <template #default="{ row }">
@@ -481,6 +481,7 @@
         :active="viewDialogVisible && !viewLoading"
         :source-id="currentRecord.id"
         :source-no="currentRecord.transactionNo"
+        :prefetched="prefetchedManualApproval"
         @changed="handleManualApprovalChanged"
       />
       </div>
@@ -739,6 +740,7 @@ import { parseListData } from '@/utils/responseParser'
 import { loadLocationOptions } from '@/utils/optionLoaders'
 import { useListDetailNavigation } from '@/composables/useListDetailNavigation'
 import InventoryApprovalPanel from '@/components/inventory/InventoryApprovalPanel.vue'
+import { preloadInventoryApprovalSnapshot } from '@/components/inventory/inventoryApprovalLoader'
 const authStore = useAuthStore()
 
 // 权限控制
@@ -824,6 +826,7 @@ const form = reactive({
 const resubmittingTransactionNo = ref('')
 
 // 当前查看的记录
+const prefetchedManualApproval = ref(null)
 const currentRecord = reactive({
   transactionNo: '',
   transactionType: '',
@@ -1313,9 +1316,20 @@ const handleView = async (row) => {
   try {
     const res = await inventoryApi.getManualTransaction(row.transactionNo)
     if (request !== viewRequestSequence || !viewDialogVisible.value) return
+    const nextRecord = { ...(source || row), ...res.data, items: res.data?.items || [] }
+    const approvalSnapshot = await preloadInventoryApprovalSnapshot({
+      canView: authStore.canViewInventoryApproval,
+      user: authStore.user,
+      revision: request,
+      sourceType: 'manual_transaction',
+      sourceId: nextRecord.id,
+      sourceNo: nextRecord.transactionNo,
+    })
+    if (request !== viewRequestSequence || !viewDialogVisible.value) return
     // axios拦截器已自动解包ResponseHandler格式
     clearManualRecord()
-    Object.assign(currentRecord, source || row, res.data, { items: res.data?.items || [] })
+    Object.assign(currentRecord, nextRecord)
+    prefetchedManualApproval.value = approvalSnapshot
     setCurrentViewManualTransaction(source || row)
     detailLoadedForSession = true
     if (source) {
@@ -1333,10 +1347,12 @@ const handleView = async (row) => {
 }
 
 const clearManualRecord = () => {
+  prefetchedManualApproval.value = null
   Object.keys(currentRecord).forEach(key => { delete currentRecord[key] })
   currentRecord.items = []
 }
 const clearManualDetail = () => {
+  prefetchedManualApproval.value = null
   detailLoadedForSession = false
   viewRequestSequence += 1
   viewLoading.value = false

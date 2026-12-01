@@ -409,7 +409,6 @@ tbody tr:last-child td { border-bottom: 0; }
 .rc-action-bar { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .ai-result-action { border: 1px solid var(--color-primary, #2563eb); color: var(--color-primary, #2563eb); border-radius: 6px; padding: 6px 10px; background: transparent; cursor: pointer; font: inherit; }
 .ai-result-action:hover { background: var(--color-primary-light-9, #eff6ff); }
-.ai-result-action:focus-visible, .bom-table-wrap:focus-visible { outline: 2px solid var(--color-primary, #2563eb); outline-offset: 2px; }
 .ai-bom-workbench-action { background: var(--color-primary, #2563eb); color: var(--color-on-primary, #fff); }
 .ai-bom-workbench-action:hover { background: var(--color-primary-dark-2, #1d4ed8); }
 </style>

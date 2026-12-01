@@ -496,6 +496,7 @@
           :data="getExchangeItems(currentExchange?.items || [])"
           border
           class="w-full"
+          table-layout="fixed"
           :empty-text="'暂无换出商品'"
         >
           <el-table-column prop="productCode" label="产品编码" width="120" />
@@ -530,6 +531,7 @@
         :active="detailDialogVisible && !detailDialogLoading"
         :source-id="currentExchange.id"
         :source-no="currentExchange.exchangeNo"
+        :prefetched="prefetchedExchangeApproval"
         @changed="handleApprovalChanged"
       />
       </div>
@@ -667,6 +669,7 @@ import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { salesApi, baseDataApi } from '@/api'
 import { Plus, Check, ArrowDown, ArrowUp } from '@element-plus/icons-vue'
 import InventoryApprovalPanel from '@/components/inventory/InventoryApprovalPanel.vue'
+import { preloadInventoryApprovalSnapshot } from '@/components/inventory/inventoryApprovalLoader'
 const authStore = useAuthStore()
 const statusUpdating = ref(false)
 let detailRequestSequence = 0
@@ -723,6 +726,7 @@ const submitLoading = ref(false)
 const exchangeFormRef = ref()
 // 当前查看的换货单
 const currentExchange = ref(null)
+const prefetchedExchangeApproval = ref(null)
 const exchangeTableRef = ref(null)
 // 订单选项
 const orderOptions = ref([])
@@ -997,6 +1001,16 @@ const handleView = async (row) => {
     // 使用response.data，这是实际的数据
     const exchangeData = response.data || response
     if (!exchangeData?.id) throw new Error('换货单详情为空')
+    const approvalSnapshot = await preloadInventoryApprovalSnapshot({
+      canView: authStore.canViewInventoryApproval,
+      user: authStore.user,
+      revision: request,
+      sourceType: 'sales_exchange',
+      sourceId: exchangeData.id,
+      sourceNo: exchangeData.exchangeNo,
+    })
+    if (request !== detailRequestSequence || !detailDialogVisible.value) return
+    prefetchedExchangeApproval.value = approvalSnapshot
     // 直接使用后端返回的数据，同时保留驼峰命名的字段用于显示
     currentExchange.value = {
       ...exchangeData,
@@ -1024,6 +1038,7 @@ const handleView = async (row) => {
 }
 
 const clearExchangeDetail = () => {
+  prefetchedExchangeApproval.value = null
   detailLoadedForSession = false
   detailRequestSequence += 1
   detailDialogLoading.value = false

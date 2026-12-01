@@ -239,11 +239,6 @@ const handleReset = async () => {
   color: var(--color-text-primary);
 }
 
-.theme-selector:focus-visible {
-  outline: 2px solid var(--color-primary);
-  outline-offset: -2px;
-}
-
 .theme-selector__name {
   position: absolute;
   width: 1px;
@@ -362,13 +357,6 @@ const handleReset = async () => {
 .theme-preset-card.is-active {
   background: var(--color-bg-section);
   border-color: var(--color-primary);
-}
-
-.theme-preset-card:focus-visible,
-.theme-font-step:focus-visible,
-.theme-popover__reset:focus-visible {
-  outline: 2px solid var(--color-primary);
-  outline-offset: 1px;
 }
 
 .theme-preset-swatch {

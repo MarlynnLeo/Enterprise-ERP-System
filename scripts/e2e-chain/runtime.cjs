@@ -82,7 +82,7 @@ async function createRuntime(phase){
         try{await page.goto(baseUrl+'/login');break;}
         catch(error){if(attempt===3||!/net::ERR_(CONNECTION_TIMED_OUT|CONNECTION_RESET|CONNECTION_CLOSED)/.test(error.message))throw error;network.push({type:'transport-retry',operation:'GET login page',attempt,message:error.message});}
       }
-      await page.getByPlaceholder(mobile?'请输入用户名':'请输入手机号或邮箱').fill(fixture.actors[name].username);
+      await page.getByPlaceholder(mobile ? '请输入用户名' : /请输入企业账号|请输入手机号或邮箱|请输入用户名/).fill(fixture.actors[name].username);
       await page.getByPlaceholder('请输入密码').fill(fixture.actors[name].password);
       for(let attempt=1;attempt<=3;attempt++){
         const response=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/auth/login'&&r.request().method()==='POST');

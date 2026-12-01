@@ -59,7 +59,7 @@
           <strong>三单匹配序时台账</strong>
           <TableInteractionHelp content="核对采购订单、收货入库与应付发票金额一致性。单击行选中匹配单，双击查看明细并办理业务" />
         </div>
-        <div class="journal-actions" role="toolbar" aria-label="列表操作" tabindex="0">
+        <div class="journal-actions" role="toolbar" aria-label="列表操作">
           <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
             <el-button
               type="primary"
@@ -141,7 +141,7 @@
             </template>
           </BatchActionBar>
         </div>
-        <div tabindex="0" class="journal-selection" aria-live="polite">
+        <div class="journal-selection" aria-live="polite">
           <template v-if="selectedMatch">
             <span>匹配单号：<strong>{{ selectedMatch.matchNo }}</strong></span>
             <span>入库单：<strong>{{ selectedMatch.receiptNo }}</strong></span>

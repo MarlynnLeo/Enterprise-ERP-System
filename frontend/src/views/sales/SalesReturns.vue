@@ -210,7 +210,7 @@
         </el-descriptions>
 
         <h3 class="mt-4">退货明细</h3>
-        <el-table :data="currentReturn.items || []" class="w-full" border>
+        <el-table :data="currentReturn.items || []" class="w-full" border table-layout="fixed">
           <el-table-column type="index" width="50" label="#" />
           <el-table-column prop="materialCode" label="物料编码" width="120" />
           <el-table-column prop="materialName" label="物料名称" min-width="160" />
@@ -235,6 +235,7 @@
           :active="detailsVisible && !detailsLoading"
           :source-id="currentReturn.id"
           :source-no="currentReturn.returnNo"
+          :prefetched="prefetchedReturnApproval"
           @changed="handleApprovalChanged"
         />
         </template>
@@ -382,9 +383,11 @@ import { financeApi } from '@/api/finance'
 import { Plus } from '@element-plus/icons-vue'
 import printService from '@/services/printService'
 import InventoryApprovalPanel from '@/components/inventory/InventoryApprovalPanel.vue'
+import { preloadInventoryApprovalSnapshot } from '@/components/inventory/inventoryApprovalLoader'
 // 退货单详情相关
 const detailsVisible = ref(false)
 const currentReturn = ref(null)
+const prefetchedReturnApproval = ref(null)
 const returnTableRef = ref(null)
 const detailsLoading = ref(false)
 const creditNoteLoadingId = ref(null)
@@ -756,6 +759,16 @@ const handleView = async (row) => {
     if (request !== detailRequestSequence || !detailsVisible.value) return
     const data = parseResponseData(resp, null)
     if (!data?.id) throw new Error('退货单详情为空')
+    const approvalSnapshot = await preloadInventoryApprovalSnapshot({
+      canView: authStore.canViewInventoryApproval,
+      user: authStore.user,
+      revision: request,
+      sourceType: 'sales_return',
+      sourceId: data.id,
+      sourceNo: data.returnNo,
+    })
+    if (request !== detailRequestSequence || !detailsVisible.value) return
+    prefetchedReturnApproval.value = approvalSnapshot
     currentReturn.value = { ...data, items: data.items || [] }
     detailLoadedForSession = true
     setCurrentViewReturn(row)
@@ -770,6 +783,7 @@ const handleView = async (row) => {
 }
 
 const clearReturnDetail = () => {
+  prefetchedReturnApproval.value = null
   detailLoadedForSession = false
   detailRequestSequence += 1
   detailsLoading.value = false

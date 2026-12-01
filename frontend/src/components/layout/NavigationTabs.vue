@@ -205,10 +205,6 @@ const handleKeydown = async (event) => {
   cursor: pointer;
   background: transparent;
 }
-.navigation-tabs button:focus-visible {
-  outline: 2px solid var(--color-primary);
-  outline-offset: -2px;
-}
 .navigation-tabs__viewport { flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; container-type: inline-size; }
 .navigation-tabs__viewport::-webkit-scrollbar { display: none; }
 .navigation-tabs__list { display: flex; width: max-content; gap: 4px; }

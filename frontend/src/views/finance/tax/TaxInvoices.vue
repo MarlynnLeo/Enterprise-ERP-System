@@ -80,7 +80,7 @@
           <strong>税务发票序时台账</strong>
           <TableInteractionHelp content="序时管理进项与销项税务发票、认证与抵扣全生命周期。单击行选中发票，双击查看发票详情并办理业务" />
         </div>
-        <div class="journal-actions" role="toolbar" aria-label="列表操作" tabindex="0">
+        <div class="journal-actions" role="toolbar" aria-label="列表操作">
           <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
             <el-button
               v-if="canCreateTaxInvoice"
@@ -189,7 +189,7 @@
             </template>
           </BatchActionBar>
         </div>
-        <div tabindex="0" class="journal-selection" aria-live="polite">
+        <div class="journal-selection" aria-live="polite">
           <template v-if="selectedTaxInvoice">
             <span>已选发票：<strong>{{ selectedTaxInvoice.invoiceNumber }}</strong></span>
             <span>

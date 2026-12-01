@@ -7,24 +7,32 @@
  */
 -->
 <template>
-  <el-container class="layout-container app-shell" :class="{ 'workspace-layout': isWorkspace }">
+  <el-container
+    class="layout-container app-shell"
+    :class="{
+      'workspace-layout': isWorkspace,
+      'is-dataoverview-route': isDataOverviewRoute,
+      'is-overview-fullscreen': isOverviewBoardFullscreen
+    }"
+  >
     <ElFocusTrap
-      :trapped="mobileNavigationOpen"
-      :loop="mobileNavigationOpen"
+      :trapped="mobileNavigationOpen && !isOverviewBoardFullscreen"
+      :loop="mobileNavigationOpen && !isOverviewBoardFullscreen"
       :focus-trap-el="sidebarElement"
       @release-requested="closeSidebar"
       @focus-after-released="restoreSidebarFocus"
     >
     <WorkspaceNavigation
       v-if="isWorkspace"
+      v-show="!isOverviewBoardFullscreen"
       id="app-navigation"
       ref="sidebar"
       :collapsed="sidebarCollapsed"
       :mobile="isMobile"
       :role="mobileNavigationOpen ? 'dialog' : undefined"
       :aria-modal="mobileNavigationOpen ? 'true' : undefined"
-      :inert="isMobile && sidebarCollapsed ? '' : undefined"
-      :aria-hidden="isMobile && sidebarCollapsed ? 'true' : undefined"
+      :inert="isOverviewBoardFullscreen || (isMobile && sidebarCollapsed) ? '' : undefined"
+      :aria-hidden="isOverviewBoardFullscreen || (isMobile && sidebarCollapsed) ? 'true' : undefined"
       tabindex="-1"
       @expand="expandSidebar"
       @close="closeSidebar"
@@ -33,14 +41,15 @@
     <!-- 侧边栏 -->
     <el-aside
       v-else
+      v-show="!isOverviewBoardFullscreen"
       id="app-navigation"
       ref="sidebar"
       width="220px"
       :role="mobileNavigationOpen ? 'dialog' : undefined"
       :aria-label="t('workspaceNavigation.mainNavigation')"
       :aria-modal="mobileNavigationOpen ? 'true' : undefined"
-      :inert="isMobile && sidebarCollapsed ? '' : undefined"
-      :aria-hidden="isMobile && sidebarCollapsed ? 'true' : undefined"
+      :inert="isOverviewBoardFullscreen || (isMobile && sidebarCollapsed) ? '' : undefined"
+      :aria-hidden="isOverviewBoardFullscreen || (isMobile && sidebarCollapsed) ? 'true' : undefined"
       tabindex="-1"
       class="sidebar app-sidebar"
       :class="{
@@ -71,15 +80,20 @@
     </el-aside>
     </ElFocusTrap>
     <div
-      v-if="isMobile && !sidebarCollapsed"
+      v-if="!isOverviewBoardFullscreen && isMobile && !sidebarCollapsed"
       class="sidebar-backdrop"
       aria-hidden="true"
       @click="closeSidebar"
     ></div>
     <!-- 主内容区 -->
-    <el-container class="main-container" :inert="mobileNavigationOpen ? '' : undefined">
+    <el-container class="main-container" :inert="mobileNavigationOpen && !isOverviewBoardFullscreen ? '' : undefined">
       <!-- 头部导航 -->
-      <el-header class="header app-header">
+      <el-header
+        v-show="!isOverviewBoardFullscreen"
+        class="header app-header"
+        :inert="isOverviewBoardFullscreen ? '' : undefined"
+        :aria-hidden="isOverviewBoardFullscreen ? 'true' : undefined"
+      >
         <div class="header-left">
           <button
             type="button"
@@ -225,7 +239,7 @@
       <!-- 内容区 -->
       <LayoutContent :tabbed="isWorkspace" />
       <!-- 全站 AI 智能体浮动助手 (OpenMuse Copilot) -->
-      <GlobalAIAgentDrawer />
+      <GlobalAIAgentDrawer :hide-trigger="isOverviewBoardFullscreen" />
     </el-container>
   </el-container>
 </template>
@@ -258,6 +272,7 @@ import { useWorkspaceMenus } from '../composables/useWorkspaceMenus'
 import { resolveMenuNavigationState } from '../utils/menuTree'
 import { DEFAULT_AVATAR_FRAME, getAvatarFrameConfig } from '../utils/avatarFrames'
 import { resetDataYearToCurrent } from '../utils/dataYear'
+import { useOverviewFullscreen } from '../composables/useOverviewFullscreen'
 import { registerShellComponents } from '../utils/shellComponents'
 registerShellComponents(getCurrentInstance()?.appContext?.app)
 import {
@@ -291,6 +306,35 @@ const languageStore = useLanguageStore()
 const permissionStore = usePermissionStore()
 const themeStore = useThemeStore()
 const isWorkspace = computed(() => isThemePreset(themeStore.appearance.preset))
+const {
+  isOverviewFullscreen,
+  toggleOverviewFullscreen,
+  exitOverviewFullscreen,
+  resetOverviewFallbackFullscreen
+} = useOverviewFullscreen()
+const isDataOverviewRoute = computed(() =>
+  route.matched.some((record) => record.name === 'dataoverview') || route.path.startsWith('/dataoverview')
+)
+const isOverviewBoardFullscreen = computed(() => isDataOverviewRoute.value && isOverviewFullscreen.value)
+const handleOverviewKeydown = (event) => {
+  if (event.key === 'F11' && !event.repeat && isDataOverviewRoute.value) {
+    event.preventDefault()
+    toggleOverviewFullscreen()
+    return
+  }
+  if (event.key === 'Escape' && isOverviewBoardFullscreen.value) {
+    exitOverviewFullscreen()
+  }
+}
+watch(isDataOverviewRoute, (active) => {
+  if (!active) resetOverviewFallbackFullscreen()
+})
+watch(isOverviewBoardFullscreen, async () => {
+  await nextTick()
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event('resize'))
+  }
+})
 const isMobile = ref(window.innerWidth <= 768)
 const sidebarCollapsed = ref(isMobile.value)
 const sidebar = ref(null)
@@ -443,10 +487,12 @@ onMounted(() => {
   currentPetId.value = getStoredPetId()
   currentPetMode.value = getStoredPetMode()
   window.addEventListener('resize', syncMobileLayout, { passive: true })
+  window.addEventListener('keydown', handleOverviewKeydown)
   window.addEventListener(PET_CHANGE_EVENT, syncPetFromEvent)
 })
 onBeforeUnmount(() => {
   window.removeEventListener('resize', syncMobileLayout)
+  window.removeEventListener('keydown', handleOverviewKeydown)
   window.removeEventListener(PET_CHANGE_EVENT, syncPetFromEvent)
 })
 </script>

@@ -220,6 +220,9 @@ const toNumber = value => {
   return Number.isNaN(num) ? 0 : num
 }
 
+const hasNumericValue = value =>
+  value != null && value !== '' && value !== '***' && Number.isFinite(Number(value))
+
 // 统计数据计算属性
 const statistics = computed(() => {
   const data = rawStats.value || {}
@@ -391,11 +394,17 @@ function renderCustomerRankChart() {
 
   const customers = topCustomers.value
   const labels = customers.length > 0 ? customers.map(c => c.name || '未知客户') : ['暂无数据']
-  const data = customers.length > 0 ? customers.map(c => toNumber(c.sales)) : [0]
+  const hasNumericSales = customers.some(c => hasNumericValue(c.sales))
+  const useOrderCount = !hasNumericSales && customers.some(c => Number(c.orderCount ?? c.order_count) > 0)
+  const data = customers.length > 0
+    ? customers.map(c => (useOrderCount ? toNumber(c.orderCount ?? c.order_count) : toNumber(c.sales)))
+    : [0]
 
   const config = createBarChartConfig({
-    yAxisTitle: '销售金额(元)',
-    tooltipFormatter: context => `${context.label}: ${formatCurrency(context.raw)}`
+    yAxisTitle: useOrderCount ? '订单数量' : '销售金额(元)',
+    tooltipFormatter: context => (useOrderCount
+      ? `${context.label}: ${formatQuantity(context.raw)} 单`
+      : `${context.label}: ${formatCurrency(context.raw)}`)
   })
 
   customerRankInstance = new Chart(ctx, {
@@ -404,7 +413,7 @@ function renderCustomerRankChart() {
       labels,
       datasets: [
         {
-          label: '销售金额',
+          label: useOrderCount ? '订单数量' : '销售金额',
           data,
           backgroundColor: () => chartColors.primary[0],
           borderColor: () => chartColors.primary[1],
@@ -449,6 +458,11 @@ async function loadData() {
       rawTrend.value = Array.isArray(trendObj.trend_data)
         ? trendObj.trend_data
         : (Array.isArray(trendObj.trendData) ? trendObj.trendData : (Array.isArray(trendObj) ? trendObj : []))
+      const hasTrendAmount = rawTrend.value.some(item => hasNumericValue(item.sales_amount ?? item.salesAmount))
+      const hasTrendCount = rawTrend.value.some(item => hasNumericValue(item.order_count ?? item.orderCount))
+      if (salesTrendType.value === 'amount' && !hasTrendAmount && hasTrendCount) {
+        salesTrendType.value = 'count'
+      }
     }
     if (ordersRes.status === 'fulfilled' && ordersRes.value) {
       const orderList = parseListData(ordersRes.value, { enableLog: false })

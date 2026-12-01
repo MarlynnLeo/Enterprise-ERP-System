@@ -164,7 +164,7 @@
         <el-table-column prop="materialName" label="物料名称" min-width="250" sortable="custom" />
         <el-table-column prop="specification" label="规格" width="340" />
         <el-table-column prop="locationName" label="仓库" width="130" sortable="custom" />
-        <el-table-column prop="categoryName" label="类别" width="110" sortable="custom" />
+        <el-table-column prop="categoryName" label="类别" width="180" sortable="custom" show-overflow-tooltip />
         <el-table-column label="库存数量" width="110" sortable="custom" prop="quantity">
           <template #default="scope">
             <span :class="{ 'low-stock': isLowStock(scope.row), 'out-of-stock': isOutOfStock(scope.row) }">

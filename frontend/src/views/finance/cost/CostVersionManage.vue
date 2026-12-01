@@ -45,7 +45,7 @@
           <strong>成本版本序时台账</strong>
           <TableInteractionHelp content="管理标准成本计算周期版本；草稿完成智能取价后提交审核，发布后生效。单击选择版本，在操作栏办理智能取价、提交与审核发布" />
         </div>
-        <div class="journal-actions" role="toolbar" aria-label="列表操作" tabindex="0">
+        <div class="journal-actions" role="toolbar" aria-label="列表操作">
           <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
             <el-radio-group v-model="filterStatus" @change="handleFilterStatusChange" size="small">
               <el-radio-button value="">全部状态</el-radio-button>
@@ -126,7 +126,7 @@
             </template>
           </BatchActionBar>
         </div>
-        <div tabindex="0" class="journal-selection" aria-live="polite">
+        <div class="journal-selection" aria-live="polite">
           <template v-if="selectedVersion">
             <span>版本编码：<strong>{{ selectedVersion.versionNo }}</strong></span>
             <span>版本说明：<strong>{{ selectedVersion.versionName }}</strong></span>

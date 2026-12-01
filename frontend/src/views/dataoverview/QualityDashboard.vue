@@ -8,7 +8,14 @@
 -->
 <template>
   <div class="module-page overview-page quality-dashboard">
-    <PageHeader title="质量数据概览" subtitle="检验批次、合格率与不良分析" />
+    <PageHeader title="质量数据概览" subtitle="检验批次、合格率与不良分析">
+      <template #actions>
+        <span v-if="lastUpdated" class="last-updated">
+          最后更新: {{ new Date(lastUpdated).toLocaleTimeString() }}
+        </span>
+        <el-button :loading="refreshing" @click="loadData">刷新</el-button>
+      </template>
+    </PageHeader>
 
     <!-- 统计卡片 -->
     <el-row :gutter="16" class="stats-row" v-loading="statisticsLoading">
@@ -172,7 +179,7 @@ import { getInspectionTypeText } from '@/constants/inspection';
 import { handleTableRowView } from '@/utils/tableRowView';
 import { formatDate } from '@/utils/helpers/dateUtils';
 
-import { ref, nextTick, onMounted, onBeforeUnmount, reactive, watch } from 'vue';
+import { computed, ref, nextTick, onMounted, onBeforeUnmount, reactive, watch } from 'vue';
 import { usePageRequestScope } from '@/composables/usePageRequestScope';
 import { useRouter } from 'vue-router';
 import Chart from '@/utils/chartCore';
@@ -181,7 +188,7 @@ import { Search } from '@element-plus/icons-vue';
 import { qualityApi } from '@/api';
 import { usePaginatedFetching } from '@/composables/useDataFetching';
 import { createLineChartConfig, createPieChartConfig, chartColors } from '@/utils/chartConfig';
-import { alphaColor, getCssTokenValue } from '@/utils/designTokens';
+import { getCssTokenValue } from '@/utils/designTokens';
 
 // 权限计算属性
 const router = useRouter();
@@ -195,11 +202,12 @@ let passRateRequest = 0;
 let disposed = false;
 
 // 图表配置
-const timeRange = ref('6');
+const timeRange = ref('12');
 const passRateLoading = ref(false);
 const defectTypeLoading = ref(false);
 const passRateMessage = ref('');
 const defectTypeMessage = ref('');
+const lastUpdated = ref(null);
 
 // 统计数据
 const statisticsLoading = ref(false);
@@ -281,19 +289,30 @@ onBeforeUnmount(() => {
   }
 });
 
+const refreshing = computed(
+  () => statisticsLoading.value || passRateLoading.value || defectTypeLoading.value || loading.value
+);
+
+async function loadData() {
+  await Promise.all([
+    loadStatistics(),
+    loadDefectItems(),
+    initPassRateChart(),
+    initDefectTypeChart(),
+  ]);
+  if (!disposed) {
+    lastUpdated.value = new Date();
+  }
+}
+
 usePageRequestScope({
   onResume: () => {
-    void loadStatistics();
-    void initPassRateChart();
-    void initDefectTypeChart();
+    void loadData();
   },
 });
 
 onMounted(() => {
-  loadStatistics();
-  loadDefectItems();
-  initPassRateChart();
-  initDefectTypeChart();
+  void loadData();
 });
 
 // 各区域独立加载，避免一个请求失败清空其他区域的数据。
@@ -339,14 +358,17 @@ async function initPassRateChart() {
   passRateLoading.value = true;
   passRateMessage.value = '';
   try {
-    const monthCount = Number(timeRange.value) || 6;
+    const monthCount = Number(timeRange.value) || 12;
     const { data } = await qualityApi.getQualityTrends({ months: monthCount });
     if (!isCurrent()) return;
 
     const now = new Date();
-    const monthKeys = Array.from({ length: monthCount }, (_, index) => {
+    const monthEntries = Array.from({ length: monthCount }, (_, index) => {
       const month = new Date(now.getFullYear(), now.getMonth() - monthCount + index + 1, 1);
-      return `${month.getFullYear()}-${String(month.getMonth() + 1).padStart(2, '0')}`;
+      return {
+        key: `${month.getFullYear()}-${String(month.getMonth() + 1).padStart(2, '0')}`,
+        label: `${month.getMonth() + 1}月`,
+      };
     });
     const trendMap = new Map();
     for (const trend of data?.trends || []) {
@@ -355,14 +377,18 @@ async function initPassRateChart() {
         trend.total > 0 ? (trend.passed / trend.total) * 100 : null
       );
     }
-    const seriesFor = (type) => monthKeys.map((month) => trendMap.get(`${month}:${type}`) ?? null);
+    const inspectionTypes = ['incoming', 'process', 'final'];
+    const hasTrendData = monthEntries.some(({ key }) =>
+      inspectionTypes.some((type) => trendMap.get(`${key}:${type}`) != null)
+    );
+    const seriesFor = (type) => monthEntries.map(({ key }) => trendMap.get(`${key}:${type}`) ?? 0);
     const incomingData = seriesFor('incoming');
     const processData = seriesFor('process');
     const finalData = seriesFor('final');
 
     passRateChartInstance?.destroy();
     passRateChartInstance = null;
-    if (![...incomingData, ...processData, ...finalData].some((value) => value !== null)) {
+    if (!hasTrendData) {
       passRateMessage.value = '所选时段暂无检验数据';
       return;
     }
@@ -370,56 +396,32 @@ async function initPassRateChart() {
     if (!isCurrent() || !passRateChart.value) return;
 
     const config = createLineChartConfig({
-      yAxisFormatter: function (value) {
-        return value + '%';
-      },
-      tooltipFormatter: function (context) {
-        let label = context.dataset.label || '';
-        if (label) {
-          label += ': ';
-        }
-        label += context.raw == null ? '-' : `${Number(context.raw).toFixed(2)}%`;
-        return label;
-      },
+      yAxisFormatter: (value) => (value <= 100 ? `${value}%` : ''),
+      tooltipFormatter: (context) => `${context.dataset.label}: ${Number(context.raw ?? 0).toFixed(2)}%`,
+      fill: true,
     });
     config.scales.y.min = 0;
-    config.scales.y.max = 100;
-    // 单个月份有记录时也显示数据点，缺失月份仍保持断线。
-    config.elements.point.radius = 3;
+    config.scales.y.max = 110;
+    config.scales.y.ticks.stepSize = 20;
+
+    const passRateSeries = [
+      { label: '来料检验', data: incomingData, palette: 'primary' },
+      { label: '过程检验', data: processData, palette: 'success' },
+      { label: '成品检验', data: finalData, palette: 'warning' },
+    ];
 
     passRateChartInstance = new Chart(passRateChart.value.getContext('2d'), {
       type: 'line',
       data: {
-        labels: monthKeys,
-        datasets: [
-          {
-            label: '来料检验',
-            data: incomingData,
-            borderColor: () => chartColors.primary[0],
-            backgroundColor: () => alphaColor('primary', 0.1),
-            borderWidth: 2,
-            ...config.elements.line,
-            fill: false,
-          },
-          {
-            label: '过程检验',
-            data: processData,
-            borderColor: () => chartColors.success[0],
-            backgroundColor: () => alphaColor('success', 0.1),
-            borderWidth: 2,
-            ...config.elements.line,
-            fill: false,
-          },
-          {
-            label: '成品检验',
-            data: finalData,
-            borderColor: () => chartColors.warning[0],
-            backgroundColor: () => alphaColor('warning', 0.1),
-            borderWidth: 2,
-            ...config.elements.line,
-            fill: false,
-          },
-        ],
+        labels: monthEntries.map((item) => item.label),
+        datasets: passRateSeries.map(({ label, data: seriesData, palette }) => ({
+          label,
+          data: seriesData,
+          borderColor: () => chartColors[palette][0],
+          backgroundColor: () => chartColors[palette][4],
+          tension: 0.4,
+          fill: true,
+        })),
       },
       options: config,
     });

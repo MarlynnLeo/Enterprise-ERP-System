@@ -61,7 +61,7 @@
           <strong>标准成本序时台账</strong>
           <TableInteractionHelp content="产品BOM材料、工时工序与制造费用标准成本核算台账。单击行选中产品成本，双击快速打开BOM与工序成本明细" />
         </div>
-        <div class="journal-actions" role="toolbar" aria-label="列表操作" tabindex="0">
+        <div class="journal-actions" role="toolbar" aria-label="列表操作">
           <div v-if="checkedRows.length < 2 && !batchBusy && !overheadBatchBusy" class="journal-actions">
             <el-button
               v-if="canCalculateCost"
@@ -131,7 +131,7 @@
             </template>
           </BatchActionBar>
         </div>
-        <div tabindex="0" class="journal-selection" aria-live="polite">
+        <div class="journal-selection" aria-live="polite">
           <template v-if="selectedCost">
             <span>产品编码：<strong>{{ selectedCost.productCode }}</strong></span>
             <span>产品名称：<strong>{{ selectedCost.productName }}</strong></span>

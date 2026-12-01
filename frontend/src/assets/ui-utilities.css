@@ -181,13 +181,6 @@
 .icon-button-wrapper {
   cursor: pointer;
 }
-.icon-button:focus-visible,
-.icon-button-wrapper:focus-visible,
-.icon-button:focus-within {
-  outline: 2px solid var(--color-primary);
-  outline-offset: 2px;
-  border-radius: var(--radius-sm, 6px);
-}
 
 /* 下拉选项：左编码右名称 */
 .option-row {

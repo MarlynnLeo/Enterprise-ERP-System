@@ -366,7 +366,7 @@ export function usePurchaseOrderForm(loadOrdersCallback) {
   const recalculatePrice = (item) => {
     const quantity = toNumberOrNull(item.quantity)
     const price = toNumberOrNull(item.price)
-    if (quantity === null || quantity <= 0 || price === null) {
+    if (quantity === null || quantity <= 0 || price === null || price <= 0) {
       item.totalPrice = null
       item.taxAmount = null
       calculateTotalAmount()
@@ -536,11 +536,15 @@ export function usePurchaseOrderForm(loadOrdersCallback) {
         const processedItems = (data.items || []).map(item => {
           const taxRate = normalizeTaxRate(item.taxRate, defaultVATRate.value)
           const quantity = toNumberOrNull(item.quantity) ?? 0
-          const price = toNumberOrNull(item.price ?? item.unitPrice)
+          const rawPrice = toNumberOrNull(item.price ?? item.unitPrice)
+          // 草稿单据中 0 单价置空，提醒用户明确维护价格且避免输入框最小值自动补成 0.01
+          const price = rawPrice !== null && rawPrice > 0 ? rawPrice : null
           const explicitTotalPrice = toNumberOrNull(item.totalPrice ?? item.amount)
-          const totalPrice = explicitTotalPrice ?? (price === null ? null : quantity * price)
+          const totalPrice = price === null
+            ? null
+            : (explicitTotalPrice !== null && explicitTotalPrice > 0 ? explicitTotalPrice : quantity * price)
           const explicitTaxAmount = toNumberOrNull(item.taxAmount)
-          const taxAmount = explicitTaxAmount ?? (totalPrice === null ? null : totalPrice * taxRate)
+          const taxAmount = totalPrice === null ? null : (explicitTaxAmount ?? totalPrice * taxRate)
           return { ...item, taxRate: taxRate, taxAmount: taxAmount, price, quantity, totalPrice: totalPrice }
         })
         const normalizeFormDate = (dateVal) => {
@@ -806,7 +810,8 @@ export function usePurchaseOrderForm(loadOrdersCallback) {
             recalculatePrice(orderForm.items[existingIndex])
           } else {
             const specs = item.materialSpecs || item.specification || item.specs || ''
-            orderForm.items.push({ materialId: item.materialId, materialCode: item.materialCode || '', materialName: item.materialName || '', specification: specs, specs, unit: item.unit, unitName: item.unit, unitId: item.unitId, quantity: parseFloat(item.quantity), price: item.latestPrice == null ? null : Number(item.latestPrice), taxRate: latestTaxRate, totalPrice: null })
+            const positiveLatestPrice = item.latestPrice != null && Number(item.latestPrice) > 0 ? Number(item.latestPrice) : null
+            orderForm.items.push({ materialId: item.materialId, materialCode: item.materialCode || '', materialName: item.materialName || '', specification: specs, specs, unit: item.unit, unitName: item.unit, unitId: item.unitId, quantity: parseFloat(item.quantity), price: positiveLatestPrice, taxRate: latestTaxRate, totalPrice: null })
             recalculatePrice(orderForm.items[orderForm.items.length - 1])
           }
           addedCount++

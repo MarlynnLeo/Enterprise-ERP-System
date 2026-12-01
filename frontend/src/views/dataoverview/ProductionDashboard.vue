@@ -117,6 +117,7 @@
             class="table-row-click w-full"
             v-loading="taskLoading"
             border
+            :max-height="400"
             @row-dblclick="(row, column, event) => handleTableRowView(row, column, event, () => router.push('/production/task'))">
             <el-table-column label="任务编号" prop="code" min-width="130" show-overflow-tooltip />
             <el-table-column label="产品名称" prop="productName" min-width="130" show-overflow-tooltip />

@@ -130,8 +130,8 @@
           </template>
         </el-table-column>
 
-        <el-table-column prop="status" label="状态" column-key="status" :width="outboundColumnWidths.status" min-width="96"
-          align="center" header-align="center" class-name="content-fit-column" header-class-name="content-fit-column">
+        <el-table-column prop="status" label="状态" column-key="status" width="96"
+          align="center" header-align="center">
           <template #default="scope">
             <el-tag :type="getSingleStatusDisplay(scope.row).type">
               {{ getSingleStatusDisplay(scope.row).text }}
@@ -474,7 +474,7 @@
 
       <el-divider>出库明细</el-divider>
 
-      <el-table :data="viewExpandedTableData" border class="w-full detail-table">
+      <el-table :data="viewExpandedTableData" border class="w-full detail-table" table-layout="fixed">
         <el-table-column label="序号" width="55">
           <template #default="scope">
             <span v-if="!scope.row.isSubstitute">{{ scope.row.originalIndex + 1 }}</span>
@@ -532,6 +532,7 @@
         :active="viewDialogVisible && !viewLoading"
         :source-id="currentOutbound.id"
         :source-no="currentOutbound.outboundNo"
+        :prefetched="prefetchedOutboundApproval"
         @changed="handleApprovalChanged"
       />
       </div>
@@ -660,7 +661,6 @@ import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import { handleTableRowView } from '@/utils/tableRowView'
 import { useListDetailNavigation } from '@/composables/useListDetailNavigation'
-import { useTableColumnWidths } from '@/composables/useTableColumnWidths'
 import {
   Plus,
   Printer,
@@ -691,6 +691,7 @@ import { useDictionaryStore } from '@/stores/dictionary'
 import { usePageRequestScope } from '@/composables/usePageRequestScope'
 import InventoryApprovalPanel from '@/components/inventory/InventoryApprovalPanel.vue'
 import InventoryBatchApproval from '@/components/inventory/InventoryBatchApproval.vue'
+import { preloadInventoryApprovalSnapshot } from '@/components/inventory/inventoryApprovalLoader'
 import {
   getOutboundDisplayStatus as resolveOutboundDisplayStatus,
   getOutboundSingleStatus
@@ -804,9 +805,6 @@ export default {
 
     // 批量选择相关
     const outboundTableRef = ref(null)
-    const outboundColumnWidths = useTableColumnWidths(outboundTableRef, {
-      status: undefined, operations: 420,
-    })
     const selectedOutbounds = ref([])
 
     // 对话框控制
@@ -818,6 +816,7 @@ export default {
     // 查看对话框控制
     const viewDialogVisible = ref(false)
     const viewLoading = ref(false)
+    const prefetchedOutboundApproval = ref(null)
     const editLoading = ref(false)
     let viewRequestSequence = 0
     let detailLoadedForSession = false
@@ -1093,6 +1092,7 @@ export default {
     }
 
     const clearOutboundDetail = () => {
+      prefetchedOutboundApproval.value = null
       Object.keys(currentOutbound).forEach(key => { delete currentOutbound[key] })
       currentOutbound.items = []
     }
@@ -1109,8 +1109,18 @@ export default {
         const res = await inventoryApi.getOutbound(id)
         if (request !== viewRequestSequence || !viewDialogVisible.value) return
         const outboundData = parseResponseData(res, {})
+        const approvalSnapshot = await preloadInventoryApprovalSnapshot({
+          canView: authStore.canViewInventoryApproval,
+          user: authStore.user,
+          revision: request,
+          sourceType: 'outbound',
+          sourceId: outboundData?.id,
+          sourceNo: outboundData?.outboundNo,
+        })
+        if (request !== viewRequestSequence || !viewDialogVisible.value) return
         clearOutboundDetail()
         Object.assign(currentOutbound, outboundData, { items: outboundData.items || [] })
+        prefetchedOutboundApproval.value = approvalSnapshot
         setCurrentViewOutbound({ id })
         detailLoadedForSession = true
         const listRow = outboundList.value.find(item => String(item.id) === String(id))
@@ -1129,7 +1139,7 @@ export default {
     }
 
     watch(viewDialogVisible, visible => {
-      if (!visible) { detailLoadedForSession = false; viewRequestSequence += 1; viewLoading.value = false }
+      if (!visible) { detailLoadedForSession = false; prefetchedOutboundApproval.value = null; viewRequestSequence += 1; viewLoading.value = false }
     }, { flush: 'sync' })
     watch(dialogVisible, visible => { if (!visible) { editRequestSequence += 1; editLoading.value = false } }, { flush: 'sync' })
     const invalidateDetails = () => { viewRequestSequence += 1; editRequestSequence += 1; viewLoading.value = false; editLoading.value = false; clearOutboundDetail() }
@@ -2477,7 +2487,6 @@ export default {
       printExpandedTableData,
       // 批量选择相关
       outboundTableRef,
-      outboundColumnWidths,
       selectedOutbounds,
       handleSelectionChange,
       clearSelection,
@@ -2487,6 +2496,7 @@ export default {
       updatingOutboundId,
       authStore,
       inventoryApprovalPanelRef,
+      prefetchedOutboundApproval,
       handleResubmitOutbound,
       canResubmitOutbound,
       resubmittingOutbound,

@@ -159,8 +159,8 @@
         <template #actions="scope">
             <el-tooltip
               v-if="scope.row.status === 'draft'"
-              :disabled="hasPurchaseOrderSupplier(scope.row)"
-              content="请先编辑订单并设置供应商后再提交审核"
+              :disabled="!getPurchaseOrderSubmitBlockReason(scope.row)"
+              :content="getPurchaseOrderSubmitBlockReason(scope.row)"
               placement="top"
             >
               <span class="inline-action-wrap">
@@ -168,7 +168,7 @@
                   size="small"
                   type="success"
                   v-permission="'purchase:orders:submit'"
-                  :disabled="loading || actionLoadingId !== null || batchLoading || !hasPurchaseOrderSupplier(scope.row)"
+                  :disabled="loading || actionLoadingId !== null || batchLoading || Boolean(getPurchaseOrderSubmitBlockReason(scope.row))"
                   @click="updateStatus(scope.row.id, 'pending')"
                 >
                   提交审核
@@ -371,6 +371,9 @@
             <template #default="scope">{{ scope.row.unit || scope.row.unitName || '-' }}</template>
           </el-table-column>
           <el-table-column label="数量" width="110">
+            <template #header>
+              <span class="required-column-mark">*</span>数量
+            </template>
             <template #default="scope">
               <el-input-number
                 :ref="(el) => setQuantityInputRef(el, scope.$index)"
@@ -378,6 +381,7 @@
                 :min="0.01"
                 :precision="2"
                 :controls="false"
+                placeholder="必填"
                 class="w-full"
                 @change="recalculatePrice(scope.row)"
                 @keyup.enter="handleQuantityEnter(scope.$index)"
@@ -385,12 +389,16 @@
             </template>
           </el-table-column>
           <el-table-column label="单价" width="110">
+            <template #header>
+              <span class="required-column-mark">*</span>单价
+            </template>
             <template #default="scope">
               <el-input-number
                 v-model="scope.row.price"
-                :min="0"
+                :min="0.01"
                 :precision="2"
                 :controls="false"
+                placeholder="请填写单价"
                 class="w-full"
                 @change="recalculatePrice(scope.row)"
               ></el-input-number>
@@ -874,7 +882,7 @@ const {
   orderTableRef, selectedOrders, batchLoading, canBatchSubmit,
   orderStats, formatDate, formatCurrency, getStatusText, getStatusType,
   getCountdownText, getCountdownType,
-  hasPurchaseOrderSupplier,
+  getPurchaseOrderSubmitBlockReason,
   viewOrder, viewRequisition, updateStatus, deleteOrder: _deleteOrder,
   openReceiveDialog, handleReceiveQuantityChange, confirmReceive, submitPurchaseArrival,
   printOrder,
@@ -889,8 +897,8 @@ const batchActions = [
     canRun: canDeleteOrder, getLabel: row => row.orderNumber,
     execute: row => purchaseApi.deleteOrder(row.id) },
   { key: 'submit', label: '提交审核', type: 'success', permission: 'purchase:orders:submit',
-    canRun: row => row.status === 'draft' && hasPurchaseOrderSupplier(row),
-    skipReason: row => row.status === 'draft' ? '请先设置供应商' : '仅草稿订单可提交审核',
+    canRun: row => row.status === 'draft' && !getPurchaseOrderSubmitBlockReason(row),
+    skipReason: row => row.status === 'draft' ? getPurchaseOrderSubmitBlockReason(row) : '仅草稿订单可提交审核',
     getLabel: row => row.orderNumber,
     executeBatch: rows => purchaseApi.batchUpdateOrderStatus(rows.map(row => row.id), 'pending') },
   ...batchBusinessApprovalActions({ businessType: 'purchase_order', permission: 'purchase:orders:approve', canRun: row => row.status === 'pending' }),
@@ -1158,6 +1166,10 @@ onActivated(async () => {
 :deep(.el-table__cell) {
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.required-column-mark {
+  color: var(--color-danger);
+  margin-right: 2px;
 }
 /* 表格单元格不换行显示省略号 */
 :deep(.el-table .cell) {

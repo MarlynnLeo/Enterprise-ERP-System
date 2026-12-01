@@ -107,7 +107,11 @@ router.post(
 );
 
 // Sales Order routes
-router.get('/orders', requirePermission('sales:orders:view'), salesOrderController.getSalesOrders);
+router.get(
+  '/orders',
+  requirePermission(['sales:orders:view', 'dataoverview:sales', 'dataoverview:sales:view']),
+  salesOrderController.getSalesOrders
+);
 router.get(
   '/orders/operators',
   requirePermission('sales:orders:view'),
@@ -340,10 +344,14 @@ router.get(
 // Sales Statistics routes
 router.get(
   '/statistics',
-  requirePermission('sales:reports:view'),
+  requirePermission(['sales:reports:view', 'dataoverview:sales', 'dataoverview:sales:view']),
   salesStatsController.getSalesStatistics
 );
-router.get('/trend', requirePermission('sales:reports:view'), salesStatsController.getSalesTrend);
+router.get(
+  '/trend',
+  requirePermission(['sales:reports:view', 'dataoverview:sales', 'dataoverview:sales:view']),
+  salesStatsController.getSalesTrend
+);
 
 // Delivery Statistics routes
 router.get(

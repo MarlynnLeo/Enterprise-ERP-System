@@ -126,7 +126,7 @@
           <strong>凭证序时簿</strong>
           <TableInteractionHelp content="单击选中分录，双击查看凭证" />
         </div>
-        <div class="journal-actions" role="toolbar" aria-label="列表操作" tabindex="0">
+        <div class="journal-actions" role="toolbar" aria-label="列表操作">
           <div v-if="checkedEntryCount < 2 && !batchBusy" class="journal-actions">
             <el-button size="small" :icon="View" :disabled="!selectedEntry || loading" @click="viewEntry(selectedEntry)" v-permission="'finance:entries:view'">查看凭证</el-button>
             <el-button size="small" :icon="Check" :loading="entryAction === 'post'" :disabled="!selectedEntry || loading || !!entryAction || selectedEntry.isPosted || selectedEntry.isReversed" @click="postEntry(selectedEntry)" v-permission="'finance:entries:approve'">过账</el-button>
@@ -149,7 +149,7 @@
             </template>
           </BatchActionBar>
         </div>
-        <div tabindex="0" class="journal-selection" aria-live="polite">
+        <div class="journal-selection" aria-live="polite">
           <template v-if="selectedEntry">
             <span>已选凭证：<strong>{{ selectedEntry.entryNumber }}</strong></span>
             <span>{{ voucherStatus(selectedEntry) }}</span>

@@ -49,9 +49,4 @@ defineProps({
   color: var(--color-primary-text, var(--color-primary, #2563eb));
   background: var(--color-bg-section, #f8fafc);
 }
-
-.journal-help:focus-visible {
-  outline: 2px solid var(--color-primary, #2563eb);
-  outline-offset: 2px;
-}
 </style>

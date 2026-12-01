@@ -45,7 +45,7 @@
           <strong>税务科目配置序时台账</strong>
           <TableInteractionHelp content="维护进销项税与总账科目绑定规则。单击行选中配置，双击快速打开编辑对话框" />
         </div>
-        <div class="journal-actions" role="toolbar" aria-label="列表操作" tabindex="0">
+        <div class="journal-actions" role="toolbar" aria-label="列表操作">
           <div v-if="checkedRows.length < 2 && !batchBusy" class="journal-actions">
             <el-button
               v-permission="'finance:tax:create'"
@@ -102,7 +102,7 @@
             </template>
           </BatchActionBar>
         </div>
-        <div tabindex="0" class="journal-selection" aria-live="polite">
+        <div class="journal-selection" aria-live="polite">
           <template v-if="selectedConfig">
             <span>配置键：<strong>{{ selectedConfig.configKey }}</strong></span>
             <span>配置名称：<strong>{{ selectedConfig.configName }}</strong></span>
