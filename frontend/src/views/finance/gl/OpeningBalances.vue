@@ -135,7 +135,7 @@
       <el-table
         :data="pagedAccountList"
         data-no-auto-sort
-        class="w-full"
+        class="journal-table w-full"
         border
         v-loading="loading"
         row-key="id"

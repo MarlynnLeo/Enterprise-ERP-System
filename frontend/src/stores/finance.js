@@ -9,6 +9,7 @@
 import { ref } from 'vue'
 import { defineStore } from 'pinia'
 import { financeApi } from '@/api/finance'
+import { DEFAULT_PAGE_SIZE, PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import logger from '@/utils/logger'
 
 /**
@@ -64,7 +65,7 @@ const DEFAULT_VAT_RATES = [0, 0.03, 0.06, 0.09, 0.13]
 /** @type {number[]} 默认付款条款选项（天数） */
 const DEFAULT_PAYMENT_TERMS = [0, 7, 15, 30, 45, 60, 90]
 /** @type {PaginationConfig} 默认分页配置 */
-const DEFAULT_PAGINATION = { defaultPageSize: 20, pageSizeOptions: [10, 20, 50, 100] }
+const DEFAULT_PAGINATION = { defaultPageSize: DEFAULT_PAGE_SIZE, pageSizeOptions: [...PAGE_SIZE_OPTIONS] }
 
 /** @returns {FinanceStore} */
 export const useFinanceStore = defineStore('finance', () => {

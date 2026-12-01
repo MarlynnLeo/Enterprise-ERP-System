@@ -104,7 +104,7 @@
 
         <el-button v-permission="isEdit ? 'finance:budgets:update' : 'finance:budgets:create'" type="primary" @click="handleAddDetail" style="margin-bottom: 10px">添加明细</el-button>
 
-        <el-table :data="formData.details" border>
+        <el-table :data="formData.details" border class="journal-table w-full">
           <el-table-column label="会计科目" width="200">
             <template #default="{ row }">
               <el-select v-model="row.accountId" placeholder="请选择" filterable>

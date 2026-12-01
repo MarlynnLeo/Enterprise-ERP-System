@@ -208,6 +208,7 @@
 
 <script setup>
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
+import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import { handleTableRowView } from '@/utils/tableRowView'
 import { parsePaginatedData } from '@/utils/responseParser';
@@ -239,7 +240,7 @@ const pageRequests = usePageRequestScope({ onResume: () => fetchData() });
 const tableData = ref([]);
 const pagination = reactive({
   current: 1,
-  size: 10,
+  size: getThemeDefaultPageSize(),
   total: 0
 });
 const {

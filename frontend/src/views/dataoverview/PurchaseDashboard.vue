@@ -117,7 +117,7 @@
 
           <el-table
             :data="filteredPurchaseOrders"
-            class="table-row-click w-full"
+            class="journal-table table-row-click w-full"
             v-loading="loading"
             border
             :max-height="400"
@@ -162,8 +162,8 @@
             <el-pagination
               v-model:current-page="currentPage"
               v-model:page-size="pageSize"
-              :page-sizes="[5, 10, 20, 25, 50]"
-              layout="total, sizes, prev, pager, next"
+              :page-sizes="[5, ...PAGE_SIZE_OPTIONS]"
+              layout="total, sizes, prev, pager, next, jumper"
               :total="filteredTotal"
               @size-change="handleSizeChange"
               @current-change="handleCurrentChange"
@@ -176,6 +176,7 @@
 </template>
 
 <script setup>
+import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { usePageRequestScope } from '@/composables/usePageRequestScope'

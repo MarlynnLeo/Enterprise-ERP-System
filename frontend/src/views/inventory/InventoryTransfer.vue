@@ -522,6 +522,7 @@
 <script setup>
 import { useDialogLoadSession } from '@/composables/useDialogLoadSession';
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
+import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { handleTableRowView } from '@/utils/tableRowView';
 import { ref, reactive, onMounted, onBeforeUnmount, onDeactivated, watch, computed } from 'vue';
 import { useListDetailNavigation } from '@/composables/useListDetailNavigation';
@@ -594,7 +595,7 @@ const searchForm = reactive({
 // 分页配置
 const pagination = reactive({
   current: 1,
-  size: 10,
+  size: getThemeDefaultPageSize(),
   total: 0,
 });
 

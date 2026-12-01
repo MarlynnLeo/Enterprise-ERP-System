@@ -217,7 +217,7 @@
       </div>
 
       <!-- 分页 -->
-      <div class="pagination-wrapper">
+      <div class="pagination-container">
         <el-pagination
           :page-sizes="PAGE_SIZE_OPTIONS"
           background
@@ -405,7 +405,7 @@
       <div class="pagination-container">
         <el-pagination :page-sizes="PAGE_SIZE_OPTIONS"
           background
-          layout="total, sizes, prev, pager, next"
+          layout="total, sizes, prev, pager, next, jumper"
           :total="transactionsTotal"
           :current-page="transactionsCurrentPage"
           :page-size="transactionsPageSize"
@@ -1018,7 +1018,7 @@ const batchActions = createFinanceBatchActions('bankAccounts', financeApi)
   gap: 16px;
   align-items: center;
   padding: 8px 12px;
-  background: #f0f7ff;
+  background: var(--color-primary-light-9, #f0f7ff);
   border-left: 4px solid var(--el-color-primary);
   border-radius: 0 4px 4px 0;
   margin-bottom: 12px;

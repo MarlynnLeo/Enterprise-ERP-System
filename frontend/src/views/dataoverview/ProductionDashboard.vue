@@ -114,7 +114,7 @@
           </template>
           <el-table
             :data="productionTasks"
-            class="table-row-click w-full"
+            class="journal-table table-row-click w-full"
             v-loading="taskLoading"
             border
             :max-height="400"
@@ -147,7 +147,7 @@
               v-model:current-page="currentPage"
               v-model:page-size="pageSize"
               :page-sizes="[5, ...PAGE_SIZE_OPTIONS]"
-              layout="total, sizes, prev, pager, next"
+              layout="total, sizes, prev, pager, next, jumper"
               :total="taskTotal"
               @size-change="handleSizeChange"
               @current-change="handleCurrentChange"

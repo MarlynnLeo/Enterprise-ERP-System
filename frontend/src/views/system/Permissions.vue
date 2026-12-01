@@ -127,6 +127,7 @@
           <el-pagination
             background
             layout="total, sizes, prev, pager, next, jumper"
+            :page-sizes="PAGE_SIZE_OPTIONS"
             :total="roleTotal"
             :page-size="rolePageSize"
             :current-page="roleCurrentPage"
@@ -620,6 +621,8 @@ import { getIconComponent } from '@/utils/menuIcons';
 import menuPermissions from '../../utils/menuPermissions';
 import { useAuthStore } from '../../stores/auth';
 import { getApiErrorMessage } from '@/utils/errorHandler'
+import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
+import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 // 权限store
 const _authStore = useAuthStore();
 const canManagePermissions = () => _authStore.hasPermission('system:permissions:manage');
@@ -657,7 +660,7 @@ const roleIsViewMode = ref(false);
 const roleFormRef = ref(null);
 // 角色分页相关
 const roleTotal = ref(0);
-const rolePageSize = ref(10);
+const rolePageSize = ref(getThemeDefaultPageSize());
 const roleCurrentPage = ref(1);
 // 菜单相关
 const menuList = ref([]);

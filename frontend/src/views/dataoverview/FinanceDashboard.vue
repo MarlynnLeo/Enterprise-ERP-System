@@ -110,7 +110,7 @@
           </template>
           <el-table
             :data="bankAccounts"
-            class="table-row-click w-full"
+            class="journal-table table-row-click w-full"
             v-loading="loading"
             border
             :empty-text="bankAccounts.length === 0 ? '暂无银行账户数据' : '没有匹配的数据'"

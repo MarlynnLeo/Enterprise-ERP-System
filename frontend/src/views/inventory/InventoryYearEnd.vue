@@ -3,8 +3,13 @@
     <PageHeader title="年度库存结存" subtitle="执行年度库存结存、冻结和查看明细" />
 
     <!-- 操作区域 -->
-    <el-card class="action-card">
-      <el-form :inline="true" class="search-form action-form">
+    <FinanceQueryCard
+      search-label="查询状态"
+      :search-loading="statusLoading"
+      @search="fetchStatus"
+      @reset="resetYearEndQuery"
+    >
+      <template #basic>
         <el-form-item label="会计年度">
           <el-date-picker
             v-model="selectedYear"
@@ -12,35 +17,31 @@
             placeholder="选择年度"
             format="YYYY"
             value-format="YYYY"
-
             @change="handleYearChange"
           />
         </el-form-item>
-        <el-form-item>
-          <el-button type="primary" @click="fetchStatus" :loading="statusLoading">
-            查询状态
-          </el-button>
-          <el-button @click="handlePreview" :loading="previewLoading">
-            预览结存
-          </el-button>
-          <el-button type="success" @click="handleExecute" :disabled="statusInfo.isFrozen" :loading="executeLoading"
-            v-permission="'inventory:stock:adjust'">
-            执行结存
-          </el-button>
-          <el-button type="warning" @click="handleFreeze" :disabled="!statusInfo.hasRecords || statusInfo.isFrozen" :loading="freezeLoading"
-            v-permission="'inventory:stock:adjust'">
-            冻结结存
-          </el-button>
-          <el-button type="danger" plain @click="handleUnfreeze" :disabled="!statusInfo.isFrozen" :loading="unfreezeLoading"
-            v-permission="'inventory:stock:adjust'">
-            反冻结
-          </el-button>
-          <el-button v-if="canExportYearEnd" type="info" @click="handleExport" :disabled="!statusInfo.hasRecords">
-            导出报表
-          </el-button>
-        </el-form-item>
-      </el-form>
-    </el-card>
+      </template>
+      <template #actions>
+        <el-button @click="handlePreview" :loading="previewLoading">
+          预览结存
+        </el-button>
+        <el-button type="success" @click="handleExecute" :disabled="statusInfo.isFrozen" :loading="executeLoading"
+          v-permission="'inventory:stock:adjust'">
+          执行结存
+        </el-button>
+        <el-button type="warning" @click="handleFreeze" :disabled="!statusInfo.hasRecords || statusInfo.isFrozen" :loading="freezeLoading"
+          v-permission="'inventory:stock:adjust'">
+          冻结结存
+        </el-button>
+        <el-button type="danger" plain @click="handleUnfreeze" :disabled="!statusInfo.isFrozen" :loading="unfreezeLoading"
+          v-permission="'inventory:stock:adjust'">
+          反冻结
+        </el-button>
+        <el-button v-if="canExportYearEnd" type="info" @click="handleExport" :disabled="!statusInfo.hasRecords">
+          导出报表
+        </el-button>
+      </template>
+    </FinanceQueryCard>
 
     <!-- 结存状态 -->
     <div class="statistics-row" v-if="statusInfo.hasRecords">
@@ -326,6 +327,11 @@ const pagination = reactive({
 // formatCurrency 已统一引用公共实现
 
 // 查询年度结存状态
+const resetYearEndQuery = () => {
+  selectedYear.value = dayjs().format('YYYY')
+  void fetchStatus()
+}
+
 const fetchStatus = async () => {
   if (!selectedYear.value) {
     ElMessage.warning('请选择会计年度')

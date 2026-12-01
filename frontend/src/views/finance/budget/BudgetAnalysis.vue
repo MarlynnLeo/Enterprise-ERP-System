@@ -65,7 +65,7 @@
       <el-divider content-position="left">明细执行情况</el-divider>
 
       <!-- 明细表格 -->
-      <el-table :data="analysis.details" border stripe>
+      <el-table :data="analysis.details" border stripe class="journal-table w-full">
         <el-table-column type="selection" width="45" fixed="left" />
         <el-table-column prop="accountCode" label="科目代码" width="120" />
         <el-table-column prop="accountName" label="科目名称" width="180" />

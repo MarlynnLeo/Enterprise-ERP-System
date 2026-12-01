@@ -117,11 +117,12 @@
           </template>
       </BusinessTable>
       <!-- 分页 -->
-      <el-pagination v-model:current-page="pagination.current" v-model:page-size="pagination.pageSize"
-        :page-sizes="[10, 20, 25, 50]" :total="pagination.total"
-        layout="total, sizes, prev, pager, next, jumper"
-        @size-change="(val) => { pagination.current = 1; pagination.pageSize = val; fetchData() }" @current-change="fetchData"
-        class="pagination-bar" />
+      <div class="pagination-container">
+        <el-pagination v-model:current-page="pagination.current" v-model:page-size="pagination.pageSize"
+          :page-sizes="PAGE_SIZE_OPTIONS" :total="pagination.total"
+          layout="total, sizes, prev, pager, next, jumper"
+          @size-change="(val) => { pagination.current = 1; pagination.pageSize = val; fetchData() }" @current-change="fetchData" />
+      </div>
     </el-card>
     <!-- 创建/编辑对话框 -->
     <AppDialog
@@ -673,6 +674,7 @@
   </div>
 </template>
 <script setup>
+import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import { handleTableRowView } from '@/utils/tableRowView'

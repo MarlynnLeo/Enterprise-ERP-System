@@ -97,7 +97,7 @@
                 </el-button>
               </div>
             </template>
-            <el-table :data="recommendation.recommendations" border stripe max-height="400" class="w-full" @selection-change="(rows) => selectedRecs = rows" ref="recTableRef">
+            <el-table :data="recommendation.recommendations" border stripe max-height="400" class="journal-table w-full" @selection-change="(rows) => selectedRecs = rows" ref="recTableRef">
               <el-table-column type="selection" width="50" />
               <el-table-column prop="accountCode" label="科目代码" width="100" />
               <el-table-column prop="accountName" label="科目名称" min-width="130" />
@@ -201,7 +201,7 @@
 
           <!-- 异常列表 -->
           <el-card shadow="hover" class="mt-md"><template #header>异常清单</template>
-            <el-table :data="anomalies.anomalies" border stripe max-height="400">
+            <el-table :data="anomalies.anomalies" border stripe max-height="400" class="journal-table w-full">
               <el-table-column type="selection" width="45" fixed="left" />
               <el-table-column label="严重度" width="80">
                 <template #default="{ row }">
@@ -305,7 +305,7 @@
           <el-card shadow="hover" class="mt-md"><template #header>
             <div class="flex-between"><span>资金调配方案</span><el-button size="small" @click="goToOptimizationBudget">查看预算明细</el-button></div>
           </template>
-            <el-table :data="optimization.adjustments" border stripe max-height="350">
+            <el-table :data="optimization.adjustments" border stripe max-height="350" class="journal-table w-full">
               <el-table-column label="优先级" width="70">
                 <template #default="{ row }"><el-tag :type="row.priority === '高' ? 'danger' : row.priority === '中' ? 'warning' : 'info'" size="small">{{ row.priority }}</el-tag></template>
               </el-table-column>

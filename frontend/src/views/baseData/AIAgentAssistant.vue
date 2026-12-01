@@ -606,7 +606,7 @@ async function handleClearChat() {
 .icon-pill-btn:hover:not(:disabled) {
   background: var(--color-danger-light);
   color: var(--color-danger);
-  border-color: #fecaca;
+  border-color: color-mix(in srgb, var(--color-danger, #ef4444) 35%, transparent);
 }
 
 .icon-pill-btn:disabled {
@@ -699,8 +699,8 @@ async function handleClearChat() {
 }
 
 .cat-purple {
-  background: #f3e8ff;
-  color: #7e22ce;
+  background: color-mix(in srgb, var(--color-primary, #7e22ce) 12%, transparent);
+  color: var(--color-primary, #7e22ce);
 }
 .cat-emerald {
   background: var(--color-success-light);
@@ -1381,7 +1381,7 @@ textarea.composer-textarea:focus-visible {
 .rcpt-type-pill.is-mutation {
   background: var(--color-danger-light);
   color: var(--color-danger);
-  border: 1px solid #fecaca;
+  border: 1px solid color-mix(in srgb, var(--color-danger, #ef4444) 35%, transparent);
 }
 
 .rcpt-type-pill.is-query {

@@ -46,7 +46,7 @@
       <el-tabs v-model="activeTab" @tab-change="handleTabChange">
         <!-- 明细列表 -->
         <el-tab-pane label="成本明细" name="detail">
-          <el-table :data="ledgerList" border v-loading="loading" @row-dblclick="showDrilldown">
+          <el-table :data="ledgerList" border v-loading="loading" class="journal-table w-full" @row-dblclick="showDrilldown">
             <el-table-column type="selection" width="45" fixed="left" />
             <el-table-column prop="costDate" label="日期" width="150"></el-table-column>
             <el-table-column prop="taskCode" label="任务编号" width="180">
@@ -78,20 +78,21 @@
               <template #default="scope">{{ formatCurrency(scope.row.unitCost) }}</template>
             </el-table-column>
           </el-table>
-          <el-pagination
-            v-model:current-page="pagination.page"
-            v-model:page-size="pagination.pageSize"
-            :total="pagination.total"
-            :page-sizes="PAGE_SIZE_OPTIONS"
-            layout="total, sizes, prev, pager, next, jumper"
-            class="pagination-bar"
-            @change="loadLedger"
-          ></el-pagination>
+          <div class="pagination-container">
+            <el-pagination
+              v-model:current-page="pagination.page"
+              v-model:page-size="pagination.pageSize"
+              :total="pagination.total"
+              :page-sizes="PAGE_SIZE_OPTIONS"
+              layout="total, sizes, prev, pager, next, jumper"
+              @change="loadLedger"
+            ></el-pagination>
+          </div>
         </el-tab-pane>
 
         <!-- 按产品汇总 -->
         <el-tab-pane label="按产品汇总" name="product">
-          <el-table :data="productSummary" border v-loading="summaryLoading" show-summary>
+          <el-table :data="productSummary" border v-loading="summaryLoading" show-summary class="journal-table w-full">
             <el-table-column type="selection" width="45" fixed="left" />
             <el-table-column prop="dimensionCode" label="产品编码" width="170"></el-table-column>
             <el-table-column prop="dimensionName" label="产品名称" min-width="300"></el-table-column>
@@ -119,7 +120,7 @@
 
         <!-- 按成本中心汇总 -->
         <el-tab-pane label="按成本中心汇总" name="cost_center">
-          <el-table :data="costCenterSummary" border v-loading="summaryLoading" show-summary>
+          <el-table :data="costCenterSummary" border v-loading="summaryLoading" show-summary class="journal-table w-full">
             <el-table-column type="selection" width="45" fixed="left" />
             <el-table-column prop="dimensionCode" label="成本中心编码" width="200"></el-table-column>
             <el-table-column prop="dimensionName" label="成本中心名称" min-width="300"></el-table-column>
@@ -144,7 +145,7 @@
 
         <!-- 按月份汇总 -->
         <el-tab-pane label="按月份汇总" name="month">
-          <el-table :data="monthSummary" border v-loading="summaryLoading" show-summary>
+          <el-table :data="monthSummary" border v-loading="summaryLoading" show-summary class="journal-table w-full">
             <el-table-column type="selection" width="45" fixed="left" />
             <el-table-column prop="dimensionName" label="月份" width="200"></el-table-column>
             <el-table-column prop="taskCount" label="任务数" width="150"></el-table-column>

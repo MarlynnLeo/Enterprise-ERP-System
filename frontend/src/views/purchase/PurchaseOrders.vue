@@ -817,6 +817,7 @@
 </template>
 <script setup>
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
+import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { handleTableRowView } from '@/utils/tableRowView'
 import { ref, reactive, computed, onMounted, onActivated, watch } from 'vue'
 import { createDebouncedRemoteSearch } from '@/utils/debouncedSearch'
@@ -845,7 +846,7 @@ const searchForm = reactive({
   supplierId: '',
   date_range: [],
 })
-const pagination = reactive({ current: 1, size: 10, total: 0 })
+const pagination = reactive({ current: 1, size: getThemeDefaultPageSize(), total: 0 })
 useAiBusinessHandoff((query, reload) => {
   searchForm.keyword = query.keyword
   searchForm.status = query.status

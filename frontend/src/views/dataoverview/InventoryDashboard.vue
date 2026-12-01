@@ -105,7 +105,7 @@
           </template>
           <el-table
             :data="paginatedAlertItems"
-            class="table-row-click w-full alert-table"
+            class="journal-table table-row-click w-full alert-table"
             v-loading="loading"
             border
             :max-height="400"
@@ -140,8 +140,8 @@
             <el-pagination
               v-model:current-page="alertCurrentPage"
               v-model:page-size="alertPageSize"
-              :page-sizes="[5, 10, 20, 25, 50]"
-              layout="total, sizes, prev, pager, next"
+              :page-sizes="[5, ...PAGE_SIZE_OPTIONS]"
+              layout="total, sizes, prev, pager, next, jumper"
               :total="alertItems.length"
               @size-change="handleAlertSizeChange"
               @current-change="handleAlertCurrentChange"
@@ -154,6 +154,8 @@
 </template>
 
 <script setup>
+import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
+import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { usePageRequestScope } from '@/composables/usePageRequestScope'
@@ -182,7 +184,7 @@ const loadError = ref('')
 const dashboardData = ref({})
 
 const alertCurrentPage = ref(1)
-const alertPageSize = ref(10)
+const alertPageSize = ref(getThemeDefaultPageSize())
 
 const inventoryTrendChart = ref(null)
 const categoryChart = ref(null)

@@ -53,14 +53,14 @@ describe('document management', () => {
     const wrapper = open()
     await flushPromises()
     const pagination = wrapper.findComponent(Pagination)
-    expect(pagination.props('pageSize')).toBe(20)
+    expect(pagination.props('pageSize')).toBe(25)
     pagination.vm.$emit('update:currentPage', 3)
     pagination.vm.$emit('change', 3)
     await flushPromises()
-    expect(getList).toHaveBeenLastCalledWith(expect.objectContaining({ page: 3, pageSize: 20 }))
+    expect(getList).toHaveBeenLastCalledWith(expect.objectContaining({ page: 3, pageSize: 25 }))
     wrapper.findComponent(Query).vm.$emit('search')
     await flushPromises()
-    expect(getList).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1, pageSize: 20 }))
+    expect(getList).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1, pageSize: 25 }))
   })
 
   test('an older query cannot replace the latest document results', async () => {

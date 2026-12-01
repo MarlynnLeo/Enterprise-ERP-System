@@ -64,7 +64,7 @@
           v-loading="loading"
           :data="pagedTableData"
           border
-          class="w-full"
+          class="journal-table w-full"
           show-summary
           :summary-method="getSummaries"
           max-height="max(260px, calc(100vh - 440px))"

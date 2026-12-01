@@ -242,7 +242,7 @@
             title="这里仅维护成本业务生成总账凭证时使用的科目映射，保存后请到成本关账检查中验证凭证链路。"
           />
 
-          <el-table :data="glMappings" data-no-auto-sort border class="w-full">
+          <el-table :data="glMappings" data-no-auto-sort border class="journal-table w-full">
             <el-table-column type="selection" width="45" fixed="left" />
             <el-table-column prop="mappingKey" label="业务类型代码" width="180" />
             <el-table-column prop="mappingName" label="业务名称" width="180" />
@@ -300,7 +300,7 @@
             @complete="handleReasonBatchComplete"
             @busy-change="onReasonBatchBusyChange"
           />
-          <el-table ref="reasonTableRef" :data="supplementReasons" row-key="id" border class="w-full" v-loading="reasonsLoading" data-no-auto-sort
+          <el-table ref="reasonTableRef" :data="supplementReasons" row-key="id" border class="journal-table w-full" v-loading="reasonsLoading" data-no-auto-sort
             @selection-change="onReasonBatchSelectionChange">
             <el-table-column type="selection" width="45" fixed="left" :selectable="() => !reasonsLoading && !pendingReasonId && !savingReason && !reasonsBatchBusy" />
             <el-table-column prop="reasonName" label="原因名称" min-width="150" />
@@ -432,7 +432,7 @@
           </el-form>
 
           <!-- 表格 -->
-          <el-table :data="materialStandardCosts" border class="w-full" v-loading="stdCostLoading">
+          <el-table :data="materialStandardCosts" border class="journal-table w-full" v-loading="stdCostLoading">
             <el-table-column type="selection" width="45" fixed="left" />
             <el-table-column prop="materialCode" label="物料编码" width="120" />
             <el-table-column prop="materialName" label="物料名称" min-width="180" />
@@ -470,16 +470,17 @@
           </el-table>
 
           <!-- 分页 -->
-          <el-pagination
-            v-model:current-page="stdCostPage"
-            v-model:page-size="stdCostPageSize"
-            :total="stdCostTotal"
-            layout="total, sizes, prev, pager, next"
-            :page-sizes="[10, 20, 25, 50]"
-            class="pagination-end"
-            @size-change="handleStdCostSizeChange"
-            @current-change="fetchMaterialStandardCosts"
-          />
+          <div class="pagination-container">
+            <el-pagination
+              v-model:current-page="stdCostPage"
+              v-model:page-size="stdCostPageSize"
+              :total="stdCostTotal"
+              layout="total, sizes, prev, pager, next, jumper"
+              :page-sizes="PAGE_SIZE_OPTIONS"
+              @size-change="handleStdCostSizeChange"
+              @current-change="fetchMaterialStandardCosts"
+            />
+          </div>
         </el-card>
 
         <!-- 批量冻结对话框 -->
@@ -571,7 +572,7 @@
             @complete="handleRuleBatchComplete"
             @busy-change="onRuleBatchBusyChange"
           />
-          <el-table ref="ruleTableRef" :data="allocationRules" row-key="id" border class="w-full" v-loading="allocationRulesLoading"
+          <el-table ref="ruleTableRef" :data="allocationRules" row-key="id" border class="journal-table w-full" v-loading="allocationRulesLoading"
             @selection-change="onRuleBatchSelectionChange">
             <el-table-column type="selection" width="45" fixed="left" :selectable="() => !allocationRulesLoading && !pendingAllocationRuleId && !savingAllocationRule && !rulesBatchBusy" />
             <el-table-column prop="priority" label="优先级" width="80" />
@@ -712,6 +713,8 @@ import { ElMessageBox } from 'element-plus/es/components/message-box/index';
 import { Edit, Delete } from '@element-plus/icons-vue';
 import { baseDataApi, financeApi } from '@/api';
 import { useAuthStore } from '@/stores/auth';
+import { PAGE_SIZE_OPTIONS } from '@/config/pagination';
+import { getThemeDefaultPageSize } from '@/utils/themePageSize';
 import { parseListData, parseResponseData } from '@/utils/responseParser';
 import { useFinanceBatchSelection } from '@/views/finance/composables/useFinanceBatchSelection';
 import { createFinanceBatchActions } from '@/views/finance/composables/financeBatchActions';
@@ -1139,7 +1142,7 @@ const getAccountType = (id) => {
 const materialStandardCosts = ref([]);
 const stdCostLoading = ref(false);
 const stdCostPage = ref(1);
-const stdCostPageSize = ref(20);
+const stdCostPageSize = ref(getThemeDefaultPageSize());
 const stdCostTotal = ref(0);
 const stdCostSearch = reactive({
   materialCode: '',

@@ -406,6 +406,7 @@
 import { toRef } from 'vue';
 import { useDialogLoadSession } from '@/composables/useDialogLoadSession';
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
+import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { handleTableRowView } from '@/utils/tableRowView'
 import { formatLocalDate } from '@/utils/format';
 import { buildPurchaseReturnItems, purchaseReturnLineAmount, purchaseReturnTotal } from '@/utils/purchaseReturns';
@@ -475,7 +476,7 @@ const {
   setCurrentItem: setCurrentViewReturn
 } = useListDetailNavigation(returnList);
 const loading = ref(false);
-const pagination = ref({ current: 1, size: 10, total: 0 });
+const pagination = ref({ current: 1, size: getThemeDefaultPageSize(), total: 0 });
 // 供应商、收货单和仓库
 const suppliers = ref([]);
 const receipts = ref([]);

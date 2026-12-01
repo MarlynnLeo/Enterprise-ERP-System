@@ -24,7 +24,7 @@ const deferred = () => {
   const promise = new Promise((yes, no) => { resolve = yes; reject = no })
   return { promise, resolve, reject }
 }
-const rows = () => [1, 2].map(id => ({ id, orderNo: `O${id}`, supplierId: 9, status: 'draft' }))
+const rows = () => [1, 2].map(id => ({ id, orderNo: `O${id}`, supplierId: 9, totalAmount: 30, status: 'draft' }))
 const detail = id => ({ data: { id, orderNo: `O${id}`, supplierId: 9, status: 'draft', items: [
   { id: id * 10, materialId: id + 30, quantity: 10, receivedQuantity: 0, price: 3 },
 ] } })

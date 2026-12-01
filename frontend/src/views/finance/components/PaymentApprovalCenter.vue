@@ -59,6 +59,7 @@ import { useAuthStore } from '@/stores/auth';
 import { usePageRequestScope } from '@/composables/usePageRequestScope';
 import { getApiErrorMessage } from '@/utils/errorHandler';
 import { parseResponseData } from '@/utils/responseParser';
+import { getThemeDefaultPageSize } from '@/utils/themePageSize';
 import { formatSettlementAmount } from './settlementCurrency';
 
 const props = defineProps({ modelValue: { type: Boolean, default: false } });
@@ -69,7 +70,7 @@ const requests = usePageRequestScope();
 const records = ref([]);
 const total = ref(0);
 const page = ref(1);
-const pageSize = 25;
+const pageSize = getThemeDefaultPageSize();
 const loading = ref(false);
 const saving = ref(false);
 const error = ref('');

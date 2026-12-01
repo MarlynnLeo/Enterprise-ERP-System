@@ -44,7 +44,7 @@
             </TableRowActions>
           </template>
       </BusinessTable>
-      <div class="pagination-container"><el-pagination v-model:current-page="page" v-model:page-size="pageSize" :total="total" :page-sizes="PAGE_SIZE_OPTIONS" layout="total, sizes, prev, pager, next" @current-change="loadRoutes" @size-change="search" /></div>
+      <div class="pagination-container"><el-pagination v-model:current-page="page" v-model:page-size="pageSize" :total="total" :page-sizes="PAGE_SIZE_OPTIONS" layout="total, sizes, prev, pager, next, jumper" @current-change="loadRoutes" @size-change="search" /></div>
     </el-card>
 
     <AppDialog v-model="editVisible" :title="draft.id ? '编辑工艺草稿' : draft.sourceTemplateId ? '创建工艺新版本' : '新增产品工艺'" mode="form" content-width="wide" width="1120px">

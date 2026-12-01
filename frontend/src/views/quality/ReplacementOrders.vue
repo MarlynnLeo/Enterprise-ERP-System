@@ -140,16 +140,17 @@
           </template>
       </BusinessTable>
 
-      <el-pagination
-        v-model:current-page="pagination.current"
-        v-model:page-size="pagination.pageSize"
-        :total="pagination.total"
-        :page-sizes="PAGE_SIZE_OPTIONS"
-        layout="total, sizes, prev, pager, next, jumper"
-        @size-change="(val) => { pagination.current = 1; pagination.pageSize = val; fetchData() }"
-        @current-change="fetchData"
-        class="pagination"
-      />
+      <div class="pagination-container">
+        <el-pagination
+          v-model:current-page="pagination.current"
+          v-model:page-size="pagination.pageSize"
+          :total="pagination.total"
+          :page-sizes="PAGE_SIZE_OPTIONS"
+          layout="total, sizes, prev, pager, next, jumper"
+          @size-change="(val) => { pagination.current = 1; pagination.pageSize = val; fetchData() }"
+          @current-change="fetchData"
+        />
+      </div>
     </el-card>
 
     <!-- 收货确认对话框 -->

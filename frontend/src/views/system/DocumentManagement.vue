@@ -63,9 +63,10 @@
       <div class="pagination-container">
         <el-pagination
           v-model:current-page="page"
-          :page-size="pageSize"
+          v-model:page-size="pageSize"
+          :page-sizes="PAGE_SIZE_OPTIONS"
           :total="paginationTotal"
-          :layout="totalExact ? 'total, prev, pager, next' : 'prev, pager, next'"
+          :layout="totalExact ? 'total, sizes, prev, pager, next, jumper' : 'sizes, prev, pager, next'"
           @change="fetchList"
         />
       </div>
@@ -114,6 +115,8 @@
 
 <script setup>
 import { getApiErrorMessage } from '@/utils/errorHandler'
+import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
+import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { computed, ref, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { Download, Delete } from '@element-plus/icons-vue'
@@ -146,18 +149,18 @@ const form = ref({})
 const fileList = ref([])
 
 const catLabel = { contract:'合同', drawing:'图纸', specification:'规格书', report:'报告', certificate:'证书', manual:'手册', other:'其他' }
-const pageSize = 20
+const pageSize = ref(getThemeDefaultPageSize())
 let listRequest = 0
 const paginationTotal = computed(() => {
   if (totalExact.value) return total.value
-  return (page.value - 1) * pageSize + tableData.value.length + (hasMore.value ? 1 : 0)
+  return (page.value - 1) * pageSize.value + tableData.value.length + (hasMore.value ? 1 : 0)
 })
 
 const fetchList = async () => {
   const request = ++listRequest
   loading.value = true
   try {
-    const res = await documentApi.getList({ keyword: keyword.value, category: filterCategory.value, page: page.value, pageSize })
+    const res = await documentApi.getList({ keyword: keyword.value, category: filterCategory.value, page: page.value, pageSize: pageSize.value })
     if (request !== listRequest) return
     const d = res.data || res
     tableData.value = d.list || []

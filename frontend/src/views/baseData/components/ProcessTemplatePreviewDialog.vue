@@ -35,7 +35,7 @@
 
     <!-- 其它文件类型（如 PDF）提示通过受控下载接口查看，避免被 CSP frame-src 'none' 拦截 -->
     <div v-else class="preview-fallback">
-      <el-empty :description="previewLoading ? '正在加载附件预览...' : '该文件格式需下载到本地查看，请点击下方“下载文件”按钮'" />
+      <EmptyState :description="previewLoading ? '正在加载附件预览...' : '该文件格式需下载到本地查看，请点击下方“下载文件”按钮'" />
     </div>
 
     <template #footer>

@@ -187,8 +187,9 @@
             ref="failedJobTableRef"
             :data="failedJobs"
             row-key="id"
+            border
             size="small"
-            class="w-full"
+            class="journal-table w-full"
             max-height="320"
             v-loading="failedJobsLoading"
             empty-text="暂无失败任务"
@@ -609,7 +610,7 @@
           </el-button>
         </div>
       </template>
-      <el-table v-loading="historyLoading" :data="executionHistory" class="w-full" :empty-text="'暂无执行记录'">
+      <el-table v-loading="historyLoading" :data="executionHistory" border class="journal-table w-full" :empty-text="'暂无执行记录'">
         <el-table-column type="selection" width="45" fixed="left" />
         <el-table-column prop="type" label="任务类型" width="150">
           <template #default="scope">
@@ -630,13 +631,13 @@
         <el-table-column prop="executedAt" label="执行时间" width="160" />
         <el-table-column prop="executedBy" label="执行人" width="100" />
       </el-table>
-      <div class="history-pagination mt-md flex justify-end">
+      <div class="pagination-container">
         <el-pagination
           v-model:current-page="historyPage"
           v-model:page-size="historyPageSize"
-          :page-sizes="[20, 50, 100]"
+          :page-sizes="PAGE_SIZE_OPTIONS"
           :total="historyTotal"
-          layout="total, sizes, prev, pager, next"
+          layout="total, sizes, prev, pager, next, jumper"
           @size-change="handleHistorySizeChange"
           @current-change="handleHistoryCurrentChange"
         />
@@ -666,6 +667,8 @@ import {
 import { financeApi } from '@/api/finance';
 import { inventoryApi } from '@/api/inventory';
 import { productionApi } from '@/api/production';
+import { PAGE_SIZE_OPTIONS } from '@/config/pagination';
+import { getThemeDefaultPageSize } from '@/utils/themePageSize';
 import { parsePaginatedData, parseResponseData } from '@/utils/responseParser';
 import { useAuthStore } from '@/stores/auth';
 import { canMaintainMaterialPrices } from '@/utils/priceVisibility';
@@ -699,7 +702,7 @@ const resolveJobLoadingId = ref(null);
 const executionHistory = ref([]);
 const historyLoading = ref(false);
 const historyPage = ref(1);
-const historyPageSize = ref(20);
+const historyPageSize = ref(getThemeDefaultPageSize());
 const historyTotal = ref(0);
 let historyRequestSeq = 0;
 const productionTasks = ref([]);

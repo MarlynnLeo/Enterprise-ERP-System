@@ -429,6 +429,7 @@
 
 <script setup>
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
+import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import { parsePaginatedData } from '@/utils/responseParser';
 import { ref, reactive, onMounted, watch, computed } from 'vue'
@@ -520,14 +521,14 @@ const sourceLoading = ref(false);
 const sourceTableData = ref([]);
 const sourcePagination = reactive({
   current: 1,
-  size: 20,
+  size: getThemeDefaultPageSize(),
   total: 0
 });
 
 // 物料类型分页数据
 const categoryPagination = reactive({
   current: 1,
-  size: 10,
+  size: getThemeDefaultPageSize(),
   total: 0
 });
 
@@ -620,7 +621,7 @@ const inspectionLoading = ref(false);
 const inspectionTableData = ref([]);
 const inspectionPagination = reactive({
   current: 1,
-  size: 20,
+  size: getThemeDefaultPageSize(),
   total: 0
 });
 

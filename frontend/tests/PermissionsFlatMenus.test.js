@@ -84,6 +84,8 @@ test.each(['direct', 'fallback'])('all menus from %s data remain visible and sel
   expect(table.text()).toContain('菜单 #99')
   await table.get('thead .el-checkbox__original').setValue(true)
   await vi.waitFor(() => expect(table.vm.selectedRows.map(row => row.id)).toEqual([1, 2, 3, 9]))
+  await table.get('thead .el-checkbox__original').setValue(false)
+  await vi.waitFor(() => expect(table.vm.selectedRows).toEqual([]))
   await table.findAll('.el-table__body tbody tr')[2].trigger('dblclick')
   await flushPromises()
   expect(wrapper.get('[data-dialog="查看菜单"]').text()).toContain('任务菜单')

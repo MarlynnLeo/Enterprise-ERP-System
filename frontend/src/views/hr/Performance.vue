@@ -122,7 +122,7 @@
           v-model:page-size="pageSize"
           :total="total"
           :page-sizes="PAGE_SIZE_OPTIONS"
-          layout="total, sizes, prev, pager, next"
+          layout="total, sizes, prev, pager, next, jumper"
           @size-change="handleSizeChange"
           @current-change="fetchData"
         />

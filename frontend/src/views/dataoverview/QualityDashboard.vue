@@ -116,7 +116,7 @@
           </template>
           <el-table
             :data="defectItems"
-            class="table-row-click w-full"
+            class="journal-table table-row-click w-full"
             v-loading="loading"
             border
             :empty-text="
@@ -161,8 +161,8 @@
             <el-pagination
               v-model:current-page="pagination.current"
               v-model:page-size="pagination.pageSize"
-              :page-sizes="[5, 10, 20, 25, 50]"
-              layout="total, sizes, prev, pager, next"
+              :page-sizes="[5, ...PAGE_SIZE_OPTIONS]"
+              layout="total, sizes, prev, pager, next, jumper"
               :total="pagination.total"
               @size-change="handleSizeChange"
               @current-change="handleCurrentChange"
@@ -175,6 +175,7 @@
 </template>
 
 <script setup>
+import { PAGE_SIZE_OPTIONS } from '@/config/pagination';
 import { getInspectionTypeText } from '@/constants/inspection';
 import { handleTableRowView } from '@/utils/tableRowView';
 import { formatDate } from '@/utils/helpers/dateUtils';

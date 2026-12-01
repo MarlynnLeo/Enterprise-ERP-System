@@ -44,12 +44,12 @@
         <template v-if="recordKind" #actions="{ row }"><el-button link type="primary" @click="openRecord(row)">查看 / 处理</el-button></template>
       </BusinessTable>
 
-      <div class="pagination">
+      <div class="pagination-container">
         <el-pagination
           v-model:current-page="query.page"
           v-model:page-size="query.pageSize"
           background
-          layout="total, sizes, prev, pager, next"
+          layout="total, sizes, prev, pager, next, jumper"
           :page-sizes="PAGE_SIZE_OPTIONS"
           :total="total"
           @size-change="handleSizeChange"

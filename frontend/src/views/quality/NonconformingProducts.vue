@@ -166,16 +166,17 @@
           </template>
       </BusinessTable>
       <!-- 分页 -->
-      <el-pagination
-        v-model:current-page="currentPage"
-        v-model:page-size="pageSize"
-        :page-sizes="PAGE_SIZE_OPTIONS"
-        :total="total"
-        layout="total, sizes, prev, pager, next, jumper"
-        @size-change="(val) => { currentPage = 1; pageSize = val; fetchData() }"
-        @current-change="fetchData"
-        class="mt-20 text-right"
-      />
+      <div class="pagination-container">
+        <el-pagination
+          v-model:current-page="currentPage"
+          v-model:page-size="pageSize"
+          :page-sizes="PAGE_SIZE_OPTIONS"
+          :total="total"
+          layout="total, sizes, prev, pager, next, jumper"
+          @size-change="(val) => { currentPage = 1; pageSize = val; fetchData() }"
+          @current-change="fetchData"
+        />
+      </div>
     </el-card>
     <!-- Details Dialog -->
     <AppDialog

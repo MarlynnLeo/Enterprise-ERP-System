@@ -86,7 +86,7 @@
 
       <div class="pagination-container">
         <el-pagination v-model:current-page="currentPage" v-model:page-size="pageSize"
-          :page-sizes="[10, 20, 25, 50]" :total="total"
+          :page-sizes="PAGE_SIZE_OPTIONS" :total="total"
           layout="total, sizes, prev, pager, next, jumper"
           @size-change="(val) => { currentPage = 1; pageSize = val; fetchScores() }" @current-change="fetchScores" />
       </div>
@@ -159,6 +159,7 @@
 </template>
 
 <script setup>
+import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { useDictionaryStore } from '@/stores/dictionary'
 import { ref, reactive, onMounted, watch } from 'vue';

@@ -410,7 +410,7 @@
           <el-button :loading="historyLoading" :disabled="!historyPeriodId" @click="fetchHistory">刷新历史</el-button>
         </div>
       </template>
-      <el-table :data="historyList" v-loading="historyLoading" border class="w-full">
+      <el-table :data="historyList" v-loading="historyLoading" border class="journal-table w-full">
         <el-table-column type="selection" width="45" fixed="left" />
         <template #empty>
           <EmptyState :description="historyError ? '结转历史读取失败，请点击刷新历史重试' : '暂无结转历史'" />

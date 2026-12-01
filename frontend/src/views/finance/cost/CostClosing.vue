@@ -87,7 +87,7 @@
     />
 
     <el-card class="data-card" shadow="never">
-      <el-table class="check-table" :data="checks" border v-loading="loading">
+      <el-table class="journal-table check-table w-full" :data="checks" border v-loading="loading">
         <el-table-column type="selection" width="45" fixed="left" />
         <el-table-column label="结果" width="100">
           <template #default="{ row }">

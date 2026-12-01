@@ -50,7 +50,7 @@
         </div>
         <el-alert v-for="(warning, index) in report.warnings || []" :key="index" :title="warning" type="warning" :closable="false" show-icon class="ledger-warning" />
         <div class="ledger-table-wrap">
-          <el-table :data="report.rows" data-no-auto-sort border :row-class-name="rowClassName" empty-text="所选期间暂无符合条件的账簿记录" max-height="620" class="ledger-table">
+          <el-table :data="report.rows" data-no-auto-sort border :row-class-name="rowClassName" empty-text="所选期间暂无符合条件的账簿记录" max-height="620" class="journal-table ledger-table">
             <el-table-column type="selection" width="45" fixed="left" />
             <template v-for="column in report.columns" :key="column.key || column.label">
               <el-table-column v-if="column.children?.length" :label="column.label" align="center">
@@ -69,10 +69,10 @@
         </div>
         <div class="ledger-footer">
           <span>共 {{ report.pagination?.total || 0 }} 行（含期初、合计及累计），导出与打印包含全部查询结果。</span>
-          <el-pagination v-model:current-page="page" v-model:page-size="pageSize" :page-sizes="[50, 100, 200]" :total="report.pagination?.total || 0" layout="total, sizes, prev, pager, next" @current-change="fetchPage" @size-change="changePageSize" />
+          <el-pagination v-model:current-page="page" v-model:page-size="pageSize" :page-sizes="[50, 100, 200]" :total="report.pagination?.total || 0" layout="total, sizes, prev, pager, next, jumper" @current-change="fetchPage" @size-change="changePageSize" />
         </div>
       </template>
-      <el-empty v-else-if="!loading" :description="type === 'quantity' ? '选择物料及期间后生成报表；物料留空可查询全部库存' : '选择期间并生成报表'" />
+      <EmptyState v-else-if="!loading" :description="type === 'quantity' ? '选择物料及期间后生成报表；物料留空可查询全部库存' : '选择期间并生成报表'" />
     </el-card>
   </div>
 </template>

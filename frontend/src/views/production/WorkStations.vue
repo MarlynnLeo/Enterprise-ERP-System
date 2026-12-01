@@ -87,14 +87,14 @@
           </template>
       </BusinessTable>
 
-      <el-pagination :page-sizes="PAGE_SIZE_OPTIONS"
-        v-if="total > 0"
-        v-model:current-page="page" v-model:page-size="pageSize" :total="total"
-        layout="total, sizes, prev, pager, next"
-        class="pagination-bar"
-        @size-change="handleSearch"
-        @current-change="loadList"
-      />
+      <div v-if="total > 0" class="pagination-container">
+        <el-pagination :page-sizes="PAGE_SIZE_OPTIONS"
+          v-model:current-page="page" v-model:page-size="pageSize" :total="total"
+          layout="total, sizes, prev, pager, next, jumper"
+          @size-change="handleSearch"
+          @current-change="loadList"
+        />
+      </div>
     </el-card>
 
     <!-- 新增/编辑弹窗 -->

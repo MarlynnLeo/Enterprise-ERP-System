@@ -560,6 +560,7 @@ import BatchResultDialog from './BatchResultDialog.vue'
 import { financeApi } from '@/api'
 import { formatCurrency, formatLocalDate } from '@/utils/format'
 import { parsePaginatedData, parseResponseData } from '@/utils/responseParser'
+import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import { accountAuxiliary, createManualItem, prepareAccountOptions, manualEntryError, manualEntryPayload } from './manualEntry'
 
@@ -687,7 +688,7 @@ const orderLoading = ref(false)
 const orderList = ref([])
 const orderKeyword = ref('')
 const orderPage = ref(1)
-const orderPageSize = ref(10)
+const orderPageSize = ref(getThemeDefaultPageSize())
 const orderTotal = ref(0)
 const selectedOrders = ref([])
 const orderTableRef = ref(null)

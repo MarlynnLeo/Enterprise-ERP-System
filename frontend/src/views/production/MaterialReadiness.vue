@@ -2,8 +2,13 @@
   <div class="module-page page-container">
     <PageHeader title="物料齐套检查" subtitle="检查生产任务所需 BOM 物料的库存充足情况" />
 
-    <el-card class="data-card">
-      <el-form :inline="true" class="mb-md">
+    <FinanceQueryCard
+      search-label="检查齐套"
+      :search-loading="loading"
+      @search="checkReadiness"
+      @reset="resetReadiness"
+    >
+      <template #basic>
         <el-form-item label="生产任务">
           <el-select
             v-model="taskId"
@@ -24,11 +29,10 @@
             />
           </el-select>
         </el-form-item>
-        <el-form-item>
-          <el-button type="primary" @click="checkReadiness" :loading="loading">检查齐套</el-button>
-        </el-form-item>
-      </el-form>
+      </template>
+    </FinanceQueryCard>
 
+    <el-card class="data-card">
       <template v-if="result">
         <el-alert
           :title="result.ready ? '物料齐套 — 可以开始生产' : (result.totalItems === 0 && result.message ? result.message : `存在缺料 — ${result.shortageItems} 种物料不足`)"
@@ -111,6 +115,12 @@ const executeTaskSearch = async (keyword = '') => {
 const searchTasks = createDebouncedRemoteSearch(executeTaskSearch)
 
 onMounted(() => { void executeTaskSearch('') })
+
+const resetReadiness = () => {
+  taskId.value = ''
+  result.value = null
+  void executeTaskSearch('')
+}
 
 const checkReadiness = async () => {
   if (!taskId.value) return ElMessage.warning('请选择生产任务')

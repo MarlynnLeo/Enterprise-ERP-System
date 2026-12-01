@@ -45,7 +45,7 @@
 
       <el-divider content-position="center">预算明细</el-divider>
 
-      <el-table :data="budget.details" border stripe>
+      <el-table :data="budget.details" border stripe class="journal-table w-full">
         <el-table-column type="selection" width="45" fixed="left" />
         <el-table-column prop="accountCode" label="科目代码" width="120" />
         <el-table-column prop="accountName" label="科目名称" width="180" />

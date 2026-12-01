@@ -397,7 +397,7 @@
             <el-pagination
               v-model:current-page="purchasePagination.currentPage"
               v-model:page-size="purchasePagination.pageSize"
-              :page-sizes="[10, 20, 25, 50]"
+              :page-sizes="PAGE_SIZE_OPTIONS"
               :background="true"
               layout="total, sizes, prev, pager, next"
               :total="purchasePagination.total"
@@ -446,7 +446,7 @@
             <el-pagination
               v-model:current-page="salesPagination.currentPage"
               v-model:page-size="salesPagination.pageSize"
-              :page-sizes="[10, 20, 25, 50]"
+              :page-sizes="PAGE_SIZE_OPTIONS"
               :background="true"
               layout="total, sizes, prev, pager, next"
               :total="salesPagination.total"

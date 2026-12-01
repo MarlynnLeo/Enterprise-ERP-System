@@ -95,7 +95,7 @@
         <el-table
           :data="statementRows"
           data-no-auto-sort
-          class="w-full"
+          class="journal-table w-full"
           :show-header="true"
           border
           row-key="id"

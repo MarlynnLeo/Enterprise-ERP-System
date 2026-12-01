@@ -19,7 +19,7 @@ export function usePaginatedFetching(apiFunction, options = {}) {
   const {
     immediate = false,
     defaultParams = {},
-    pageSize = getThemeDefaultPageSize(10),
+    pageSize = getThemeDefaultPageSize(),
     errorMessage = '数据获取失败',
     successMessage = null,
     transform,

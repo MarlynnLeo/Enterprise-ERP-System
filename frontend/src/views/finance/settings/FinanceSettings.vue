@@ -160,7 +160,7 @@
               <h4>支付方式配置</h4>
               <el-button v-permission="'finance:settings:update'" size="small" type="primary" :icon="Plus" @click="addPaymentMethod">添加</el-button>
             </div>
-            <el-table :data="settings.bank.paymentMethods" data-no-auto-sort border class="w-full" height="400">
+            <el-table :data="settings.bank.paymentMethods" data-no-auto-sort border class="journal-table w-full" height="400">
               <el-table-column type="selection" width="45" fixed="left" />
               <el-table-column label="显示名称 (Label)" prop="label">
                 <template #default="scope">
@@ -187,7 +187,7 @@
             <div class="section-header">
               <h4>交易类型 (系统核心)</h4>
             </div>
-            <el-table :data="settings.bank.transactionTypes" border class="w-full">
+            <el-table :data="settings.bank.transactionTypes" border class="journal-table w-full">
               <el-table-column type="selection" width="45" fixed="left" />
               <el-table-column label="显示名称" prop="label" />
               <el-table-column label="代码值" prop="value" />
@@ -274,6 +274,7 @@
 </template>
 
 <script setup>
+import { DEFAULT_PAGE_SIZE, PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { useDictionaryStore } from '@/stores/dictionary'
 import { ref, reactive, computed, watch, defineAsyncComponent } from 'vue'
 import { useAuthStore } from '@/stores/auth'
@@ -340,8 +341,8 @@ const settings = reactive({
     receiptNumberPrefix: 'RC',
     paymentTermOptions: [0, 7, 15, 30, 45, 60, 90],
     pagination: {
-      defaultPageSize: 20,
-      pageSizeOptions: [10, 20, 50, 100]
+      defaultPageSize: DEFAULT_PAGE_SIZE,
+      pageSizeOptions: [...PAGE_SIZE_OPTIONS]
     }
   },
   businessRules: {

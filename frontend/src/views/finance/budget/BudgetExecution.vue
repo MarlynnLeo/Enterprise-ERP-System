@@ -89,7 +89,7 @@
             <span>执行明细表</span>
           </div>
         </template>
-        <el-table :data="analysisData.details" border class="w-full" stripe>
+        <el-table :data="analysisData.details" border class="journal-table w-full" stripe>
           <el-table-column type="selection" width="45" fixed="left" />
           <el-table-column prop="accountCode" label="科目编码" width="120" />
           <el-table-column prop="accountName" label="预算科目" min-width="150" />

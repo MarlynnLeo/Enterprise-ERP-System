@@ -119,16 +119,17 @@
       </BusinessTable>
 
       <!-- 分页 -->
-      <el-pagination
-        v-if="total > 0"
-        v-model:current-page="pagination.page"
-        v-model:page-size="pagination.pageSize"
-        :total="total"
-        :page-sizes="PAGE_SIZE_OPTIONS"
-        layout="total, sizes, prev, pager, next, jumper"
-        @size-change="handleSizeChange"
-        @current-change="handlePageChange"
-      />
+      <div v-if="total > 0" class="pagination-container">
+        <el-pagination
+          v-model:current-page="pagination.page"
+          v-model:page-size="pagination.pageSize"
+          :total="total"
+          :page-sizes="PAGE_SIZE_OPTIONS"
+          layout="total, sizes, prev, pager, next, jumper"
+          @size-change="handleSizeChange"
+          @current-change="handlePageChange"
+        />
+      </div>
     </el-card>
 
     <!-- 查看/编辑对话框 -->

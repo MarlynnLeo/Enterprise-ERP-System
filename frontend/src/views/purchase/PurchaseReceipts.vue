@@ -515,6 +515,7 @@
 import { toRef } from 'vue';
 import { useDialogLoadSession } from '@/composables/useDialogLoadSession';
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
+import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { handleTableRowView } from '@/utils/tableRowView'
 import { formatLocalDate } from '@/utils/format';
 const formatSpecification = (row) => row?.specification || row?.specs || row?.standard || row?.model || row?.spec || '未提供';
@@ -617,7 +618,7 @@ const totalReceipts = ref(0);
 // 分页对象
 const pagination = ref({
   current: 1,
-  size: 10,
+  size: getThemeDefaultPageSize(),
   total: 0
 });
 // 供应商、订单和仓库

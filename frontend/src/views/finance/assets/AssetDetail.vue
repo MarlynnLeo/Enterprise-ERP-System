@@ -83,7 +83,7 @@
             </el-tab-pane>
 
             <el-tab-pane label="折旧历史" name="depreciation">
-              <el-table :data="depreciationHistory" v-loading="depHistoryLoading" class="w-full" size="small" border max-height="400">
+              <el-table :data="depreciationHistory" v-loading="depHistoryLoading" class="journal-table w-full" size="small" border max-height="400">
                 <el-table-column type="selection" width="45" fixed="left" />
                 <el-table-column prop="depreciationDate" label="折旧日期" width="100">
                   <template #default="scope">{{ formatDate(scope.row.depreciationDate) }}</template>
@@ -106,7 +106,7 @@
               </el-table>
             </el-tab-pane>
             <el-tab-pane label="减值记录" name="impairment">
-              <el-table :data="impairmentHistory" v-loading="impLoading" class="w-full" size="small" border max-height="400">
+              <el-table :data="impairmentHistory" v-loading="impLoading" class="journal-table w-full" size="small" border max-height="400">
                 <el-table-column type="selection" width="45" fixed="left" />
                 <el-table-column prop="impairmentDate" label="减值日期" width="100">
                   <template #default="scope">{{ formatDate(scope.row.impairmentDate) }}</template>

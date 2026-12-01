@@ -219,14 +219,14 @@
       </div>
 
       <!-- 分页 -->
-      <div class="pagination-wrapper">
+      <div class="pagination-container">
         <el-pagination
           :page-sizes="PAGE_SIZE_OPTIONS"
           v-model:current-page="page"
           v-model:page-size="pageSize"
           :total="total"
           background
-          layout="total, sizes, prev, pager, next"
+          layout="total, sizes, prev, pager, next, jumper"
           @size-change="handleSizeChange"
           @current-change="loadList"
         />

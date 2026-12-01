@@ -74,7 +74,7 @@
       <div class="report-body" v-if="hasData">
         <el-table
           :data="reportData"
-          class="w-full"
+          class="journal-table w-full"
           :summary-method="getSummaries"
           show-summary
           border

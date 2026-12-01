@@ -83,7 +83,7 @@
       </BusinessTable>
 
       <div class="pagination-container">
-        <el-pagination :page-sizes="PAGE_SIZE_OPTIONS" v-model:current-page="page" v-model:page-size="pageSize" :total="total" layout="total, sizes, prev, pager, next" @size-change="handleSearch" @current-change="fetchData" />
+        <el-pagination :page-sizes="PAGE_SIZE_OPTIONS" v-model:current-page="page" v-model:page-size="pageSize" :total="total" layout="total, sizes, prev, pager, next, jumper" @size-change="handleSearch" @current-change="fetchData" />
       </div>
     </el-card>
 

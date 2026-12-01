@@ -33,7 +33,7 @@ function mountReport(type = 'cash') {
       FinanceQueryCard: { emits: ['search', 'reset'], template: '<form @submit.prevent="$emit(\'search\')"><slot name="basic" /><button type="submit">生成报表</button><button type="button" @click="$emit(\'reset\')">重置</button></form>' },
       ElCard: passthrough, ElFormItem: passthrough, ElButton, ElDatePicker,
       ElAlert: { props: ['title'], template: '<aside>{{ title }}<slot /></aside>' },
-      ElSelect: true, ElOption: true, ElEmpty: true, ElPagination: true,
+      ElSelect: true, ElOption: true, ElEmpty: true, EmptyState: true, ElPagination: true,
       ElTable: { props: ['data'], template: '<section class="table-data">{{ JSON.stringify(data) }}</section>' }, ElTableColumn: true
     }
   } })

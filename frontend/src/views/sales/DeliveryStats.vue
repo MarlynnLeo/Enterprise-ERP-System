@@ -380,6 +380,7 @@
 </template>
 <script setup>
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
+import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { useDictionaryStore } from '@/stores/dictionary'
 import { useAuthStore } from '@/stores/auth'
 import { parseListData } from '@/utils/responseParser'
@@ -401,7 +402,6 @@ const canCreateOutbound = computed(() => authStore.hasPermission('sales:outbound
 const router = useRouter()
 const route = useRoute()
 // 常量定义
-const DEFAULT_PAGE_SIZE = 10
 const _TABLE_HEIGHT = 'calc(100vh - 280px)' // 与销售出库页面保持一致
 // 数据定义
 const loading = ref(false)
@@ -410,7 +410,7 @@ const tableData = ref([])
 const deliveryRecordKey = row => row.orderItemId ?? `${row.orderId}:${row.materialId}`
 const total = ref(0)
 const currentPage = ref(1)
-const pageSize = ref(DEFAULT_PAGE_SIZE)
+const pageSize = ref(getThemeDefaultPageSize())
 // 统计数据
 const deliveryStats = ref({
   total: 0,

@@ -181,7 +181,7 @@
         <el-pagination
           v-model:current-page="currentPage"
           v-model:page-size="pageSize"
-          :page-sizes="[10, 20, 50, 100]"
+          :page-sizes="PAGE_SIZE_OPTIONS"
           :small="false"
           :disabled="false"
           :background="true"
@@ -258,6 +258,8 @@ import ReviewDialog from './components/ReviewDialog.vue'
 import DetailDialog from './components/DetailDialog.vue'
 import ReportDialog from './components/ReportDialog.vue'
 import { computed } from 'vue'
+import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
+import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { useAuthStore } from '@/stores/auth'
 // ===== 搜索相关 =====
 const authStore = useAuthStore()
@@ -287,7 +289,7 @@ const loading = ref(false)
 const incomingTableRef = ref(null)
 const inspectionList = ref([])
 const currentPage = ref(1)
-const pageSize = ref(10)
+const pageSize = ref(getThemeDefaultPageSize())
 const total = ref(0)
 
 // ===== 弹窗控制 =====

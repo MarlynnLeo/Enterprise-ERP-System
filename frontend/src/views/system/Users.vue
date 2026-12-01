@@ -145,6 +145,7 @@
         <el-pagination
           background
           layout="total, sizes, prev, pager, next, jumper"
+          :page-sizes="PAGE_SIZE_OPTIONS"
           :total="total"
           :page-size="pageSize"
           :current-page="currentPage"
@@ -333,6 +334,8 @@
 <script setup>
 import { handleTableRowView } from '@/utils/tableRowView'
 import { formatDateTime } from '@/utils/helpers/dateUtils'
+import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
+import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { ref, reactive, onMounted, onBeforeUnmount, onDeactivated, computed, watch } from 'vue';
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index';
@@ -364,7 +367,7 @@ const authStore = useAuthStore();
 
 // 分页相关
 const total = ref(0);
-const pageSize = ref(10);
+const pageSize = ref(getThemeDefaultPageSize());
 const currentPage = ref(1);
 
 // 表单相关

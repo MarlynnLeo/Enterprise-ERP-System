@@ -74,6 +74,11 @@ describe.each(cases)('$title native multiselect', item => {
 
     if (item.prop === 'warningList') {
       const row = wrapper.findAll('tbody tr')[1]
+      // In selection mode, clicking the row cell toggles selection without opening detail
+      await row.findAll('td')[1].trigger('click')
+      expect(selected()).toEqual([])
+      expect(wrapper.emitted('view')).toBeUndefined()
+      // Once selection mode exits, clicking the row cell and pressing Enter open detail
       await row.findAll('td')[1].trigger('click')
       await row.trigger('keydown', { key: 'Enter' })
       expect(wrapper.emitted('view')).toEqual([[2], [2]])

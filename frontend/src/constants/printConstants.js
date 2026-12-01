@@ -128,10 +128,12 @@ export const VALIDATION_RULES = {
   }
 }
 
+import { DEFAULT_PAGE_SIZE, PAGE_SIZE_OPTIONS } from '@/config/pagination'
+
 export const PAGINATION_CONFIG = {
   defaultPage: 1,
-  defaultPageSize: 10,
-  pageSizes: [10, 20, 50, 100],
+  defaultPageSize: DEFAULT_PAGE_SIZE,
+  pageSizes: [...PAGE_SIZE_OPTIONS],
   layout: 'total, sizes, prev, pager, next, jumper'
 }
 

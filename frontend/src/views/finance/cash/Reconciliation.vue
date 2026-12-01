@@ -318,11 +318,13 @@
             </el-table-column>
 
           </el-table>
-          <el-pagination
-            v-if="statementTotal > 0" v-model:current-page="statementPage" v-model:page-size="statementPageSize"
-            :page-sizes="PAGE_SIZE_OPTIONS" :total="statementTotal" layout="total, sizes, prev, pager, next"
-            @current-change="searchReconciliation" @size-change="handleStatementSizeChange"
-          />
+          <div v-if="statementTotal > 0" class="pagination-container">
+            <el-pagination
+              v-model:current-page="statementPage" v-model:page-size="statementPageSize"
+              :page-sizes="PAGE_SIZE_OPTIONS" :total="statementTotal" layout="total, sizes, prev, pager, next, jumper"
+              @current-change="searchReconciliation" @size-change="handleStatementSizeChange"
+            />
+          </div>
         </el-tab-pane>
 
         <el-tab-pane label="已对账项目" name="reconciled">
@@ -477,6 +479,7 @@
 import BatchActionBar from '@/components/common/BatchActionBar.vue'
 import TableInteractionHelp from '@/components/common/TableInteractionHelp.vue'
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
+import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { getApiErrorMessage } from '@/utils/errorHandler'
 
 import { formatLocalDate } from '@/utils/format'
@@ -559,18 +562,18 @@ const activeTab = ref('unreconciled');
 
 // 分页状态
 const unreconciledPage = ref(1);
-const unreconciledPageSize = ref(10);
+const unreconciledPageSize = ref(getThemeDefaultPageSize());
 const unreconciledTotal = ref(0);
 
 const reconciledPage = ref(1);
-const reconciledPageSize = ref(10);
+const reconciledPageSize = ref(getThemeDefaultPageSize());
 const reconciledTotal = ref(0);
 
 // 导入对账单
 const fileList = ref([]);
 const importedStatement = ref([]);
 const statementPage = ref(1);
-const statementPageSize = ref(10);
+const statementPageSize = ref(getThemeDefaultPageSize());
 const statementTotal = ref(0);
 
 // 对账数据

@@ -640,6 +640,7 @@
 import { useDialogLoadSession } from '@/composables/useDialogLoadSession';
 import { useDialogFormSession } from '@/composables/useDialogFormSession';
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination';
+import { getThemeDefaultPageSize } from '@/utils/themePageSize';
 import { getApiErrorMessage } from '@/utils/errorHandler';
 import { handleTableRowView } from '@/utils/tableRowView';
 import { formatLocalDate } from '@/utils/format';
@@ -676,7 +677,7 @@ const router = useRouter();
 const canUpdate = computed(() => authStore.hasPermission('sales:packing:update'));
 const canDelete = computed(() => authStore.hasPermission('sales:packing:delete'));
 //
-const DEFAULT_PAGE_SIZE = 20; // 默认分页大小
+const DEFAULT_PAGE_SIZE = getThemeDefaultPageSize(); // 默认分页大小
 const searchQuery = ref('');
 const statusFilter = ref('');
 const dateRange = ref([]);

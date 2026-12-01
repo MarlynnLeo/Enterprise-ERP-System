@@ -114,7 +114,7 @@
               </el-button>
             </div>
           </template>
-          <el-table :data="alerts" size="small" max-height="280" v-loading="alertsLoading">
+          <el-table :data="alerts" border size="small" max-height="280" v-loading="alertsLoading" class="journal-table w-full">
             <el-table-column type="selection" width="45" fixed="left" />
             <el-table-column prop="taskCode" label="任务编号" width="150">
               <template #default="scope">
@@ -272,7 +272,7 @@
           </el-descriptions>
         </div>
         <el-divider content-position="left" v-if="costClosingHistory.length">执行记录</el-divider>
-        <el-table v-if="costClosingHistory.length" :data="costClosingHistory" size="small" border max-height="180">
+        <el-table v-if="costClosingHistory.length" :data="costClosingHistory" size="small" border max-height="180" class="journal-table w-full">
           <el-table-column prop="periodName" label="期间" min-width="140" />
           <el-table-column prop="status" label="状态" width="90">
             <template #default="{ row }">

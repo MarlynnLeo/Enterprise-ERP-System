@@ -25,7 +25,7 @@
           </div>
 
           <!-- 数据表格 -->
-          <el-table :data="varianceList" border v-loading="loading" class="table-row-click w-full mt-15"
+          <el-table :data="varianceList" border v-loading="loading" class="journal-table table-row-click w-full mt-15"
       @row-dblclick="(row, column, event) => handleTableRowView(row, column, event, () => viewDetail(row))">
             <el-table-column type="selection" width="45" fixed="left" />
             <el-table-column prop="orderNumber" label="生产订单号" width="160"></el-table-column>
@@ -67,16 +67,17 @@
             </el-table-column>
           </el-table>
 
-          <el-pagination
-            v-model:current-page="pagination.page"
-            v-model:page-size="pagination.pageSize"
-            :page-sizes="[10, 20, 25, 50]"
-            :total="pagination.total"
-            layout="total, sizes, prev, pager, next"
-            class="pagination-end"
-            @size-change="handleSizeChange"
-            @current-change="loadVarianceData"
-          />
+          <div class="pagination-container">
+            <el-pagination
+              v-model:current-page="pagination.page"
+              v-model:page-size="pagination.pageSize"
+              :page-sizes="PAGE_SIZE_OPTIONS"
+              :total="pagination.total"
+              layout="total, sizes, prev, pager, next, jumper"
+              @size-change="handleSizeChange"
+              @current-change="loadVarianceData"
+            />
+          </div>
         </el-tab-pane>
 
         <!-- 效率差异 -->
@@ -132,7 +133,7 @@
           </el-row>
 
           <!-- 效率差异明细 -->
-          <el-table :data="efficiencyList" border v-loading="effLoading" class="w-full mt-md">
+          <el-table :data="efficiencyList" border v-loading="effLoading" class="journal-table w-full mt-md">
             <el-table-column type="selection" width="45" fixed="left" />
             <el-table-column prop="taskCode" label="任务编号" width="160"></el-table-column>
             <el-table-column prop="productName" label="产品" min-width="180"></el-table-column>
@@ -215,7 +216,7 @@
           </el-row>
 
           <!-- 按成本中心的产能利用明细 -->
-          <el-table :data="capacityList" border v-loading="capLoading" class="w-full mt-md">
+          <el-table :data="capacityList" border v-loading="capLoading" class="journal-table w-full mt-md">
             <el-table-column type="selection" width="45" fixed="left" />
             <el-table-column prop="costCenterName" label="成本中心" width="150"></el-table-column>
             <el-table-column prop="standardCapacity" label="标准产能(h)" width="130"></el-table-column>
@@ -292,6 +293,7 @@
 </template>
 
 <script setup>
+import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { handleTableRowView } from '@/utils/tableRowView'
 import { ref, reactive, onMounted, onActivated, computed, watch } from 'vue';

@@ -293,7 +293,7 @@
       </div>
 
       <!-- 分页 -->
-      <div class="pagination-wrapper">
+      <div class="pagination-container">
         <el-pagination
           v-model:current-page="pagination.page"
           v-model:page-size="pagination.pageSize"
@@ -1267,7 +1267,7 @@ const batchActions = createFinanceBatchActions('taxReturns', financeApi)
   gap: 16px;
   align-items: center;
   padding: 8px 12px;
-  background: #f0f7ff;
+  background: var(--color-primary-light-9, #f0f7ff);
   border-left: 4px solid var(--el-color-primary);
   border-radius: 0 4px 4px 0;
   margin-bottom: 12px;

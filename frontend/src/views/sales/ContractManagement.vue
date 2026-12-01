@@ -85,7 +85,7 @@
 
       <div class="pagination-container">
         <el-pagination v-model:current-page="page" v-model:page-size="pageSize"
-          :total="total" :page-sizes="PAGE_SIZE_OPTIONS" layout="total, sizes, prev, pager, next"
+          :total="total" :page-sizes="PAGE_SIZE_OPTIONS" layout="total, sizes, prev, pager, next, jumper"
           @size-change="handleSizeChange" @current-change="fetchList" />
       </div>
     </el-card>

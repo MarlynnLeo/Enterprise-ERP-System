@@ -238,11 +238,11 @@
       </div>
 
       <!-- 分页 -->
-      <div class="pagination-wrapper">
+      <div class="pagination-container">
         <el-pagination
           v-model:current-page="pagination.page"
           v-model:page-size="pagination.pageSize"
-          :page-sizes="[10, 20, 25, 50]"
+          :page-sizes="PAGE_SIZE_OPTIONS"
           :total="pagination.total"
           layout="total, sizes, prev, pager, next, jumper"
           @size-change="handleSizeChange"
@@ -409,6 +409,7 @@ import TableInteractionHelp from '@/components/common/TableInteractionHelp.vue'
 import BatchActionBar from '@/components/common/BatchActionBar.vue'
 import { useFinanceBatchSelection } from '@/views/finance/composables/useFinanceBatchSelection'
 import { createFinanceBatchActions } from '@/views/finance/composables/financeBatchActions'
+import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import { formatLocalDate } from '@/utils/format';
@@ -872,7 +873,7 @@ const batchActions = createFinanceBatchActions('cip', financeApi)
   gap: 16px;
   align-items: center;
   padding: 8px 12px;
-  background: #f0f7ff;
+  background: var(--color-primary-light-9, #f0f7ff);
   border-left: 4px solid var(--el-color-primary);
   border-radius: 0 4px 4px 0;
   margin-bottom: 12px;

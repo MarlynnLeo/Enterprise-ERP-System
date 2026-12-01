@@ -37,7 +37,7 @@
 
     <!-- 数据表格 -->
     <el-card class="data-card">
-      <el-table :data="costList" border v-loading="loading" class="table-row-click w-full"
+      <el-table :data="costList" border v-loading="loading" class="journal-table table-row-click w-full"
       @row-dblclick="(row, column, event) => handleTableRowView(row, column, event, () => viewDetail(row))">
         <el-table-column type="selection" width="45" fixed="left" />
         <el-table-column prop="orderNumber" label="生产订单号" width="150"></el-table-column>
