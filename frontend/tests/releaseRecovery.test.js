@@ -197,4 +197,54 @@ describe('release recovery', () => {
 
     cleanup()
   })
+
+  test('reloads when native display-mode fullscreen exits via matchMedia change event', async () => {
+    const windowListeners = new Map()
+    const values = new Map()
+    const reload = vi.fn()
+    let mediaChangeHandler = null
+    let matchesFullscreen = true
+    const fetchImpl = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ buildId: 'release-new' })
+    })
+    const windowRef = {
+      sessionStorage: {
+        getItem: (key) => values.get(key) || null,
+        setItem: (key, value) => values.set(key, value)
+      },
+      location: { reload },
+      matchMedia: vi.fn(() => ({
+        get matches() { return matchesFullscreen },
+        addEventListener: (_type, cb) => { mediaChangeHandler = cb },
+        removeEventListener: vi.fn()
+      })),
+      addEventListener: (type, handler) => windowListeners.set(type, handler),
+      removeEventListener: vi.fn(),
+      setInterval: vi.fn(() => 13),
+      clearInterval: vi.fn()
+    }
+    const documentRef = {
+      visibilityState: 'visible',
+      fullscreenElement: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn()
+    }
+
+    const cleanup = setupReleaseRecovery({
+      buildId: 'release-old',
+      windowRef,
+      documentRef,
+      fetchImpl
+    })
+
+    await windowListeners.get('focus')()
+    expect(reload).not.toHaveBeenCalled()
+
+    matchesFullscreen = false
+    mediaChangeHandler()
+    expect(reload).toHaveBeenCalledOnce()
+
+    cleanup()
+  })
 })

@@ -179,6 +179,7 @@
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { usePageRequestScope } from '@/composables/usePageRequestScope'
+import { createLoadTracker } from '@/composables/useOverviewLoadControl'
 import { useDashboardRealtimeSync } from '@/composables/useDashboardRealtimeSync'
 import { useRouter } from 'vue-router'
 import { Search } from '@element-plus/icons-vue'
@@ -196,18 +197,15 @@ import {
 } from '@/constants/systemConstants'
 import {
   chartColors,
+  createChartController,
   createLineChartConfig,
-  createPieChartConfig,
-  updateChartData
+  createPieChartConfig
 } from '@/utils/chartConfig'
 
 const router = useRouter()
 
 // 状态定义
-const loading = ref(false)
-let loadVersion = 0
-let loadEpoch = 0
-let activeForegroundLoads = 0
+const { loading, begin: beginLoad, invalidate: invalidateLoads } = createLoadTracker()
 const loadError = ref('')
 const lastUpdated = ref(null)
 const timeRange = ref('6') // '6' | '12'
@@ -224,8 +222,8 @@ const pageSize = ref(getThemeDefaultPageSize(10))
 // Canvas 引用与图表实例
 const purchaseTrend = ref(null)
 const categoryDistribution = ref(null)
-let purchaseTrendInstance = null
-let categoryInstance = null
+const purchaseTrendController = createChartController(Chart, purchaseTrend)
+const categoryController = createChartController(Chart, categoryDistribution)
 
 const toNumber = value => {
   const num = Number.parseFloat(value)
@@ -316,16 +314,12 @@ function viewOrder(id) {
 
 // 销毁图表
 function destroyCharts() {
-  purchaseTrendInstance?.destroy()
-  categoryInstance?.destroy()
-  purchaseTrendInstance = null
-  categoryInstance = null
+  purchaseTrendController.destroy()
+  categoryController.destroy()
 }
 
 // 渲染月度采购趋势图
 function renderPurchaseTrendChart({ silent = false } = {}) {
-  if (!purchaseTrend.value) return
-
   let trendList = Array.isArray(rawTrend.value) ? rawTrend.value : []
   const monthsCount = Number(timeRange.value) || 6
   if (trendList.length > monthsCount) {
@@ -371,36 +365,24 @@ function renderPurchaseTrendChart({ silent = false } = {}) {
     }
   ]
 
-  if (silent && updateChartData(purchaseTrendInstance, labels, datasets)) {
-    return
-  }
-
-  purchaseTrendInstance?.destroy()
-  purchaseTrendInstance = null
-
-  const ctx = purchaseTrend.value.getContext('2d')
-  if (!ctx) return
-
-  const config = createLineChartConfig({
-    yAxisTitle: '单据数量',
-    tooltipFormatter: context => `${context.dataset.label}: ${formatQuantity(context.raw)} 单`
-  })
-
-  purchaseTrendInstance = new Chart(ctx, {
-    type: 'line',
-    data: {
-      labels,
-      datasets
-    },
-    options: config
+  purchaseTrendController.render({
+    silent,
+    variant: 'trend',
+    labels,
+    datasets,
+    buildConfig: () => ({
+      type: 'line',
+      data: { labels, datasets },
+      options: createLineChartConfig({
+        yAxisTitle: '单据数量',
+        tooltipFormatter: context => `${context.dataset.label}: ${formatQuantity(context.raw)} 单`
+      })
+    })
   })
 }
 
 // 渲染采购类别分布图
-let categoryUseOrderCount = null
 function renderCategoryChart({ silent = false } = {}) {
-  if (!categoryDistribution.value) return
-
   const catList = Array.isArray(rawCategories.value) ? rawCategories.value : []
   const labels = catList.length > 0 ? catList.map(item => item.categoryName || item.name || '未分类') : ['暂无数据']
   const hasNumericAmount = catList.some(item => {
@@ -422,37 +404,23 @@ function renderCategoryChart({ silent = false } = {}) {
     }
   ]
 
-  if (
-    silent &&
-    categoryUseOrderCount === useOrderCount &&
-    updateChartData(categoryInstance, labels, datasets)
-  ) {
-    return
-  }
-  categoryUseOrderCount = useOrderCount
-
-  categoryInstance?.destroy()
-  categoryInstance = null
-
-  const ctx = categoryDistribution.value.getContext('2d')
-  if (!ctx) return
-
-  const config = createPieChartConfig({
-    tooltipFormatter: context => (useOrderCount
-      ? `${context.label}: ${formatQuantity(context.raw)} 单`
-      : `${context.label}: ${formatCurrency(context.raw)}`)
-  })
-
-  categoryInstance = new Chart(ctx, {
-    type: 'doughnut',
-    data: {
-      labels,
-      datasets
-    },
-    options: {
-      ...config,
-      cutout: '62%'
-    }
+  categoryController.render({
+    silent,
+    variant: useOrderCount ? 'count' : 'amount',
+    labels,
+    datasets,
+    buildConfig: () => ({
+      type: 'doughnut',
+      data: { labels, datasets },
+      options: {
+        ...createPieChartConfig({
+          tooltipFormatter: context => (useOrderCount
+            ? `${context.label}: ${formatQuantity(context.raw)} 单`
+            : `${context.label}: ${formatCurrency(context.raw)}`)
+        }),
+        cutout: '62%'
+      }
+    })
   })
 }
 
@@ -465,11 +433,8 @@ async function renderCharts({ silent = false } = {}) {
 
 // 加载采购概览与订单数据
 async function loadData({ silent = false } = {}) {
-  const version = ++loadVersion
-  const epoch = loadEpoch
+  const { isCurrent, finish } = beginLoad({ silent })
   if (!silent) {
-    activeForegroundLoads += 1
-    loading.value = true
     loadError.value = ''
   }
   try {
@@ -482,7 +447,7 @@ async function loadData({ silent = false } = {}) {
         order: 'desc'
       })
     ])
-    if (version !== loadVersion) return
+    if (!isCurrent()) return
 
     if (statsRes.status === 'fulfilled' && statsRes.value) {
       const data = parseDataObject(statsRes.value) || {}
@@ -518,20 +483,13 @@ async function loadData({ silent = false } = {}) {
     }
     await renderCharts({ silent })
   } catch (error) {
-    if (version !== loadVersion) return
+    if (!isCurrent()) return
     if (!silent) {
       console.error('加载采购概览数据失败:', error)
       loadError.value = '采购概览加载失败，请点击刷新重试。'
     }
   } finally {
-    if (epoch === loadEpoch) {
-      if (!silent) {
-        activeForegroundLoads = Math.max(0, activeForegroundLoads - 1)
-      }
-      if (activeForegroundLoads === 0) {
-        loading.value = false
-      }
-    }
+    finish()
   }
 }
 
@@ -543,10 +501,7 @@ watch(search, () => { currentPage.value = 1 })
 
 usePageRequestScope({
   onLeave: () => {
-    loadVersion += 1
-    loadEpoch += 1
-    activeForegroundLoads = 0
-    loading.value = false
+    invalidateLoads()
   },
   onResume: () => {
     void loadData({ silent: Boolean(lastUpdated.value) })
@@ -559,7 +514,7 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
-  loadVersion += 1
+  invalidateLoads()
   destroyCharts()
 })
 </script>

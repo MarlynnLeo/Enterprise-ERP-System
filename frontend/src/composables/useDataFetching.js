@@ -5,6 +5,7 @@ import { clearAllRequestCaches } from '@/utils/requestOptimizer';
 import { getApiErrorMessage } from '@/utils/errorHandler';
 import { getThemeDefaultPageSize } from '@/utils/themePageSize';
 import { usePageRequestScope } from '@/composables/usePageRequestScope';
+import { createLoadTracker } from '@/composables/useOverviewLoadControl';
 
 const errorText = (error, fallback) => {
   return getApiErrorMessage(error, fallback);
@@ -30,13 +31,10 @@ export function usePaginatedFetching(apiFunction, options = {}) {
   const params = ref({ ...defaultParams });
   const lastUpdated = ref(null);
   const pagination = reactive({ current: 1, pageSize, total: 0 });
-  let activeForegroundLoads = 0;
-  let loadEpoch = 0;
+  const loadTracker = createLoadTracker({ loading });
   const pageRequests = usePageRequestScope({
     onLeave: () => {
-      loadEpoch += 1;
-      activeForegroundLoads = 0;
-      loading.value = false;
+      loadTracker.invalidate();
     },
     onResume: () => {
       void fetchData();
@@ -46,7 +44,7 @@ export function usePaginatedFetching(apiFunction, options = {}) {
   const fetchData = async (customParams = {}, showLoading = true, requestOptions = {}) => {
     const current = pageRequests.start('list');
     if (!current()) return null;
-    const epoch = loadEpoch;
+    const { finish } = loadTracker.begin({ silent: !showLoading });
     const silent = Boolean(requestOptions?.silent);
     if (requestOptions === true || requestOptions?.force) clearAllRequestCaches();
     const query = {
@@ -55,10 +53,6 @@ export function usePaginatedFetching(apiFunction, options = {}) {
       pageSize: pagination.pageSize,
       ...customParams,
     };
-    if (showLoading) {
-      activeForegroundLoads += 1;
-      loading.value = true;
-    }
     error.value = null;
     try {
       // Invoke every logical query: the loader may read reactive filter values.
@@ -84,12 +78,7 @@ export function usePaginatedFetching(apiFunction, options = {}) {
       }
       return null;
     } finally {
-      if (showLoading && epoch === loadEpoch) {
-        activeForegroundLoads = Math.max(0, activeForegroundLoads - 1);
-        if (activeForegroundLoads === 0) {
-          loading.value = false;
-        }
-      }
+      finish();
     }
   };
 

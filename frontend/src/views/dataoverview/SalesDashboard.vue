@@ -172,6 +172,7 @@
 import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { usePageRequestScope } from '@/composables/usePageRequestScope'
+import { createLoadTracker } from '@/composables/useOverviewLoadControl'
 import { useDashboardRealtimeSync } from '@/composables/useDashboardRealtimeSync'
 import { useRouter } from 'vue-router'
 import { Search } from '@element-plus/icons-vue'
@@ -190,18 +191,15 @@ import {
 import {
   chartColors,
   createBarChartConfig,
-  createLineChartConfig,
-  updateChartData
+  createChartController,
+  createLineChartConfig
 } from '@/utils/chartConfig'
 
 const router = useRouter()
 
 // 状态定义
-const loading = ref(false)
+const { loading, begin: beginLoad, invalidate: invalidateLoads } = createLoadTracker()
 const loadError = ref('')
-let loadVersion = 0
-let loadEpoch = 0
-let activeForegroundLoads = 0
 const lastUpdated = ref(null)
 const salesTrendType = ref('amount') // 'amount' | 'count'
 
@@ -216,8 +214,8 @@ const pageSize = ref(getThemeDefaultPageSize(10))
 // Canvas 引用与图表实例
 const salesTrend = ref(null)
 const customerRank = ref(null)
-let salesTrendInstance = null
-let customerRankInstance = null
+const salesTrendController = createChartController(Chart, salesTrend)
+const customerRankController = createChartController(Chart, customerRank)
 
 const toNumber = value => {
   const num = Number.parseFloat(value)
@@ -323,17 +321,12 @@ function getPaymentStatusText(status) {
 }
 // 销毁图表
 function destroyCharts() {
-  salesTrendInstance?.destroy()
-  customerRankInstance?.destroy()
-  salesTrendInstance = null
-  customerRankInstance = null
+  salesTrendController.destroy()
+  customerRankController.destroy()
 }
 
 // 渲染销售趋势折线图
-let renderedTrendAmountMode = null
 function renderSalesTrendChart({ silent = false } = {}) {
-  if (!salesTrend.value) return
-
   const trendData = Array.isArray(rawTrend.value) ? rawTrend.value : []
   let labels = []
   let salesData = []
@@ -365,46 +358,29 @@ function renderSalesTrendChart({ silent = false } = {}) {
     }
   ]
 
-  if (
-    silent &&
-    renderedTrendAmountMode === isAmount &&
-    updateChartData(salesTrendInstance, labels, datasets)
-  ) {
-    return
-  }
-  renderedTrendAmountMode = isAmount
-
-  salesTrendInstance?.destroy()
-  salesTrendInstance = null
-
-  const ctx = salesTrend.value.getContext('2d')
-  if (!ctx) return
-
-  const config = createLineChartConfig({
-    yAxisTitle: isAmount ? '销售金额(元)' : '订单数量',
-    tooltipFormatter: context => {
-      return isAmount
-        ? `${context.dataset.label}: ${formatCurrency(context.raw)}`
-        : `${context.dataset.label}: ${formatQuantity(context.raw)} 单`
-    },
-    fill: true
-  })
-
-  salesTrendInstance = new Chart(ctx, {
-    type: 'line',
-    data: {
-      labels,
-      datasets
-    },
-    options: config
+  salesTrendController.render({
+    silent,
+    variant: isAmount ? 'amount' : 'count',
+    labels,
+    datasets,
+    buildConfig: () => ({
+      type: 'line',
+      data: { labels, datasets },
+      options: createLineChartConfig({
+        yAxisTitle: isAmount ? '销售金额(元)' : '订单数量',
+        tooltipFormatter: context => {
+          return isAmount
+            ? `${context.dataset.label}: ${formatCurrency(context.raw)}`
+            : `${context.dataset.label}: ${formatQuantity(context.raw)} 单`
+        },
+        fill: true
+      })
+    })
   })
 }
 
 // 渲染客户销售排名柱状图
-let renderedCustomerCountMode = null
 function renderCustomerRankChart({ silent = false } = {}) {
-  if (!customerRank.value) return
-
   const customers = topCustomers.value
   const labels = customers.length > 0 ? customers.map(c => c.name || '未知客户') : ['暂无数据']
   const hasNumericSales = customers.some(c => hasNumericValue(c.sales))
@@ -423,35 +399,21 @@ function renderCustomerRankChart({ silent = false } = {}) {
     }
   ]
 
-  if (
-    silent &&
-    renderedCustomerCountMode === useOrderCount &&
-    updateChartData(customerRankInstance, labels, datasets)
-  ) {
-    return
-  }
-  renderedCustomerCountMode = useOrderCount
-
-  customerRankInstance?.destroy()
-  customerRankInstance = null
-
-  const ctx = customerRank.value.getContext('2d')
-  if (!ctx) return
-
-  const config = createBarChartConfig({
-    yAxisTitle: useOrderCount ? '订单数量' : '销售金额(元)',
-    tooltipFormatter: context => (useOrderCount
-      ? `${context.label}: ${formatQuantity(context.raw)} 单`
-      : `${context.label}: ${formatCurrency(context.raw)}`)
-  })
-
-  customerRankInstance = new Chart(ctx, {
-    type: 'bar',
-    data: {
-      labels,
-      datasets
-    },
-    options: config
+  customerRankController.render({
+    silent,
+    variant: useOrderCount ? 'count' : 'amount',
+    labels,
+    datasets,
+    buildConfig: () => ({
+      type: 'bar',
+      data: { labels, datasets },
+      options: createBarChartConfig({
+        yAxisTitle: useOrderCount ? '订单数量' : '销售金额(元)',
+        tooltipFormatter: context => (useOrderCount
+          ? `${context.label}: ${formatQuantity(context.raw)} 单`
+          : `${context.label}: ${formatCurrency(context.raw)}`)
+      })
+    })
   })
 }
 
@@ -464,11 +426,8 @@ async function renderCharts({ silent = false } = {}) {
 
 // 加载数据
 async function loadData({ silent = false } = {}) {
-  const version = ++loadVersion
-  const epoch = loadEpoch
+  const { isCurrent, finish } = beginLoad({ silent })
   if (!silent) {
-    activeForegroundLoads += 1
-    loading.value = true
     loadError.value = ''
   }
   try {
@@ -482,7 +441,7 @@ async function loadData({ silent = false } = {}) {
         order: 'desc'
       })
     ])
-    if (version !== loadVersion) return
+    if (!isCurrent()) return
 
     if (statsRes.status === 'fulfilled' && statsRes.value) {
       rawStats.value = parseDataObject(statsRes.value) || {}
@@ -524,20 +483,13 @@ async function loadData({ silent = false } = {}) {
     if (!silent) currentPage.value = 1
     await renderCharts({ silent })
   } catch (error) {
-    if (version !== loadVersion) return
+    if (!isCurrent()) return
     if (!silent) {
       console.error('加载销售数据失败:', error)
       loadError.value = '销售概览加载失败，请刷新重试。'
     }
   } finally {
-    if (epoch === loadEpoch) {
-      if (!silent) {
-        activeForegroundLoads = Math.max(0, activeForegroundLoads - 1)
-      }
-      if (activeForegroundLoads === 0) {
-        loading.value = false
-      }
-    }
+    finish()
   }
 }
 
@@ -548,10 +500,7 @@ watch(salesTrendType, () => {
 
 usePageRequestScope({
   onLeave: () => {
-    loadVersion += 1
-    loadEpoch += 1
-    activeForegroundLoads = 0
-    loading.value = false
+    invalidateLoads()
   },
   onResume: () => {
     void loadData({ silent: Boolean(lastUpdated.value) })
@@ -564,7 +513,7 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
-  loadVersion += 1
+  invalidateLoads()
   destroyCharts()
 })
 </script>

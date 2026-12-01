@@ -181,6 +181,7 @@ import { formatDate } from '@/utils/helpers/dateUtils';
 
 import { computed, ref, nextTick, onMounted, onBeforeUnmount, reactive, watch } from 'vue';
 import { usePageRequestScope } from '@/composables/usePageRequestScope';
+import { createLoadTracker } from '@/composables/useOverviewLoadControl';
 import { useDashboardRealtimeSync } from '@/composables/useDashboardRealtimeSync';
 import { useRouter } from 'vue-router';
 import Chart from '@/utils/chartCore';
@@ -189,10 +190,10 @@ import { Search } from '@element-plus/icons-vue';
 import { qualityApi } from '@/api';
 import { usePaginatedFetching } from '@/composables/useDataFetching';
 import {
+  createChartController,
   createLineChartConfig,
   createPieChartConfig,
   chartColors,
-  updateChartData,
 } from '@/utils/chartConfig';
 import { getCssTokenValue } from '@/utils/designTokens';
 
@@ -202,24 +203,23 @@ const router = useRouter();
 // 图表实例引用
 const passRateChart = ref(null);
 const defectTypeChart = ref(null);
-let passRateChartInstance = null;
-let defectTypeChartInstance = null;
-let passRateRequest = 0;
+const passRateController = createChartController(Chart, passRateChart);
+const defectTypeController = createChartController(Chart, defectTypeChart);
 let disposed = false;
-let activeStatisticsLoads = 0;
-let activePassRateLoads = 0;
-let activeDefectTypeLoads = 0;
 
 // 图表配置
 const timeRange = ref('12');
-const passRateLoading = ref(false);
-const defectTypeLoading = ref(false);
 const passRateMessage = ref('');
 const defectTypeMessage = ref('');
 const lastUpdated = ref(null);
 
-// 统计数据
-const statisticsLoading = ref(false);
+// 统计数据与分块加载控制
+const statsTracker = createLoadTracker({ isDisposed: () => disposed });
+const passRateTracker = createLoadTracker({ isDisposed: () => disposed });
+const defectTypeTracker = createLoadTracker({ isDisposed: () => disposed });
+const statisticsLoading = statsTracker.loading;
+const passRateLoading = passRateTracker.loading;
+const defectTypeLoading = defectTypeTracker.loading;
 const statistics = reactive({
   incoming: { total: 0, passRate: '0%' },
   process: { total: 0, passRate: '0%' },
@@ -288,14 +288,11 @@ function viewInspection(item) {
 // 生命周期钩子
 onBeforeUnmount(() => {
   disposed = true;
-  if (passRateChartInstance) {
-    passRateChartInstance.destroy();
-    passRateChartInstance = null;
-  }
-  if (defectTypeChartInstance) {
-    defectTypeChartInstance.destroy();
-    defectTypeChartInstance = null;
-  }
+  statsTracker.invalidate();
+  passRateTracker.invalidate();
+  defectTypeTracker.invalidate();
+  passRateController.destroy();
+  defectTypeController.destroy();
 });
 
 const refreshing = computed(
@@ -317,13 +314,9 @@ async function loadData({ silent = false } = {}) {
 
 usePageRequestScope({
   onLeave: () => {
-    passRateRequest += 1;
-    activeStatisticsLoads = 0;
-    activePassRateLoads = 0;
-    activeDefectTypeLoads = 0;
-    statisticsLoading.value = false;
-    passRateLoading.value = false;
-    defectTypeLoading.value = false;
+    statsTracker.invalidate();
+    passRateTracker.invalidate();
+    defectTypeTracker.invalidate();
   },
   onResume: () => {
     void loadData({ silent: Boolean(lastUpdated.value) });
@@ -338,14 +331,11 @@ onMounted(() => {
 
 // 各区域独立加载，避免一个请求失败清空其他区域的数据。
 async function loadStatistics({ silent = false } = {}) {
-  if (!silent) {
-    activeStatisticsLoads += 1;
-    statisticsLoading.value = true;
-  }
+  const { isCurrent, finish } = statsTracker.begin({ silent });
   try {
     // 拦截器解包业务响应后仍保留 AxiosResponse，业务数据在 response.data。
     const { data } = await qualityApi.getQualityStatistics();
-    if (disposed) return false;
+    if (!isCurrent()) return false;
 
     if (data) {
       // 更新统计数据
@@ -375,20 +365,14 @@ async function loadStatistics({ silent = false } = {}) {
     }
     return false;
   } finally {
-    if (!silent) {
-      activeStatisticsLoads = Math.max(0, activeStatisticsLoads - 1);
-    }
-    if (!disposed && activeStatisticsLoads === 0) statisticsLoading.value = false;
+    finish();
   }
 }
 
 // 初始化合格率趋势图表
 async function initPassRateChart({ silent = false } = {}) {
-  const request = ++passRateRequest;
-  const isCurrent = () => !disposed && request === passRateRequest;
+  const { isCurrent, finish } = passRateTracker.begin({ silent });
   if (!silent) {
-    activePassRateLoads += 1;
-    passRateLoading.value = true;
     passRateMessage.value = '';
   }
   try {
@@ -421,8 +405,7 @@ async function initPassRateChart({ silent = false } = {}) {
     const finalData = seriesFor('final');
 
     if (!hasTrendData) {
-      passRateChartInstance?.destroy();
-      passRateChartInstance = null;
+      passRateController.destroy();
       passRateMessage.value = '所选时段暂无检验数据';
       return true;
     }
@@ -445,69 +428,60 @@ async function initPassRateChart({ silent = false } = {}) {
       fill: true,
     }));
 
-    if (silent && updateChartData(passRateChartInstance, labels, datasets)) {
-      return true;
-    }
-
-    passRateChartInstance?.destroy();
-    passRateChartInstance = null;
-
-    const config = createLineChartConfig({
-      yAxisFormatter: (value) => (value <= 100 ? `${value}%` : ''),
-      tooltipFormatter: (context) => `${context.dataset.label}: ${Number(context.raw ?? 0).toFixed(2)}%`,
-      fill: true,
-    });
-    config.scales.y.min = 0;
-    config.scales.y.max = 110;
-    config.scales.y.ticks.stepSize = 20;
-
-    passRateChartInstance = new Chart(passRateChart.value.getContext('2d'), {
-      type: 'line',
-      data: {
-        labels,
-        datasets,
+    passRateController.render({
+      silent,
+      variant: 'line',
+      labels,
+      datasets,
+      buildConfig: () => {
+        const config = createLineChartConfig({
+          yAxisFormatter: (value) => (value <= 100 ? `${value}%` : ''),
+          tooltipFormatter: (context) => `${context.dataset.label}: ${Number(context.raw ?? 0).toFixed(2)}%`,
+          fill: true,
+        });
+        config.scales.y.min = 0;
+        config.scales.y.max = 110;
+        config.scales.y.ticks.stepSize = 20;
+        return {
+          type: 'line',
+          data: { labels, datasets },
+          options: config,
+        };
       },
-      options: config,
     });
     return true;
   } catch (error) {
     if (!isCurrent()) return false;
     if (!silent) {
-      passRateChartInstance?.destroy();
-      passRateChartInstance = null;
+      passRateController.destroy();
       console.error('初始化合格率趋势图表失败:', error);
       passRateMessage.value = '合格率趋势加载失败，请稍后重试';
       ElMessage.error(passRateMessage.value);
     }
     return false;
   } finally {
-    if (!silent) {
-      activePassRateLoads = Math.max(0, activePassRateLoads - 1);
-    }
-    if (!disposed && activePassRateLoads === 0) passRateLoading.value = false;
+    finish();
   }
 }
 
 // 初始化不良原因分类图表
 async function initDefectTypeChart({ silent = false } = {}) {
+  const { isCurrent, finish } = defectTypeTracker.begin({ silent });
   if (!silent) {
-    activeDefectTypeLoads += 1;
-    defectTypeLoading.value = true;
     defectTypeMessage.value = '';
   }
   try {
     const { data } = await qualityApi.getQualityTrends({ months: 6 });
-    if (disposed) return false;
+    if (!isCurrent()) return false;
     const defectTypes = data?.defectTypes || [];
     if (defectTypes.length === 0) {
-      defectTypeChartInstance?.destroy();
-      defectTypeChartInstance = null;
+      defectTypeController.destroy();
       defectTypeMessage.value = '近6个月暂无不良原因记录';
       return true;
     }
     defectTypeMessage.value = '';
     await nextTick();
-    if (disposed || !defectTypeChart.value) return false;
+    if (!isCurrent() || !defectTypeChart.value) return false;
 
     // 颜色配置重置为新版科幻组合
     const backgroundColors = () => [
@@ -527,53 +501,49 @@ async function initDefectTypeChart({ silent = false } = {}) {
       },
     ];
 
-    if (silent && updateChartData(defectTypeChartInstance, labels, datasets)) {
-      return true;
-    }
-
-    defectTypeChartInstance?.destroy();
-    defectTypeChartInstance = null;
-
-    const config = createPieChartConfig({
-      tooltipFormatter: function (context) {
-        const label = context.label || '';
-        const value = context.raw || 0;
-        const total = context.dataset.data.reduce((acc, val) => acc + val, 0);
-        const percentage = total > 0 ? Math.round((value / total) * 100) : 0;
-        return `${label}: ${value}个 (${percentage}%)`;
-      },
-    });
-
-    defectTypeChartInstance = new Chart(defectTypeChart.value.getContext('2d'), {
-      type: 'pie',
-      data: {
-        labels,
-        datasets: [
-          {
-            ...datasets[0],
-            borderWidth: config.elements?.arc?.borderWidth || 2,
-            borderColor: config.elements?.arc?.borderColor || getCssTokenValue('surface'),
+    defectTypeController.render({
+      silent,
+      variant: 'pie',
+      labels,
+      datasets,
+      buildConfig: () => {
+        const config = createPieChartConfig({
+          tooltipFormatter: function (context) {
+            const label = context.label || '';
+            const value = context.raw || 0;
+            const total = context.dataset.data.reduce((acc, val) => acc + val, 0);
+            const percentage = total > 0 ? Math.round((value / total) * 100) : 0;
+            return `${label}: ${value}个 (${percentage}%)`;
           },
-        ],
+        });
+        return {
+          type: 'pie',
+          data: {
+            labels,
+            datasets: [
+              {
+                ...datasets[0],
+                borderWidth: config.elements?.arc?.borderWidth || 2,
+                borderColor: config.elements?.arc?.borderColor || getCssTokenValue('surface'),
+              },
+            ],
+          },
+          options: config,
+        };
       },
-      options: config,
     });
     return true;
   } catch (error) {
-    if (disposed) return false;
+    if (!isCurrent()) return false;
     if (!silent) {
-      defectTypeChartInstance?.destroy();
-      defectTypeChartInstance = null;
+      defectTypeController.destroy();
       console.error('初始化不良原因分类图表失败:', error);
       defectTypeMessage.value = '不良原因分类加载失败，请稍后重试';
       ElMessage.error(defectTypeMessage.value);
     }
     return false;
   } finally {
-    if (!silent) {
-      activeDefectTypeLoads = Math.max(0, activeDefectTypeLoads - 1);
-    }
-    if (!disposed && activeDefectTypeLoads === 0) defectTypeLoading.value = false;
+    finish();
   }
 }
 

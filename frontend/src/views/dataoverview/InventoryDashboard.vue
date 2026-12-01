@@ -157,6 +157,7 @@
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { usePageRequestScope } from '@/composables/usePageRequestScope'
+import { createLoadTracker } from '@/composables/useOverviewLoadControl'
 import { useDashboardRealtimeSync } from '@/composables/useDashboardRealtimeSync'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus/es/components/message/index'
@@ -167,20 +168,17 @@ import { formatCurrency, formatQuantity } from '@/utils/dashboardUtils'
 import { handleTableRowView } from '@/utils/tableRowView'
 import {
   chartColors,
+  createChartController,
   createLineChartConfig,
-  createPieChartConfig,
-  updateChartData
+  createPieChartConfig
 } from '@/utils/chartConfig'
 import { alphaColor } from '@/utils/designTokens'
 
 const router = useRouter()
 
-const loading = ref(false)
+const { loading, begin: beginLoad, invalidate: invalidateLoads } = createLoadTracker()
 const lastUpdated = ref(null)
 const loadError = ref('')
-let loadVersion = 0
-let loadEpoch = 0
-let activeForegroundLoads = 0
 const dashboardData = ref({})
 
 const alertCurrentPage = ref(1)
@@ -189,8 +187,8 @@ const alertPageSize = ref(10)
 const inventoryTrendChart = ref(null)
 const categoryChart = ref(null)
 
-let inventoryTrendInstance = null
-let categoryInstance = null
+const inventoryTrendController = createChartController(Chart, inventoryTrendChart)
+const categoryController = createChartController(Chart, categoryChart)
 
 const toNumber = value => {
   const num = Number.parseFloat(value)
@@ -300,10 +298,8 @@ function handleAlertCurrentChange(page) {
 }
 
 const destroyCharts = () => {
-  inventoryTrendInstance?.destroy()
-  categoryInstance?.destroy()
-  inventoryTrendInstance = null
-  categoryInstance = null
+  inventoryTrendController.destroy()
+  categoryController.destroy()
 }
 
 const renderCharts = async ({ silent = false } = {}) => {
@@ -329,107 +325,91 @@ const renderCharts = async ({ silent = false } = {}) => {
     }
   ]
 
-  if (inventoryTrendChart.value) {
-    const updatedInPlace = silent && updateChartData(inventoryTrendInstance, trendLabels, trendDatasets)
-    if (!updatedInPlace) {
-      inventoryTrendInstance?.destroy()
-      const config = createLineChartConfig({
+  inventoryTrendController.render({
+    silent,
+    variant: 'trend',
+    labels: trendLabels,
+    datasets: trendDatasets,
+    buildConfig: () => ({
+      type: 'line',
+      data: {
+        labels: trendLabels,
+        datasets: trendDatasets
+      },
+      options: createLineChartConfig({
         tooltipFormatter: context => {
           return `${context.dataset.label}: ${formatQuantity(context.raw)}`
         },
         fill: true
       })
+    })
+  })
 
-      inventoryTrendInstance = new Chart(inventoryTrendChart.value.getContext('2d'), {
-        type: 'line',
-        data: {
-          labels: trendLabels,
-          datasets: trendDatasets
-        },
-        options: config
-      })
+  const hasCategoryData = categoryDistribution.value.length > 0
+  const labels = hasCategoryData
+    ? categoryDistribution.value.map(item => item.label)
+    : ['暂无数据']
+  const data = hasCategoryData
+    ? categoryDistribution.value.map(item => item.value)
+    : [1]
+  const bgColors = () => hasCategoryData
+    ? chartColors.gradient
+    : [alphaColor('textPrimary', 0.08)]
+  const categoryDatasets = [
+    {
+      data,
+      backgroundColor: bgColors
     }
-  }
+  ]
 
-  if (categoryChart.value) {
-    const hasCategoryData = categoryDistribution.value.length > 0
-    const labels = hasCategoryData
-      ? categoryDistribution.value.map(item => item.label)
-      : ['暂无数据']
-    const data = hasCategoryData
-      ? categoryDistribution.value.map(item => item.value)
-      : [1]
-    const bgColors = () => hasCategoryData
-      ? chartColors.gradient
-      : [alphaColor('textPrimary', 0.08)]
-    const categoryDatasets = [
-      {
-        data,
-        backgroundColor: bgColors
+  categoryController.render({
+    silent,
+    variant: hasCategoryData ? 'populated' : 'empty',
+    labels,
+    datasets: categoryDatasets,
+    buildConfig: () => ({
+      type: 'doughnut',
+      data: {
+        labels,
+        datasets: categoryDatasets
+      },
+      options: {
+        ...createPieChartConfig({
+          tooltipFormatter: context => `${context.label}: ${formatQuantity(context.raw)}`
+        }),
+        cutout: '62%'
       }
-    ]
-
-    const updatedInPlace = silent && updateChartData(categoryInstance, labels, categoryDatasets)
-    if (!updatedInPlace) {
-      categoryInstance?.destroy()
-      const config = createPieChartConfig({
-        tooltipFormatter: context => `${context.label}: ${formatQuantity(context.raw)}`
-      })
-      categoryInstance = new Chart(categoryChart.value.getContext('2d'), {
-        type: 'doughnut',
-        data: {
-          labels,
-          datasets: categoryDatasets
-        },
-        options: {
-          ...config,
-          cutout: '62%'
-        }
-      })
-    }
-  }
+    })
+  })
 }
 
 const loadData = async ({ silent = false } = {}) => {
-  const version = ++loadVersion
-  const epoch = loadEpoch
+  const { isCurrent, finish } = beginLoad({ silent })
   if (!silent) {
-    activeForegroundLoads += 1
-    loading.value = true
     loadError.value = ''
   }
   try {
     const response = await inventoryApi.getDashboardSummary()
-    if (version !== loadVersion) return
+    if (!isCurrent()) return
     dashboardData.value = parseDataObject(response, { enableLog: false }) || {}
     loadError.value = ''
     lastUpdated.value = new Date()
     await renderCharts({ silent })
   } catch (error) {
-    if (version !== loadVersion) return
+    if (!isCurrent()) return
     if (!silent) {
       loadError.value = '库存概览加载失败，请刷新重试，当前显示的数据可能为上次结果。'
       console.error('获取库存看板数据失败:', error)
       ElMessage.error(getApiErrorMessage(error, '获取库存看板数据失败'))
     }
   } finally {
-    if (epoch === loadEpoch) {
-      if (!silent) {
-        activeForegroundLoads = Math.max(0, activeForegroundLoads - 1)
-      }
-      if (activeForegroundLoads === 0) {
-        loading.value = false
-      }
-    }
+    finish()
   }
 }
 
 usePageRequestScope({
   onLeave: () => {
-    loadVersion += 1
-    loadEpoch += 1
-    activeForegroundLoads = 0
-    loading.value = false
+    invalidateLoads()
   },
   onResume: () => {
     void loadData({ silent: Boolean(lastUpdated.value) })
@@ -437,7 +417,7 @@ usePageRequestScope({
 })
 useDashboardRealtimeSync('inventory', () => loadData({ silent: true }))
 onMounted(() => { void loadData() })
-onBeforeUnmount(() => { loadVersion += 1; destroyCharts() })
+onBeforeUnmount(() => { invalidateLoads(); destroyCharts() })
 </script>
 
 <style scoped>

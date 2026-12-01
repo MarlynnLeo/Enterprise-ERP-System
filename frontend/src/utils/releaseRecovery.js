@@ -167,6 +167,16 @@ export const setupReleaseRecovery = ({
   documentRef.addEventListener('visibilitychange', handleVisibilityChange)
   documentRef.addEventListener('fullscreenchange', handleFullscreenChange)
 
+  let displayModeQuery = null
+  try {
+    if (typeof windowRef.matchMedia === 'function') {
+      displayModeQuery = windowRef.matchMedia('(display-mode: fullscreen)')
+      displayModeQuery?.addEventListener?.('change', handleFullscreenChange)
+    }
+  } catch {
+    // Ignore unsupported mediaQuery listeners in non-browser runners.
+  }
+
   const timer = windowRef.setInterval(checkVersion, checkIntervalMs)
   // An already-focused tab loading cached HTML otherwise kept old code for
   // five minutes, until a focus change or the first interval tick.
@@ -179,6 +189,7 @@ export const setupReleaseRecovery = ({
     windowRef.removeEventListener('focus', checkVersion)
     documentRef.removeEventListener('visibilitychange', handleVisibilityChange)
     documentRef.removeEventListener('fullscreenchange', handleFullscreenChange)
+    displayModeQuery?.removeEventListener?.('change', handleFullscreenChange)
     windowRef.clearInterval(timer)
   }
 }

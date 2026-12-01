@@ -461,3 +461,47 @@ export function updateChartData(instance, labels, datasets = []) {
   instance.update('none');
   return true;
 }
+
+/**
+ * 创建受控 Chart.js 实例管理器，统一处理模式切换重建、静默原地更新与销毁释放。
+ */
+export function createChartController(ChartClass, canvasRef) {
+  let instance = null;
+  let variantKey = null;
+
+  const destroy = () => {
+    instance?.destroy();
+    instance = null;
+    variantKey = null;
+  };
+
+  const render = ({
+    silent = false,
+    variant = 'default',
+    labels = [],
+    datasets = [],
+    buildConfig,
+  }) => {
+    if (!canvasRef.value) return false;
+    if (
+      silent &&
+      instance &&
+      variantKey === variant &&
+      updateChartData(instance, labels, datasets)
+    ) {
+      return true;
+    }
+    destroy();
+    const ctx = canvasRef.value.getContext?.('2d');
+    if (!ctx) return false;
+    instance = new ChartClass(ctx, buildConfig());
+    variantKey = variant;
+    return true;
+  };
+
+  return {
+    getInstance: () => instance,
+    render,
+    destroy,
+  };
+}

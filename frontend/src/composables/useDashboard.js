@@ -10,6 +10,7 @@ import {
   getDefaultStatistics,
   retryApiCall
 } from '@/utils/dashboardUtils';
+import { createLoadTracker } from '@/composables/useOverviewLoadControl';
 
 /**
  * 仪表盘数据管理
@@ -37,22 +38,19 @@ export function useDashboard(dashboardType, dataLoader, options = {}) {
   const isRefreshing = ref(false);
   let disposed = false;
   let active = true;
-  let requestId = 0;
-  let activeForegroundLoads = 0;
+  const loadTracker = createLoadTracker({
+    loading,
+    isDisposed: () => disposed
+  });
 
   /**
    * 加载数据
    */
   const loadData = async (showLoading = true, requestOptions = {}) => {
     if (disposed) return null;
-    const request = ++requestId;
-    const isCurrent = () => !disposed && request === requestId;
     const silent = Boolean(requestOptions?.silent ?? !showLoading);
     const silentError = Boolean(requestOptions?.silentError);
-    if (showLoading) {
-      activeForegroundLoads += 1;
-      loading.value = true;
-    }
+    const { isCurrent, finish } = loadTracker.begin({ silent: !showLoading });
     error.value = null;
 
     try {
@@ -71,12 +69,7 @@ export function useDashboard(dashboardType, dataLoader, options = {}) {
       handleDashboardError(err, dashboardType, statistics, showErrorMessage && !silentError);
       throw err;
     } finally {
-      if (showLoading) {
-        activeForegroundLoads = Math.max(0, activeForegroundLoads - 1);
-      }
-      if (activeForegroundLoads === 0) {
-        loading.value = false;
-      }
+      finish();
     }
   };
 
@@ -124,8 +117,7 @@ export function useDashboard(dashboardType, dataLoader, options = {}) {
    * 重置数据
    */
   const reset = () => {
-    requestId++;
-    loading.value = false;
+    loadTracker.invalidate();
     Object.keys(statistics).forEach(key => delete statistics[key]);
     Object.assign(statistics, getDefaultStatistics(dashboardType));
     error.value = null;
@@ -180,13 +172,14 @@ export function useDashboard(dashboardType, dataLoader, options = {}) {
     active = false;
     refresh.cancel();
     stopAutoRefresh();
+    loadTracker.invalidate();
     document.removeEventListener('visibilitychange', handleVisibilityChange);
   });
 
   onUnmounted(() => {
     disposed = true;
     active = false;
-    requestId++;
+    loadTracker.invalidate();
     refresh.cancel();
     stopAutoRefresh();
     document.removeEventListener('visibilitychange', handleVisibilityChange);
