@@ -102,6 +102,7 @@ import { Setting, View } from '@element-plus/icons-vue'
 import { isOperationRowClick } from '@/utils/tableRowView'
 import { useJournalTableFit } from '@/plugins/journalTableFit'
 import { useTableAutoSort } from '@/plugins/tableAutoSort'
+import { useTableRowSelection } from '@/plugins/tableRowSelection'
 import { getSafeUiPreferenceAccess } from '@/stores/uiPreferences'
 import {
   applyTableColumnPreferences,
@@ -130,7 +131,8 @@ const props = defineProps({
   batchLoading: { type: Boolean, default: false },
   preferenceKey: { type: String, default: '' },
   customizable: { type: Boolean, default: true },
-  autoSort: { type: Boolean, default: true }
+  autoSort: { type: Boolean, default: true },
+  selectionActive: { type: Boolean, default: false }
 })
 
 const emit = defineEmits(['row-open', 'selection-change', 'batch-complete'])
@@ -199,6 +201,8 @@ const selectedIndex = computed(() => selectedKey.value === noSelection
   : currentRows.value.findIndex(row => tableRowKey(row) === selectedKey.value))
 const selectedRow = computed(() => currentRows.value[selectedIndex.value] || null)
 const isBatchMode = computed(() => selectedRows.value.length > 1)
+const isSelectionMode = computed(() => props.selectionActive || selectedRows.value.length > 0)
+useTableRowSelection(tableRef, { isSelectionActive: () => isSelectionMode.value })
 const batchSelectionHint = () => props.batchActions.length || slots['batch-actions']
   ? '批量操作仅处理符合条件的勾选记录' : '此列表不提供批量操作，请选择单条记录处理'
 const actionRow = computed(() => selectedRows.value.length === 1 ? selectedRows.value[0] : selectedRow.value)
@@ -432,7 +436,7 @@ const openRow = (row, column, event) => {
 }
 
 const handleRowDblclick = (row, column, event) => {
-  if (tableBusy.value || isInteractive(column, event)) return
+  if (tableBusy.value || isSelectionMode.value || isInteractive(column, event)) return
   selectRow(row)
   openRow(row, column, event)
 }

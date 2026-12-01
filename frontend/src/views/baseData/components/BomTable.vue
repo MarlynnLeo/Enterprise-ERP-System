@@ -3,6 +3,7 @@
     <BusinessTable title="BOM列表" :loading="loading" :batch-actions="batchActions" :batch-loading="batchLoading" :batch-refresh="batchRefresh"
       v-loading="loading"
       :data="tableData"
+      :selection-active="selectionMode"
       border
       class="table-row-click w-full"
       ref="tableRef"

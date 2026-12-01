@@ -94,7 +94,8 @@
           v-for="notification in notifications"
           :key="notification.id"
           class="notification-item"
-          :class="{ 'unread': !notification.isRead }"
+          :class="{ 'unread': !notification.isRead, 'cursor-pointer': checkedRows.length > 0 }"
+          @click="checkedRows.length && handleRowSelectionClick(notification, $event)"
         >
           <el-checkbox :model-value="isRowSelected(notification)" :disabled="loading || mutationBusy" :aria-label="`选择通知 ${notification.title}`" @change="value => toggleRowSelection(notification, value)" />
           <div class="notification-icon">
@@ -272,7 +273,7 @@ let statsVersion = 0
 const notifications = ref([])
 const {
   selectedRows: checkedRows, allSelected, indeterminate, isRowSelected,
-  toggleAllSelection, toggleRowSelection, clearSelection
+  toggleAllSelection, toggleRowSelection, clearSelection, handleRowSelectionClick
 } = useNativeTableSelection(notifications)
 const total = ref(0)
 const allCount = ref(0)

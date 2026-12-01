@@ -47,7 +47,7 @@
               v-for="(plan, index) in plans"
               :key="plan.id ?? index"
               tabindex="0"
-              @click="viewPlan(plan)"
+              @click="handleRowSelectionClick(plan, $event, () => viewPlan(plan))"
               @keydown.enter.prevent="viewPlan(plan)"
             >
               <NativeTableSelectionCell
@@ -90,7 +90,7 @@ const emit = defineEmits(['view', 'selection-change'])
 const plans = computed(() => props.warningList)
 const {
   selectionCount, isRowSelected, allSelected, indeterminate,
-  toggleRowSelection, toggleAllSelection, clearSelection
+  toggleRowSelection, toggleAllSelection, clearSelection, handleRowSelectionClick
 } = useNativeTableSelection(plans, { onChange: rows => emit('selection-change', rows) })
 
 const STATUS_CLASS_MAP = {

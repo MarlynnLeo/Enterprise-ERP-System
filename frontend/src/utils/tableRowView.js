@@ -1,4 +1,5 @@
 export function isOperationRowClick(column, event) {
+  if (event?.__tableRowSelectionHandled) return true
   if (column?.type === 'selection') return true
   if (column?.className?.includes('operation-column')) return true
   const target = event?.target

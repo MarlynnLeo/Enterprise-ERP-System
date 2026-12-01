@@ -1025,3 +1025,7 @@
   + .el-button {
   margin-left: 0 !important;
 }
+
+.el-table[data-selection-active="true"] .el-table__body tr.el-table__row {
+  cursor: pointer;
+}

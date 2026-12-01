@@ -75,7 +75,12 @@
             </tr>
           </thead>
           <tbody>
-            <tr v-for="(task, index) in tasks" :key="task.id ?? index" class="todo-row">
+            <tr
+              v-for="(task, index) in tasks"
+              :key="task.id ?? index"
+              class="todo-row"
+              @click="selectionCount > 0 && handleRowSelectionClick(task, $event)"
+            >
               <NativeTableSelectionCell
                 :model-value="isRowSelected(task)"
                 :label="'选择事项 ' + (task.title || (index + 1))"
@@ -140,7 +145,7 @@ const emit = defineEmits(['switch-tab', 'go-to-all', 'view', 'selection-change']
 const { t, te } = useI18n()
 const {
   selectionCount, isRowSelected, allSelected, indeterminate,
-  toggleRowSelection, toggleAllSelection, clearSelection
+  toggleRowSelection, toggleAllSelection, clearSelection, handleRowSelectionClick
 } = useNativeTableSelection(() => props.tasks, {
   scope: () => props.tab,
   onChange: rows => emit('selection-change', rows)
