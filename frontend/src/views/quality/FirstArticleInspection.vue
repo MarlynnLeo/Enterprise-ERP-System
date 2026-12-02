@@ -155,7 +155,7 @@ const inspectionList = ref([])
 const stats = reactive({ total: 0, pending: 0, passed: 0, failed: 0, conditional: 0 })
 const total = ref(0)
 const currentPage = ref(1)
-const pageSize = ref(getThemeDefaultPageSize(20))
+const pageSize = ref(getThemeDefaultPageSize())
 // 搜索条件
 const searchKeyword = ref('')
 const statusFilter = ref('')

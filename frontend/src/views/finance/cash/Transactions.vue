@@ -74,6 +74,7 @@
         :data="transferRequests"
         row-key="id"
         border
+        class="journal-table w-full"
         v-loading="transferRequestsLoading"
         size="small"
         @selection-change="onTransferBatchSelectionChange"
@@ -1073,7 +1074,7 @@ const saveLoading = ref(false);
 const actionPending = ref(false);
 // 分页相关
 const total = ref(0);
-const pageSize = ref(getThemeDefaultPageSize(10));
+const pageSize = ref(getThemeDefaultPageSize());
 const currentPage = ref(1);
 // 对话框状态
 const dialogVisible = ref(false);

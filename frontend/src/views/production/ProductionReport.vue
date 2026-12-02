@@ -495,7 +495,7 @@ const processList = ref([])  // 工序列表
 
 // 分页
 const currentPage = ref(1)
-const pageSize = ref(getThemeDefaultPageSize(10))
+const pageSize = ref(getThemeDefaultPageSize())
 useAiBusinessHandoff((query, reload) => {
   searchForm.value = { dateRange: query.dateRange, taskId: query.taskId || undefined, keyword: query.keyword, operator: query.operator }
   currentPage.value = query.page

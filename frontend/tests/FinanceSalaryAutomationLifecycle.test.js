@@ -232,7 +232,7 @@ describe('汇率表单', () => {
   })
   test('汇率保存防重、失败保留表单、重试完成后刷新且分页大小一致', async () => {
     await open(ExchangeRates); await clickButton(wrapper, '新增汇率')
-    expect(state.rates.getList).toHaveBeenCalledExactlyOnceWith({ page: 1, pageSize: 50 })
+    expect(state.rates.getList).toHaveBeenCalledExactlyOnceWith({ page: 1, pageSize: 25 })
     const dialog = wrapper.get('[data-dialog="新增汇率"]')
     await fillField(dialog, '汇率', '7.12'); await fillField(dialog, '生效日期', '2026-10-24')
     const pending = deferred(); state.rates.create.mockReturnValueOnce(pending.promise)

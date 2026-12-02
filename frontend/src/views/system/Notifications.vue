@@ -285,7 +285,7 @@ const warningCount = ref(0)
 const activeTab = ref('all')
 const pagination = reactive({
   page: 1,
-  pageSize: getThemeDefaultPageSize(20)
+  pageSize: getThemeDefaultPageSize()
 })
 
 // 详情对话框

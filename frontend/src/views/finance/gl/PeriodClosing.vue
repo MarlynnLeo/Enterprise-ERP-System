@@ -236,7 +236,7 @@
 
           <div v-if="previewData.checks?.length" class="step-block">
             <div class="section-title">关账前检查</div>
-            <el-table :data="previewData.checks" border class="w-full">
+            <el-table :data="previewData.checks" border class="journal-table w-full">
               <el-table-column type="selection" width="45" fixed="left" />
               <el-table-column label="检查项" prop="name" width="220" />
               <el-table-column label="状态" width="100">
@@ -311,7 +311,7 @@
 
           <div class="step-block">
             <div class="section-title">结转明细</div>
-            <el-table :data="previewData.closingItems || []" border class="w-full" max-height="400">
+            <el-table :data="previewData.closingItems || []" border class="journal-table w-full" max-height="400">
               <el-table-column type="selection" width="45" fixed="left" />
               <el-table-column prop="accountCode" label="科目编码" width="120" />
               <el-table-column prop="accountName" label="科目名称" min-width="200" />

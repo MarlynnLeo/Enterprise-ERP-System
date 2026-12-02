@@ -1328,7 +1328,7 @@ const {
   setCurrentItem: setCurrentViewTemplate,
 } = useListDetailNavigation(templateList);
 const currentPage = ref(1);
-const pageSize = ref(getThemeDefaultPageSize(20));
+const pageSize = ref(getThemeDefaultPageSize());
 const total = ref(0);
 // 物料列表数据
 const materialsList = ref([]);

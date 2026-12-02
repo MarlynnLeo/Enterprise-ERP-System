@@ -347,7 +347,7 @@ const detailActionLoading = ref(false);
 // 分页数据
 const pagination = reactive({
   page: 1,
-  pageSize: getThemeDefaultPageSize(10),
+  pageSize: getThemeDefaultPageSize(),
   total: 0
 });
 

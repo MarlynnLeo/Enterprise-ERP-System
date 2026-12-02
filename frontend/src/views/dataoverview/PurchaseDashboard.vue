@@ -218,7 +218,7 @@ const rawCategories = ref([])
 const purchaseOrders = ref([])
 const search = ref('')
 const currentPage = ref(1)
-const pageSize = ref(getThemeDefaultPageSize(10))
+const pageSize = ref(getThemeDefaultPageSize())
 
 // Canvas 引用与图表实例
 const purchaseTrend = ref(null)

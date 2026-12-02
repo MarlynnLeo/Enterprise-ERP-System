@@ -396,7 +396,7 @@ const {
 // 分页对象
 const pagination = reactive({
   currentPage: 1,
-  pageSize: getThemeDefaultPageSize(10),
+  pageSize: getThemeDefaultPageSize(),
   total: 0
 })
 

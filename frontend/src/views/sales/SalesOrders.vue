@@ -734,7 +734,7 @@ const {
     const orders = normalizeOrdersData(rawOrders)
     return { ...response, data: { items: orders, total: response.data.total || orders.length } }
   },
-  { pageSize: getThemeDefaultPageSize(10), immediate: false }
+  { pageSize: getThemeDefaultPageSize(), immediate: false }
 )
 useAiBusinessHandoff((query, reload) => {
   searchQuery.value = query.keyword

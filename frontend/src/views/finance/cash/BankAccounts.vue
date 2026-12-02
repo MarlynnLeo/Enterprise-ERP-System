@@ -446,7 +446,7 @@ const accountList = ref([]);
 const accountTableRef = ref(null);
 const total = ref(0);
 const currentPage = ref(1);
-const pageSize = ref(getThemeDefaultPageSize(10));
+const pageSize = ref(getThemeDefaultPageSize());
 
 const searchForm = reactive({ accountName: '', bankName: '', status: '' });
 

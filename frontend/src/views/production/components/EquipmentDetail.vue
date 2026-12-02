@@ -116,7 +116,7 @@
         </div>
       </template>
 
-      <el-table :data="equipment.currentData" stripe border>
+      <el-table :data="equipment.currentData" stripe border class="journal-table w-full">
         <el-table-column prop="parameterName" label="参数名称" width="150" />
         <el-table-column prop="parameterCode" label="参数代码" width="120" />
         <el-table-column label="当前值" width="120">
@@ -147,7 +147,7 @@
         <span>活跃报警</span>
       </template>
 
-      <el-table :data="equipment.activeAlarms" stripe border>
+      <el-table :data="equipment.activeAlarms" stripe border class="journal-table w-full">
         <el-table-column prop="alarmLevel" label="级别" width="100">
           <template #default="{ row }">
             <el-tag :type="getAlarmLevelTagType(row.alarmLevel)">

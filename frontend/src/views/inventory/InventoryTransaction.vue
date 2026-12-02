@@ -296,7 +296,7 @@ const transactionTypeOptions = computed(() =>
 // 分页数据 - 使用 reactive 确保响应性
 const pagination = reactive({
   currentPage: 1,
-  pageSize: getThemeDefaultPageSize(10),
+  pageSize: getThemeDefaultPageSize(),
   total: 0
 })
 // 统计信息

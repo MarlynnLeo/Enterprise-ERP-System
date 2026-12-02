@@ -63,7 +63,7 @@ const searchForm = ref({
 // 添加响应式分页对象
 const pagination = reactive({
   currentPage: 1,
-  pageSize: getThemeDefaultPageSize(10),
+  pageSize: getThemeDefaultPageSize(),
   total: 0
 })
 useAiBusinessHandoff((query, reload) => {
@@ -851,7 +851,7 @@ const searchProducts = async (query) => {
       // 搜索词太短时，从API加载默认产品列表
       try {
         const defaultResults = await searchMaterials(baseDataApi, '', {
-          pageSize: getThemeDefaultPageSize(10),
+          pageSize: getThemeDefaultPageSize(),
           category: 'product',
           includeAll: true
         })

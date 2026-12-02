@@ -222,7 +222,7 @@ const {
     keyword && getProductionStatusText(status).toLowerCase().includes(keyword.toLowerCase())
   );
   return productionApi.getProductionTasks({ ...query, keyword, keywordStatuses: keywordStatuses.join(',') });
-}, { pageSize: getThemeDefaultPageSize(10), errorMessage: '获取生产任务失败' });
+}, { pageSize: getThemeDefaultPageSize(), errorMessage: '获取生产任务失败' });
 const { current: currentPage, pageSize, total: taskTotal } = toRefs(taskPagination);
 const productionTasks = computed(() => taskRows.value.map(item => ({
   ...item,

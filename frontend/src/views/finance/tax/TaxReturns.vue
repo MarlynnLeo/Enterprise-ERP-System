@@ -575,6 +575,7 @@ import TableInteractionHelp from '@/components/common/TableInteractionHelp.vue'
 import { useFinanceBatchSelection } from '@/views/finance/composables/useFinanceBatchSelection'
 import { createFinanceBatchActions } from '@/views/finance/composables/financeBatchActions'
 import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
+import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { ref, reactive, onMounted, onActivated, computed, nextTick, watch } from 'vue';
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index';
@@ -614,7 +615,7 @@ const operationBusy = computed(() => actionPending.value || payLoading.value || 
 // 分页
 const pagination = reactive({
   page: 1,
-  pageSize: 50,
+  pageSize: getThemeDefaultPageSize(),
   total: 0
 });
 

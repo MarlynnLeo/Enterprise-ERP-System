@@ -114,7 +114,7 @@ const detailNavigation = computed(() => ({ hasPrevious: hasPrevious.value, hasNe
 const total = ref(0)
 const query = reactive({
   page: 1,
-  pageSize: getThemeDefaultPageSize(20),
+  pageSize: getThemeDefaultPageSize(),
   search: '',
   status: ''
 })

@@ -87,7 +87,7 @@
         :data="details"
         border
         stripe
-        class="w-full"
+        class="journal-table w-full"
         :max-height="standalone ? undefined : 360"
       >
         <el-table-column type="selection" width="45" fixed="left" />

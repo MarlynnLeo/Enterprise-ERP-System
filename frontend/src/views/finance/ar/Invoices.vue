@@ -565,7 +565,7 @@ const { retryNotice: settlementRetryNotice } = settlementRequest;
 
 // 分页相关
 const total = ref(0);
-const pageSize = ref(getThemeDefaultPageSize(10));
+const pageSize = ref(getThemeDefaultPageSize());
 const currentPage = ref(1);
 const showAdvancedSearch = ref(false);
 

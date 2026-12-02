@@ -945,7 +945,7 @@ watch(currentProcessTask, task => { if (!task) closeProcessDetails() }, { flush:
 watch(() => authStore.user?.id, closeProcessDetails, { flush: 'sync' })
 onDeactivated(closeProcessDetails)
 const currentPage = ref(1)
-const pageSize = ref(getThemeDefaultPageSize(10))
+const pageSize = ref(getThemeDefaultPageSize())
 const total = ref(0)
 
 // 搜索表单

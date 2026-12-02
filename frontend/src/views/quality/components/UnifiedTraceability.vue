@@ -69,7 +69,7 @@
         <template #header>
           <span>组成 BOM 清单</span>
         </template>
-        <el-table :data="traceabilityData.bom_components" border stripe>
+        <el-table :data="traceabilityData.bom_components" border stripe class="journal-table w-full">
           <el-table-column type="selection" width="45" fixed="left" />
           <el-table-column prop="rawMaterialCode" label="物料编码" min-width="120" />
           <el-table-column prop="rawMaterialName" label="物料名称" min-width="150" />
@@ -194,7 +194,7 @@
         <template #header>
           <span>原材料消耗信息</span>
         </template>
-        <el-table :data="traceabilityData.raw_materials" border stripe>
+        <el-table :data="traceabilityData.raw_materials" border stripe class="journal-table w-full">
           <el-table-column type="selection" width="45" fixed="left" />
           <el-table-column prop="rawMaterialCode" label="原材料编码" min-width="120" />
           <el-table-column prop="rawMaterialName" label="原材料名称" min-width="150" />
@@ -223,7 +223,7 @@
         <template #header>
           <span>销售去向记录</span>
         </template>
-        <el-table :data="traceabilityData.sales_records" border stripe>
+        <el-table :data="traceabilityData.sales_records" border stripe class="journal-table w-full">
           <el-table-column type="selection" width="45" fixed="left" />
           <el-table-column prop="outboundNo" label="出库单号" min-width="150" />
           <el-table-column v-if="traceabilityData.type !== 'product'" label="制成成品" min-width="150">

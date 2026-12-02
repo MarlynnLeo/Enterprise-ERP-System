@@ -210,7 +210,7 @@ const rawTrend = ref([])
 const recentOrders = ref([])
 const search = ref('')
 const currentPage = ref(1)
-const pageSize = ref(getThemeDefaultPageSize(10))
+const pageSize = ref(getThemeDefaultPageSize())
 
 // Canvas 引用与图表实例
 const salesTrend = ref(null)
@@ -437,7 +437,7 @@ async function loadData({ silent = false } = {}) {
       salesApi.getSalesTrend(),
       salesApi.getOrders({
         page: 1,
-        pageSize: getThemeDefaultPageSize(20),
+        pageSize: getThemeDefaultPageSize(),
         sort: 'created_at',
         order: 'desc'
       })

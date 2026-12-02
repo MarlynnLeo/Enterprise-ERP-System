@@ -789,7 +789,7 @@ const taskListRequests = usePageRequestScope({ onLeave: () => { loading.value = 
 const deletingTask = ref(false)
 const taskTableRef = ref(null)
 const currentPage = ref(1)
-const pageSize = ref(getThemeDefaultPageSize(10))
+const pageSize = ref(getThemeDefaultPageSize())
 const total = ref(0)
 const taskList = ref([])
 const planList = ref([])              // 生产计划缓存

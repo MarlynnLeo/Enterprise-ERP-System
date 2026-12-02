@@ -869,7 +869,7 @@ const {
   setCurrentItem: setCurrentViewInspection
 } = useListDetailNavigation(inspectionList)
 const currentPage = ref(1)
-const pageSize = ref(getThemeDefaultPageSize(10))
+const pageSize = ref(getThemeDefaultPageSize())
 const total = ref(0)
 // 创建检验单相关
 const createDialogVisible = ref(false)

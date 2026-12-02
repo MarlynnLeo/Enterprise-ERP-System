@@ -687,7 +687,7 @@ const {
   setCurrentItem: setCurrentViewExchange
 } = useListDetailNavigation(exchangeRecords)
 const currentPage = ref(1)
-const pageSize = ref(getThemeDefaultPageSize(10))
+const pageSize = ref(getThemeDefaultPageSize())
 const total = ref(0)
 const searchQuery = ref('')
 const statusFilter = ref('')
@@ -737,7 +737,7 @@ const orderDialog = ref({
   visible: false,
   keyword: '',
   page: 1,
-  pageSize: getThemeDefaultPageSize(10),
+  pageSize: getThemeDefaultPageSize(),
   total: 0,
   list: []
 })
@@ -761,7 +761,7 @@ const productDialogVisible = ref(false)
 const productDialog = ref({
   keyword: '',
   page: 1,
-  pageSize: getThemeDefaultPageSize(10),
+  pageSize: getThemeDefaultPageSize(),
   total: 0,
   list: []
 })

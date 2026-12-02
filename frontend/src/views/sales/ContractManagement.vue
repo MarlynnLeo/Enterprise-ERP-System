@@ -255,7 +255,7 @@ const keyword = ref('')
 const filterType = ref('')
 const filterStatus = ref('')
 const page = ref(1)
-const pageSize = ref(getThemeDefaultPageSize(20))
+const pageSize = ref(getThemeDefaultPageSize())
 const total = ref(0)
 const tableData = ref([])
 const {

@@ -734,7 +734,7 @@ const reportData = ref([])
 // 分页数据
 const pagination = reactive({
   currentPage: 1,
-  pageSize: getThemeDefaultPageSize(10),
+  pageSize: getThemeDefaultPageSize(),
   total: 0
 })
 // 统计信息

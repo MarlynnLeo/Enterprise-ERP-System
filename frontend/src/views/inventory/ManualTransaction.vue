@@ -778,7 +778,7 @@ const loading = ref(false)
 // 分页
 const pagination = reactive({
   currentPage: 1,
-  pageSize: getThemeDefaultPageSize(10),
+  pageSize: getThemeDefaultPageSize(),
   total: 0
 })
 

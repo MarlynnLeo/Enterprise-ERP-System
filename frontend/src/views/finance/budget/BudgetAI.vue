@@ -469,7 +469,7 @@
           <!-- 异常清单 -->
           <el-card v-if="report.report?.anomalies?.length" shadow="hover" class="report-section">
             <template #header><span class="report-header"><el-icon class="icon-mid-danger"><Warning /></el-icon> 异常项清单</span></template>
-            <el-table :data="report.report.anomalies" border stripe size="small">
+            <el-table :data="report.report.anomalies" border stripe size="small" class="journal-table w-full">
               <el-table-column prop="account" label="科目" min-width="120" />
               <el-table-column label="严重度" width="80">
                 <template #default="{ row }"><el-tag :type="row.severity === '严重' ? 'danger' : row.severity === '警告' ? 'warning' : 'info'" size="small" effect="dark">{{ row.severity }}</el-tag></template>
@@ -482,7 +482,7 @@
           <!-- 行动计划 -->
           <el-card v-if="report.report?.actionPlan?.length" shadow="hover" class="report-section">
             <template #header><span class="report-header"><el-icon class="icon-mid"><List /></el-icon> 行动计划</span></template>
-            <el-table :data="report.report.actionPlan" border stripe size="small">
+            <el-table :data="report.report.actionPlan" border stripe size="small" class="journal-table w-full">
               <el-table-column label="优先级" width="80">
                 <template #default="{ row }"><el-tag :type="row.priority === '紧急' ? 'danger' : row.priority === '重要' ? 'warning' : 'info'" size="small" effect="dark">{{ row.priority }}</el-tag></template>
               </el-table-column>

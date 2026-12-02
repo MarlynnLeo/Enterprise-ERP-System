@@ -317,7 +317,7 @@ const statusInfo = ref(createEmptyStatusInfo())
 const balanceList = ref([])
 const pagination = reactive({
   currentPage: 1,
-  pageSize: getThemeDefaultPageSize(20),
+  pageSize: getThemeDefaultPageSize(),
   total: 0
 })
 

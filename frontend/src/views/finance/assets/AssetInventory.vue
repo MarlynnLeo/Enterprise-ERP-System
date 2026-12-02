@@ -371,7 +371,7 @@ const searchForm = reactive({
 
 // 分页
 const currentPage = ref(1)
-const pageSize = ref(getThemeDefaultPageSize(10))
+const pageSize = ref(getThemeDefaultPageSize())
 const total = ref(0)
 
 const inventoryStats = computed(() => {

@@ -861,7 +861,7 @@ const {
     };
   },
   {
-    pageSize: getThemeDefaultPageSize(10),
+    pageSize: getThemeDefaultPageSize(),
     immediate: true
   }
 );

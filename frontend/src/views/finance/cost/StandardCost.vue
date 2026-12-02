@@ -527,7 +527,7 @@ const calculateForm = reactive({
 // 分页
 const pagination = reactive({
   page: 1,
-  pageSize: getThemeDefaultPageSize(20),
+  pageSize: getThemeDefaultPageSize(),
   total: 0
 })
 

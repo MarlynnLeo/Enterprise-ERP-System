@@ -185,7 +185,7 @@
         <!-- ABC汇总报表 -->
         <el-tab-pane label="ABC汇总报表" name="summary">
           <div class="table-container">
-            <el-table :data="summaryList" border stripe v-loading="summaryLoading" class="w-full">
+            <el-table :data="summaryList" border stripe v-loading="summaryLoading" class="journal-table w-full">
               <el-table-column type="selection" width="45" fixed="left" />
               <el-table-column prop="code" label="作业编码" width="130" />
               <el-table-column prop="name" label="作业名称" width="160" />

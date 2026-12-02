@@ -86,7 +86,7 @@
               <el-table
                 :data="assetData"
                 data-no-auto-sort
-                class="w-full"
+                class="journal-table w-full"
                 :show-header="true"
                 border
                 row-key="id"
@@ -134,7 +134,7 @@
               <el-table
                 :data="liabilityEquityData"
                 data-no-auto-sort
-                class="w-full"
+                class="journal-table w-full"
                 :show-header="true"
                 border
                 row-key="id"

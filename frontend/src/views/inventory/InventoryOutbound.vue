@@ -744,7 +744,7 @@ export default {
     } = useListDetailNavigation(outboundList)
     const loading = ref(false)
     const currentPage = ref(1)
-    const pageSize = ref(getThemeDefaultPageSize(10))
+    const pageSize = ref(getThemeDefaultPageSize())
     const total = ref(0) // 确保是数字类型
     const searchForm = reactive({
       materialName: '',

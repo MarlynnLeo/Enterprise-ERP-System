@@ -322,7 +322,7 @@ let listRequestSequence = 0
 // 分页
 const pagination = reactive({
   current: 1,
-  pageSize: getThemeDefaultPageSize(10),
+  pageSize: getThemeDefaultPageSize(),
   total: 0
 })
 

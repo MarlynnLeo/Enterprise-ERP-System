@@ -42,7 +42,7 @@
           v-model:current-page="page"
           v-model:page-size="pageSize"
           :total="total"
-          layout="total, prev, pager, next"
+          layout="total, sizes, prev, pager, next, jumper"
           @change="fetchData"
         />
       </div>
@@ -206,7 +206,7 @@ const deletingId = ref(null)
 let listVersion = 0
 let editVersion = 0
 const page = ref(1)
-const pageSize = ref(getThemeDefaultPageSize(20))
+const pageSize = ref(getThemeDefaultPageSize())
 const total = ref(0)
 const tableData = ref([])
 const templateTableRef = ref(null)

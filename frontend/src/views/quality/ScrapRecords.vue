@@ -332,7 +332,7 @@ const actionLoading = ref(false)
 const tableData = ref([])
 const pagination = reactive({
   current: 1,
-  pageSize: getThemeDefaultPageSize(10),
+  pageSize: getThemeDefaultPageSize(),
   total: 0
 })
 

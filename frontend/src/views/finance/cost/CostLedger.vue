@@ -292,7 +292,7 @@ const productOptions = ref([]);
 const ledgerList = ref([]);
 const pagination = reactive({
   page: 1,
-  pageSize: getThemeDefaultPageSize(20),
+  pageSize: getThemeDefaultPageSize(),
   total: 0
 });
 

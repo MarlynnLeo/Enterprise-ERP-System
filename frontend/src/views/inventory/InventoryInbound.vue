@@ -779,7 +779,7 @@ watch(canBatchApprove, clearInboundSelection)
 // 添加响应式分页对象
 const pagination = reactive({
   currentPage: 1,
-  pageSize: getThemeDefaultPageSize(10),
+  pageSize: getThemeDefaultPageSize(),
   total: 0
 })
 // 对话框相关

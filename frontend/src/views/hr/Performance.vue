@@ -344,7 +344,7 @@ const { loading, data: tableData, pagination, fetchData: fetchPage, handleSizeCh
     const start = (query.page - 1) * query.pageSize
     return { data: { list: periods.slice(start, start + query.pageSize), total: periods.length } }
   },
-  { pageSize: getThemeDefaultPageSize(20), errorMessage: '加载失败' }
+  { pageSize: getThemeDefaultPageSize(), errorMessage: '加载失败' }
 )
 const { current: page, pageSize, total } = toRefs(pagination)
 

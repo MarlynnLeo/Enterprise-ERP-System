@@ -357,7 +357,7 @@ const router = useRouter();
 
 // 分页相关
 const total = ref(0);
-const pageSize = ref(getThemeDefaultPageSize(20));
+const pageSize = ref(getThemeDefaultPageSize());
 const currentPage = ref(1);
 
 // 表单相关

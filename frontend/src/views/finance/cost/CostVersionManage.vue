@@ -241,6 +241,7 @@
         v-if="selectedCostSummary.generated && selectedCostSummary.missingMaterials.length"
         :data="selectedCostSummary.missingMaterials"
         border
+        class="journal-table w-full"
         max-height="320"
       >
         <el-table-column prop="code" label="物料编码" min-width="160" />
@@ -324,7 +325,7 @@ const filterStatus = ref('')
 const versionList = ref([])
 const pagination = reactive({
   page: 1,
-  pageSize: getThemeDefaultPageSize(20),
+  pageSize: getThemeDefaultPageSize(),
   total: 0
 })
 

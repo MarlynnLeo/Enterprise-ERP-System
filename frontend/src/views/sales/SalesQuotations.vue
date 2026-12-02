@@ -471,7 +471,7 @@ const {
   setCurrentItem: setCurrentViewQuotation
 } = useListDetailNavigation(quotations)
 const currentPage = ref(1)
-const pageSize = ref(getThemeDefaultPageSize(20))
+const pageSize = ref(getThemeDefaultPageSize())
 const total = ref(0)
 const searchQuery = ref('')
 const statusFilter = ref('')

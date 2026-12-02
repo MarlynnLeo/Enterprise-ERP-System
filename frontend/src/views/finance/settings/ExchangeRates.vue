@@ -158,7 +158,15 @@
       </div>
 
       <div class="pagination-container">
-        <el-pagination v-model:current-page="page" :page-size="50" :total="total" layout="total, prev, pager, next" @current-change="fetchList" />
+        <el-pagination
+          v-model:current-page="page"
+          v-model:page-size="pageSize"
+          :page-sizes="PAGE_SIZE_OPTIONS"
+          :total="total"
+          layout="total, sizes, prev, pager, next, jumper"
+          @size-change="handleSizeChange"
+          @current-change="fetchList"
+        />
       </div>
     </el-card>
 
@@ -194,6 +202,8 @@ import TableInteractionHelp from '@/components/common/TableInteractionHelp.vue'
 import BatchActionBar from '@/components/common/BatchActionBar.vue'
 import { useFinanceBatchSelection } from '@/views/finance/composables/useFinanceBatchSelection'
 import { createFinanceBatchActions } from '@/views/finance/composables/financeBatchActions'
+import { PAGE_SIZE_OPTIONS } from '@/config/pagination'
+import { getThemeDefaultPageSize } from '@/utils/themePageSize'
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import { ref, computed, onMounted } from 'vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
@@ -208,6 +218,7 @@ const saving = ref(false)
 const deletingId = ref(null)
 let listVersion = 0
 const page = ref(1)
+const pageSize = ref(getThemeDefaultPageSize())
 const total = ref(0)
 const tableData = ref([])
 const globalStats = ref(null)
@@ -253,11 +264,17 @@ function handleRowClick(row) {
   selectedRate.value = row || null
 }
 
+const handleSizeChange = (size) => {
+  pageSize.value = size
+  page.value = 1
+  void fetchList()
+}
+
 const fetchList = async () => {
   const version = ++listVersion
   loading.value = true
   try {
-    const res = await exchangeRateApi.getList({ page: page.value, pageSize: 50 })
+    const res = await exchangeRateApi.getList({ page: page.value, pageSize: pageSize.value })
     if (version !== listVersion) return
     const d = res.data || res
     tableData.value = d.list || []

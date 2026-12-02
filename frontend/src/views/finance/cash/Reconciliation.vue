@@ -94,7 +94,7 @@
           </span>
         </el-descriptions-item>
       </el-descriptions>
-      <el-table :data="balanceSheet.outstandingItems || []" border size="small" max-height="280">
+      <el-table :data="balanceSheet.outstandingItems || []" border size="small" max-height="280" class="journal-table w-full">
         <el-table-column type="selection" width="45" fixed="left" />
         <template #empty>
           <EmptyState description="无未对账流水" :image-size="48" />

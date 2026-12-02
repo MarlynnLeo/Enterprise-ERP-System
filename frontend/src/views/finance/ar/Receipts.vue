@@ -644,7 +644,7 @@ const settlementRecoveryVisible = ref(false);
 const { retryNotice: settlementRetryNotice } = settlementRequest;
 
 const total = ref(0);
-const pageSize = ref(getThemeDefaultPageSize(10));
+const pageSize = ref(getThemeDefaultPageSize());
 const currentPage = ref(1);
 
 const dialogVisible = ref(false);

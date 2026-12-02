@@ -381,7 +381,7 @@ const communicationList = ref([])
 const total = ref(0)
 const pagination = reactive({
   page: 1,
-  pageSize: getThemeDefaultPageSize(10)
+  pageSize: getThemeDefaultPageSize()
 })
 
 const filterForm = reactive({

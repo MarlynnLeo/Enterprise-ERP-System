@@ -211,7 +211,7 @@
             />
             <el-button type="primary" @click="loadCostReport">查询报表</el-button>
           </div>
-          <el-table :data="costReport" border stripe v-loading="reportLoading" show-summary class="w-full">
+          <el-table :data="costReport" border stripe v-loading="reportLoading" show-summary class="journal-table w-full">
             <el-table-column type="selection" width="45" fixed="left" />
             <el-table-column prop="code" label="成本中心编码" width="220" />
             <el-table-column prop="name" label="成本中心名称" width="220" />

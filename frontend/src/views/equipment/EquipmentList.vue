@@ -499,7 +499,7 @@ const mutationBusy = ref(false)
 const tableData = ref([])
 const total = ref(0)
 const currentPage = ref(1)
-const pageSize = ref(getThemeDefaultPageSize(10))
+const pageSize = ref(getThemeDefaultPageSize())
 
 // 统计数据
 const stats = reactive({

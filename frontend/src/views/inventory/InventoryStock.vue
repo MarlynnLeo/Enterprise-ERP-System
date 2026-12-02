@@ -595,8 +595,8 @@ const salesLoading = ref(false)
 const stockDetailBusy = computed(() => detailLoading.value || purchaseLoading.value ||
   salesLoading.value || loading.value || batchLoading.value)
 // F5: 采购/销售历史分页
-const purchasePagination = reactive({ currentPage: 1, pageSize: getThemeDefaultPageSize(10), total: 0 })
-const salesPagination = reactive({ currentPage: 1, pageSize: getThemeDefaultPageSize(10), total: 0 })
+const purchasePagination = reactive({ currentPage: 1, pageSize: getThemeDefaultPageSize(), total: 0 })
+const salesPagination = reactive({ currentPage: 1, pageSize: getThemeDefaultPageSize(), total: 0 })
 // F6: 批次过滤
 const currentBatchFilter = ref('')
 // F7: 流水显示数量限制
@@ -650,7 +650,7 @@ const getDocumentType = (transactionType, documentNo) => {
 // 添加响应式分页对象
 const pagination = reactive({
   currentPage: 1,
-  pageSize: getThemeDefaultPageSize(10),
+  pageSize: getThemeDefaultPageSize(),
   total: 0
 })
 useAiBusinessHandoff((query, reload) => {

@@ -254,7 +254,7 @@ const searchForm = reactive({
 })
 
 const currentPage = ref(1)
-const pageSize = ref(getThemeDefaultPageSize(20))
+const pageSize = ref(getThemeDefaultPageSize())
 
 // 过滤后的科目列表
 const filteredAccountList = computed(() => {

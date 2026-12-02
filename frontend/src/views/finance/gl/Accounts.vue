@@ -354,7 +354,7 @@ const togglingId = ref(null);
 let accountLoadVersion = 0;
 
 // 分页相关
-const pageSize = ref(getThemeDefaultPageSize(10));
+const pageSize = ref(getThemeDefaultPageSize());
 const currentPage = ref(1);
 
 // 表单相关

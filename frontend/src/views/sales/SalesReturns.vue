@@ -457,7 +457,7 @@ const {
   setCurrentItem: setCurrentViewReturn
 } = useListDetailNavigation(returnRecords)
 const currentPage = ref(1)
-const pageSize = ref(getThemeDefaultPageSize(20))
+const pageSize = ref(getThemeDefaultPageSize())
 const total = ref(0)
 const searchQuery = ref('')
 const statusFilter = ref('')

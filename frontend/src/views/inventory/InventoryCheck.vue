@@ -498,7 +498,7 @@ const searchForm = reactive({
 // 分页配置
 const pagination = reactive({
   currentPage: 1,
-  pageSize: getThemeDefaultPageSize(10),
+  pageSize: getThemeDefaultPageSize(),
   total: 0
 });
 // 其他状态变量

@@ -831,7 +831,7 @@ const openVoucherDetail = (row) => {
 };
 const total = ref(0);
 const currentPage = ref(1);
-const pageSize = ref(getThemeDefaultPageSize(20));
+const pageSize = ref(getThemeDefaultPageSize());
 const showAdvancedSearch = ref(false);
 const categoryTree = ref([]);
 const bankAccounts = ref([]);

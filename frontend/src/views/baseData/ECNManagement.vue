@@ -362,7 +362,7 @@ const keyword = ref('')
 const filterStatus = ref('')
 const { loading, data: tableData, pagination, fetchData: fetchPage, handleSizeChange } = usePaginatedFetching(
   query => ecnApi.getList({ ...query, keyword: keyword.value, status: filterStatus.value }),
-  { pageSize: getThemeDefaultPageSize(20), errorMessage: '加载失败' }
+  { pageSize: getThemeDefaultPageSize(), errorMessage: '加载失败' }
 )
 const { current: page, pageSize, total } = toRefs(pagination)
 const formVis = ref(false)
