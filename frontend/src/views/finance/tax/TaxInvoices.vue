@@ -286,7 +286,7 @@
                   {{ getDocTypeLabel(row.relatedDocumentType) }}: {{ row.linkedDocumentNumber }}
                 </el-tag>
               </template>
-              <span v-else-if="row.relatedDocumentType" class="text-muted-sm">{{ row.relatedDocumentType }}</span>
+              <span v-else-if="row.relatedDocumentType" class="text-muted-sm">{{ getDocTypeLabel(row.relatedDocumentType) }}</span>
               <span v-else class="text-disabled text-sm">未关联</span>
             </template>
           </el-table-column>
@@ -335,7 +335,7 @@
         </el-descriptions-item>
         <el-descriptions-item label="发票状态">
           <el-tag :type="getStatusType(currentInvoice.status)">
-            {{ currentInvoice.status }}
+            {{ getTaxInvoiceStatusText(currentInvoice.status) }}
           </el-tag>
         </el-descriptions-item>
         <el-descriptions-item label="发票号码">{{ currentInvoice.invoiceNumber }}</el-descriptions-item>
@@ -364,12 +364,17 @@
           <span v-if="currentInvoice.linkedDocumentAmount !== null && currentInvoice.linkedDocumentAmount !== undefined" class="text-primary ml-sm">
             {{ formatMoney(currentInvoice.linkedDocumentAmount) }}
           </span>
-          <el-tag v-if="currentInvoice.linkedDocumentStatus" size="small" class="ml-sm">
-            {{ currentInvoice.linkedDocumentStatus }}
+          <el-tag
+            v-if="currentInvoice.linkedDocumentStatus"
+            :type="getLinkedDocStatusColor(currentInvoice.relatedDocumentType, currentInvoice.linkedDocumentStatus)"
+            size="small"
+            class="ml-sm"
+          >
+            {{ getLinkedDocStatusText(currentInvoice.relatedDocumentType, currentInvoice.linkedDocumentStatus) }}
           </el-tag>
         </el-descriptions-item>
         <el-descriptions-item label="关联单据" :span="2" v-else-if="currentInvoice.relatedDocumentType">
-          {{ currentInvoice.relatedDocumentType }} - {{ currentInvoice.relatedDocumentId }}
+          {{ getDocTypeLabel(currentInvoice.relatedDocumentType) }} - {{ currentInvoice.relatedDocumentId }}
         </el-descriptions-item>
         <el-descriptions-item label="会计分录ID" v-if="currentInvoice.glEntryId">{{ currentInvoice.glEntryId }}</el-descriptions-item>
         <el-descriptions-item label="备注" :span="2" v-if="currentInvoice.remark">{{ currentInvoice.remark }}</el-descriptions-item>
@@ -574,7 +579,9 @@
             </el-table-column>
             <el-table-column prop="status" label="状态" width="90">
               <template #default="{ row }">
-                <el-tag size="small">{{ row.status }}</el-tag>
+                <el-tag :type="getLinkedDocStatusColor(linkForm.documentType, row.status)" size="small">
+                  {{ getLinkedDocStatusText(linkForm.documentType, row.status) }}
+                </el-tag>
               </template>
             </el-table-column>
           </el-table>
@@ -637,6 +644,20 @@ import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index';
 import { getApiErrorMessage } from '@/utils/errorHandler'
 import { formatAmount, formatLocalDate } from '@/utils/format'
+import {
+  getTaxInvoiceStatusText,
+  getTaxInvoiceStatusColor,
+  getFinanceInvoiceStatusText,
+  getFinanceInvoiceStatusColor,
+  getPurchaseReceiptStatusText,
+  getPurchaseReceiptStatusColor,
+  getInboundOutboundStatusText,
+  getInboundOutboundStatusColor,
+  getSalesReturnStatusText,
+  getSalesReturnStatusColor,
+  getPurchaseReturnStatusText,
+  getPurchaseReturnStatusColor
+} from '@/constants/systemConstants'
 import { Plus, View, Check, Discount, Delete, Clock, Link, CircleClose as Unlink, EditPen, Refresh } from '@element-plus/icons-vue';
 import { financeApi } from '@/api/finance';
 import { useAuthStore } from '@/stores/auth';
@@ -840,14 +861,44 @@ const formatTaxRate = (value) => {
 };
 
 // 获取状态类型
-const getStatusType = (status) => {
-  const typeMap = {
-    '未认证': 'info',
-    '已认证': 'success',
-    '已抵扣': 'warning',
-    '已作废': 'danger'
-  };
-  return typeMap[status] || 'info';
+const getStatusType = (status) => getTaxInvoiceStatusColor(status);
+
+// 按关联单据所属业务域解析单据状态文本与颜色
+const getLinkedDocStatusText = (docType, status) => {
+  if (!status) return '-';
+  if (docType === 'ap_invoice') return getFinanceInvoiceStatusText(status, 'ap');
+  if (docType === 'ar_invoice') return getFinanceInvoiceStatusText(status, 'ar');
+  if (docType === 'purchase_receipt' || docType === '采购入库单' || docType === '采购收货单') {
+    return getPurchaseReceiptStatusText(status);
+  }
+  if (docType === 'sales_outbound' || docType === '销售出库单') {
+    return getInboundOutboundStatusText(status);
+  }
+  if (docType === 'sales_return' || docType === '销售退货单') {
+    return getSalesReturnStatusText(status);
+  }
+  if (docType === 'purchase_return' || docType === '采购退货单') {
+    return getPurchaseReturnStatusText(status);
+  }
+  return getFinanceInvoiceStatusText(status, 'ap');
+};
+
+const getLinkedDocStatusColor = (docType, status) => {
+  if (!status) return 'info';
+  if (docType === 'ap_invoice' || docType === 'ar_invoice') return getFinanceInvoiceStatusColor(status);
+  if (docType === 'purchase_receipt' || docType === '采购入库单' || docType === '采购收货单') {
+    return getPurchaseReceiptStatusColor(status);
+  }
+  if (docType === 'sales_outbound' || docType === '销售出库单') {
+    return getInboundOutboundStatusColor(status);
+  }
+  if (docType === 'sales_return' || docType === '销售退货单') {
+    return getSalesReturnStatusColor(status);
+  }
+  if (docType === 'purchase_return' || docType === '采购退货单') {
+    return getPurchaseReturnStatusColor(status);
+  }
+  return getFinanceInvoiceStatusColor(status);
 };
 
 // 获取关联单据类型标签

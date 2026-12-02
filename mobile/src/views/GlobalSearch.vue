@@ -106,8 +106,8 @@
                     <span>{{ getTypeLabel(item.type) }}</span>
                   </div>
                   <div class="item-status" v-if="item.status">
-                    <div class="status-badge" :class="getStatusClass(item.status)">
-                      {{ getStatusLabel(item.status) }}
+                    <div class="status-badge" :class="getStatusClass(item.status, item.type)">
+                      {{ getStatusLabel(item.status, item.type) }}
                     </div>
                   </div>
                 </div>
@@ -204,6 +204,16 @@ import { navigateMobileDeepLink } from '@/utils/deepLink';
 import { extractApiPaginated } from '@/utils/apiHelper';
 import { usePageRequestScope } from '@/composables/usePageRequestScope';
 import { usePermission } from '@/composables/usePermission';
+import {
+  getSalesStatusText,
+  getSalesStatusColor,
+  getPurchaseStatusText,
+  getPurchaseStatusColor,
+  getProductionStatusText,
+  getProductionStatusColor,
+  getCommonStatusText,
+  getCommonStatusColor
+} from '@/constants/systemConstants';
 
 const router = useRouter();
 const { authStore, canAccess } = usePermission();
@@ -313,34 +323,41 @@ const getTypeLabel = (type) => {
   return labelMap[type] || type;
 };
 
-// 获取状态样式
-const getStatusClass = (status) => {
-  const classMap = {
-    'active': 'active',
-    'inactive': 'inactive',
-    'pending': 'pending',
-    'draft': 'pending',
-    'approved': 'completed',
-    'history': 'inactive',
-    'completed': 'completed',
-    'cancelled': 'cancelled'
-  };
-  return classMap[status] || 'default';
+// 按实体所属业务域映射状态样式与标签文本
+const BOM_STATUS_LABELS = Object.freeze({
+  draft: '草稿',
+  approved: '已审核',
+  history: '历史版本',
+  disabled: '已停用'
+});
+
+const COLOR_TO_BADGE_CLASS = Object.freeze({
+  success: 'completed',
+  primary: 'completed',
+  warning: 'pending',
+  danger: 'cancelled',
+  info: 'inactive'
+});
+
+const getStatusClass = (status, type) => {
+  if (status === 'active') return 'active';
+  if (status === 'inactive' || status === 'history') return 'inactive';
+  if (status === 'cancelled' || status === 'rejected') return 'cancelled';
+  let color = 'info';
+  if (type === 'order' || type === 'sales_order') color = getSalesStatusColor(status);
+  else if (type === 'purchase_order') color = getPurchaseStatusColor(status);
+  else if (type === 'task') color = getProductionStatusColor(status);
+  else color = getCommonStatusColor(status);
+  return COLOR_TO_BADGE_CLASS[color] || 'default';
 };
 
-// 获取状态标签
-const getStatusLabel = (status) => {
-  const labelMap = {
-    'active': '启用',
-    'inactive': '停用',
-    'pending': '待处理',
-    'draft': '草稿',
-    'approved': '已审核',
-    'history': '历史版本',
-    'completed': '已完成',
-    'cancelled': '已取消'
-  };
-  return labelMap[status] || status;
+const getStatusLabel = (status, type) => {
+  if (!status) return '';
+  if (type === 'order' || type === 'sales_order') return getSalesStatusText(status);
+  if (type === 'purchase_order') return getPurchaseStatusText(status);
+  if (type === 'task') return getProductionStatusText(status);
+  if (type === 'bom') return BOM_STATUS_LABELS[status] || getCommonStatusText(status);
+  return getCommonStatusText(status);
 };
 
 // 转义正则特殊字符

@@ -125,7 +125,14 @@
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="status" label="单据状态" width="100" />
+        <el-table-column prop="status" label="单据状态" width="100">
+          <template #default="{ row }">
+            <el-tag v-if="row.status" :type="getFinanceInvoiceStatusColor(row.status)" size="small">
+              {{ getFinanceInvoiceStatusText(row.status, isAR ? 'ar' : 'ap') }}
+            </el-tag>
+            <span v-else class="text-muted">—</span>
+          </template>
+        </el-table-column>
         <el-table-column label="关联凭证" min-width="120" align="center">
           <template #default="{ row }">
             <el-link
@@ -165,6 +172,7 @@ import { computed, reactive, ref, watch, onMounted, onActivated } from 'vue'
 import { Refresh } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { formatCurrency } from '@/utils/format'
+import { getFinanceInvoiceStatusText, getFinanceInvoiceStatusColor } from '@/constants/systemConstants'
 import { formatSettlementAmount } from './settlementCurrency'
 import { financeApi } from '@/api/finance'
 import VoucherDetailModal from '../gl/entries/VoucherDetailModal.vue'

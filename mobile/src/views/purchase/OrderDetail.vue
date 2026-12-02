@@ -394,19 +394,8 @@
 
   import { getPurchaseStatusText } from '@/constants/systemConstants'
 
-  // 获取订单状态文本
-  const getOrderStatusText = (status) => {
-    const map = {
-      draft: '草稿',
-      pending: '待审批',
-      confirmed: '已批准',
-      approved: '已批准',
-      partial_received: '部分到货',
-      completed: '已完成',
-      cancelled: '已取消'
-    }
-    return map[status] || getPurchaseStatusText(status) || status
-  }
+  // 获取订单状态文本（统一消费领域状态字典）
+  const getOrderStatusText = (status) => getPurchaseStatusText(status) || '-'
 
   // 计算收货进度百分比
   const getReceivePercent = (order) => {

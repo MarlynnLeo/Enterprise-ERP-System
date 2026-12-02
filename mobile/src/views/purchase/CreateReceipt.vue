@@ -278,6 +278,7 @@
   import { getBusinessDate } from '@/utils/format'
   import { getApiErrorMessage } from '@/utils/errorHandler'
   import { createIdempotencyKey } from '@/utils/idempotency'
+  import { getPurchaseStatusText, getPurchaseStatusColor } from '@/constants/systemConstants'
   import {
     canViewPurchaseCosts,
     formatMaskedPrice,
@@ -518,27 +519,11 @@
     return true
   }
 
-  // 获取订单状态类型
-  const getOrderStatusType = (status) => {
-    const statusMap = {
-      approved: 'primary',
-      confirmed: 'primary',
-      partial_received: 'warning',
-      completed: 'success'
-    }
-    return statusMap[status] || 'default'
-  }
+  // 获取订单状态类型（统一消费领域状态字典）
+  const getOrderStatusType = (status) => getPurchaseStatusColor(status) || 'default'
 
-  // 获取订单状态文本
-  const getOrderStatusText = (status) => {
-    const statusMap = {
-      approved: '已审批',
-      confirmed: '已确认',
-      partial_received: '部分收货',
-      completed: '已完成'
-    }
-    return statusMap[status] || status
-  }
+  // 获取订单状态文本（统一消费领域状态字典）
+  const getOrderStatusText = (status) => getPurchaseStatusText(status) || '-'
 
   // 格式化日期
   const formatDate = (date) => {

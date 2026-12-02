@@ -162,6 +162,7 @@ export const TRANSFER_STATUS = {
   approved: '已审核',
   in_transit: '运输中',
   completed: '已完成',
+  reversed: '已冲销',
   cancelled: '已取消',
   rejected: '已拒绝'
 }
@@ -175,6 +176,7 @@ export const TRANSFER_STATUS_COLORS = {
   in_progress: 'warning',
   in_transit: 'warning',
   completed: 'success',
+  reversed: 'info',
   cancelled: 'danger',
   rejected: 'danger'
 }
@@ -218,6 +220,10 @@ export const PURCHASE_STATUS = {
   submitted: '待审批',
   approved: '已批准',
   confirmed: '已确认',
+  received: '已收货',
+  inspecting: '检验中',
+  inspected: '检验完成',
+  warehousing: '入库中',
   processing: '处理中',
   partial_received: '部分收货',
   completed: '已完成',
@@ -232,6 +238,10 @@ export const PURCHASE_STATUS_COLORS = {
   submitted: 'warning',
   approved: 'success',
   confirmed: 'primary',
+  received: 'primary',
+  inspecting: 'warning',
+  inspected: 'primary',
+  warehousing: 'primary',
   processing: 'warning',
   partial_received: 'warning',
   completed: 'success',
@@ -295,17 +305,21 @@ export const SALES_QUOTATION_STATUS = {
   draft: '草稿',
   sent: '已发送',
   accepted: '已接受',
+  converted: '已转订单',
   rejected: '已拒绝',
-  expired: '已过期'
+  expired: '已过期',
+  cancelled: '已取消'
 }
 
 // 销售报价单状态颜色映射
 export const SALES_QUOTATION_STATUS_COLORS = {
-  draft: 'info', // 草稿 - 灰色
-  sent: 'warning', // 已发送 - 橙色
-  accepted: 'success', // 已接受 - 绿色
-  rejected: 'danger', // 已拒绝 - 红色
-  expired: 'info' // 已过期 - 灰色
+  draft: 'info',
+  sent: 'warning',
+  accepted: 'success',
+  converted: 'success',
+  rejected: 'danger',
+  expired: 'info',
+  cancelled: 'info'
 }
 
 // ==================== 质量检验状态映射 ====================
@@ -317,6 +331,8 @@ export const QUALITY_STATUS = {
   rework: '返工',
   review: '复检',
   partial: '部分合格',
+  conditional: '让步接收',
+  completed: '已完成',
   cancelled: '已取消'
 }
 
@@ -329,6 +345,8 @@ export const QUALITY_STATUS_COLORS = {
   rework: 'warning',
   review: 'warning',
   partial: 'warning',
+  conditional: 'warning',
+  completed: 'success',
   cancelled: 'info'
 }
 
@@ -351,11 +369,13 @@ export const PRODUCTION_STATUS = {
   draft: '未开始',
   planned: '已计划',
   ready: '准备就绪',
-  pending: '待处理',
+  pending: '未开始',
+  allocated: '分配中',
 
   // 准备阶段
   preparing: '配料中',
   material_issuing: '发料中',
+  material_partial_issued: '部分发料',
   material_issued: '已发料',
   materials_issued: '已发料',
 
@@ -369,7 +389,7 @@ export const PRODUCTION_STATUS = {
   paused: '暂停',
 
   // 完成阶段
-  inspection: '检验中',
+  inspection: '待检验',
   warehousing: '入库中',
   completed: '已完成',
   done: '已完成',
@@ -387,10 +407,12 @@ export const PRODUCTION_STATUS_COLORS = {
   planned: 'info',
   ready: 'warning',
   pending: 'warning',
+  allocated: 'info',
 
   // 准备阶段
   preparing: 'warning',
   material_issuing: 'warning',
+  material_partial_issued: 'primary',
   material_issued: 'success',
   materials_issued: 'success',
 
@@ -417,19 +439,21 @@ export const PRODUCTION_STATUS_COLORS = {
 
 // ==================== 设备状态映射 ====================
 export const EQUIPMENT_STATUS = {
-  running: '运行中',
-  idle: '空闲',
+  normal: '正常',
+  idle: '闲置',
   maintenance: '维护中',
-  fault: '故障',
+  repair: '故障维修',
+  scrapped: '已报废',
   offline: '离线'
 }
 
 // 设备状态颜色映射
 export const EQUIPMENT_STATUS_COLORS = {
-  running: 'success',
-  idle: 'warning',
-  maintenance: 'primary',
-  fault: 'danger',
+  normal: 'success',
+  idle: 'info',
+  maintenance: 'warning',
+  repair: 'danger',
+  scrapped: 'info',
   offline: 'info'
 }
 
@@ -461,6 +485,8 @@ export const INVENTORY_STATUS_COLORS = {
 export const INBOUND_OUTBOUND_STATUS = {
   draft: '草稿',
   confirmed: '已确认',
+  processing: '处理中',
+  partial_completed: '部分完成',
   completed: '已完成',
   reversed: '已冲销',
   cancelled: '已取消'
@@ -470,6 +496,8 @@ export const INBOUND_OUTBOUND_STATUS = {
 export const INBOUND_OUTBOUND_STATUS_COLORS = {
   draft: 'info',
   confirmed: 'warning',
+  processing: 'primary',
+  partial_completed: 'warning',
   completed: 'success',
   reversed: 'info',
   cancelled: 'danger'
@@ -513,103 +541,125 @@ export const COMMON_STATUS_COLORS = {
 
 // ==================== 工具函数 ====================
 
-/**
- * 获取库存事务类型的中文名称
- * @param {string} type - 事务类型
- * @returns {string} 中文名称
- */
-export const getInventoryTransactionTypeText = (type) => {
+// ==================== 统一字典读取辅助 ====================
+const resolveDictText = (groupCode, code, fallbackMap) => {
+  if (code === null || code === undefined || code === '') return ''
   try {
-    const item = useDictionaryStore().getItem('inventory_transaction', type)
+    const item = useDictionaryStore().getItem(groupCode, code)
     if (item?.name) return item.name
   } catch {}
-  return INVENTORY_TRANSACTION_TYPES[type] || type
+  return fallbackMap?.[code] || code
 }
+
+const resolveDictColor = (groupCode, code, fallbackColorMap) => {
+  if (!code) return 'info'
+  try {
+    const item = useDictionaryStore().getItem(groupCode, code)
+    const tagType = item?.tagType || item?.tag_type
+    if (tagType) return tagType
+  } catch {}
+  return fallbackColorMap?.[code] || 'info'
+}
+
+/**
+ * 获取库存事务类型的中文名称
+ */
+export const getInventoryTransactionTypeText = (type) =>
+  resolveDictText('inventory_transaction', type, INVENTORY_TRANSACTION_TYPES)
 
 /**
  * 获取库存事务类型的颜色
- * @param {string} type - 事务类型
- * @returns {string} 颜色类型
  */
-export const getInventoryTransactionTypeColor = (type) => {
-  try {
-    const item = useDictionaryStore().getItem('inventory_transaction', type)
-    if (item?.tag_type) return item.tag_type
-  } catch {}
-  return INVENTORY_TRANSACTION_COLORS[type] || 'info'
-}
+export const getInventoryTransactionTypeColor = (type) =>
+  resolveDictColor('inventory_transaction', type, INVENTORY_TRANSACTION_COLORS)
 
 /**
  * 获取调拨单状态的中文名称
- * @param {string} status - 状态
- * @returns {string} 中文名称
  */
-export const getTransferStatusText = (status) => {
-  return TRANSFER_STATUS[status] || status
-}
+export const getTransferStatusText = (status) =>
+  resolveDictText('transfer_status', status, TRANSFER_STATUS)
 
 /**
  * 获取调拨单状态的颜色
- * @param {string} status - 状态
- * @returns {string} 颜色类型
  */
-export const getTransferStatusColor = (status) => {
-  return TRANSFER_STATUS_COLORS[status] || 'info'
-}
+export const getTransferStatusColor = (status) =>
+  resolveDictColor('transfer_status', status, TRANSFER_STATUS_COLORS)
 
 /**
  * 获取订单状态的中文名称
- * @param {string} status - 状态
- * @returns {string} 中文名称
  */
-export const getOrderStatusText = (status) => {
-  return ORDER_STATUS[status] || status
-}
+export const getOrderStatusText = (status) =>
+  resolveDictText('order_status', status, ORDER_STATUS)
 
 /**
  * 获取订单状态的颜色
- * @param {string} status - 状态
- * @returns {string} 颜色类型
  */
-export const getOrderStatusColor = (status) => {
-  return ORDER_STATUS_COLORS[status] || 'info'
-}
+export const getOrderStatusColor = (status) =>
+  resolveDictColor('order_status', status, ORDER_STATUS_COLORS)
 
 /**
  * 获取销售状态的中文名称
- * @param {string} status - 状态
- * @returns {string} 中文名称
  */
-export const getSalesStatusText = (status) => {
-  return SALES_STATUS[status] || status
-}
+export const getSalesStatusText = (status) =>
+  resolveDictText('sales_status', status, SALES_STATUS)
 
 /**
  * 获取销售状态的颜色
- * @param {string} status - 状态
- * @returns {string} 颜色类型
  */
-export const getSalesStatusColor = (status) => {
-  return SALES_STATUS_COLORS[status] || 'info'
-}
+export const getSalesStatusColor = (status) =>
+  resolveDictColor('sales_status', status, SALES_STATUS_COLORS)
 
 /**
  * 获取采购状态的中文名称
- * @param {string} status - 状态
- * @returns {string} 中文名称
  */
-export const getPurchaseStatusText = (status) => {
-  return PURCHASE_STATUS[status] || status
-}
+export const getPurchaseStatusText = (status) =>
+  resolveDictText('purchase_status', status, PURCHASE_STATUS)
 
 /**
  * 获取采购状态的颜色
- * @param {string} status - 状态
- * @returns {string} 颜色类型
  */
-export const getPurchaseStatusColor = (status) => {
-  return PURCHASE_STATUS_COLORS[status] || 'info'
-}
+export const getPurchaseStatusColor = (status) =>
+  resolveDictColor('purchase_status', status, PURCHASE_STATUS_COLORS)
+
+/**
+ * 获取生产状态的中文名称与颜色
+ */
+export const getProductionStatusText = (status) =>
+  resolveDictText('production_status', status, PRODUCTION_STATUS)
+export const getProductionStatusColor = (status) =>
+  resolveDictColor('production_status', status, PRODUCTION_STATUS_COLORS)
+
+/**
+ * 获取出入库状态的中文名称与颜色
+ */
+export const getInboundOutboundStatusText = (status) =>
+  resolveDictText('inbound_outbound_status', status, INBOUND_OUTBOUND_STATUS)
+export const getInboundOutboundStatusColor = (status) =>
+  resolveDictColor('inbound_outbound_status', status, INBOUND_OUTBOUND_STATUS_COLORS)
+
+/**
+ * 获取设备状态的中文名称与颜色
+ */
+export const getEquipmentStatusText = (status) =>
+  resolveDictText('equipment_status', status, EQUIPMENT_STATUS)
+export const getEquipmentStatusColor = (status) =>
+  resolveDictColor('equipment_status', status, EQUIPMENT_STATUS_COLORS)
+
+/**
+ * 获取质量检验状态的中文名称与颜色
+ */
+export const getQualityStatusText = (status) =>
+  resolveDictText('quality_status', status, QUALITY_STATUS)
+export const getQualityStatusColor = (status) =>
+  resolveDictColor('quality_status', status, QUALITY_STATUS_COLORS)
+
+/**
+ * 获取通用状态的中文名称与颜色
+ */
+export const getCommonStatusText = (status) =>
+  resolveDictText('common_status', status, COMMON_STATUS)
+export const getCommonStatusColor = (status) =>
+  resolveDictColor('common_status', status, COMMON_STATUS_COLORS)
 
 // ==================== 审批状态映射 ====================
 export const APPROVAL_STATUS = {
@@ -629,23 +679,11 @@ export const APPROVAL_STATUS_COLORS = {
   cancelled: 'info'
 }
 
-/**
- * 获取审批状态的中文名称
- * @param {string} status - 状态
- * @returns {string} 中文名称
- */
-export const getApprovalStatusText = (status) => {
-  return APPROVAL_STATUS[status] || status
-}
+export const getApprovalStatusText = (status) =>
+  resolveDictText('approval_status', status, APPROVAL_STATUS)
 
-/**
- * 获取审批状态的颜色
- * @param {string} status - 状态
- * @returns {string} 颜色类型
- */
-export const getApprovalStatusColor = (status) => {
-  return APPROVAL_STATUS_COLORS[status] || 'info'
-}
+export const getApprovalStatusColor = (status) =>
+  resolveDictColor('approval_status', status, APPROVAL_STATUS_COLORS)
 
 // ==================== 系统状态映射 ====================
 export const SYSTEM_STATUS = {
@@ -705,23 +743,11 @@ export const USER_STATUS_COLORS = {
   offline: 'info'
 }
 
-/**
- * 获取用户状态的中文名称
- * @param {string} status - 状态
- * @returns {string} 中文名称
- */
-export const getUserStatusText = (status) => {
-  return USER_STATUS[status] || status
-}
+export const getUserStatusText = (status) =>
+  resolveDictText('user_status', status, USER_STATUS)
 
-/**
- * 获取用户状态的颜色
- * @param {string} status - 状态
- * @returns {string} 颜色类型
- */
-export const getUserStatusColor = (status) => {
-  return USER_STATUS_COLORS[status] || 'info'
-}
+export const getUserStatusColor = (status) =>
+  resolveDictColor('user_status', status, USER_STATUS_COLORS)
 
 // ==================== 移动端通用扫码业务权限清单 ====================
 export const SCAN_PERMISSIONS = Object.freeze([
@@ -786,6 +812,16 @@ export default {
   getSalesStatusColor,
   getPurchaseStatusText,
   getPurchaseStatusColor,
+  getProductionStatusText,
+  getProductionStatusColor,
+  getInboundOutboundStatusText,
+  getInboundOutboundStatusColor,
+  getEquipmentStatusText,
+  getEquipmentStatusColor,
+  getQualityStatusText,
+  getQualityStatusColor,
+  getCommonStatusText,
+  getCommonStatusColor,
   getApprovalStatusText,
   getApprovalStatusColor,
   getSystemStatusText,

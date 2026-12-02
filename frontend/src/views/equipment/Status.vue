@@ -9,7 +9,9 @@
 </template>
 
 <script setup>
+import { computed } from 'vue'
 import EquipmentRecordPage from './components/EquipmentRecordPage.vue'
+import { EQUIPMENT_STATUS, toStatusOptions } from '@/constants/systemConstants'
 
 const columns = [
   { prop: 'code', label: '设备编号', minWidth: 130 },
@@ -22,21 +24,6 @@ const columns = [
   { prop: 'nextInspectionDate', label: '下次点检', type: 'date', minWidth: 120 }
 ]
 
-const statusOptions = [
-  { label: '正常', value: 'normal' },
-  { label: '闲置', value: 'idle' },
-  { label: '离线', value: 'offline' },
-  { label: '维护中', value: 'maintenance' },
-  { label: '维修中', value: 'repair' },
-  { label: '已报废', value: 'scrapped' }
-]
-
-const statusLabels = {
-  normal: '正常',
-  idle: '闲置',
-  offline: '离线',
-  maintenance: '维护中',
-  repair: '维修中',
-  scrapped: '已报废'
-}
+const statusOptions = computed(() => toStatusOptions(EQUIPMENT_STATUS))
+const statusLabels = EQUIPMENT_STATUS
 </script>

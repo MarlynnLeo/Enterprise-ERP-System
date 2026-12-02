@@ -1,6 +1,9 @@
 import { defineStore } from 'pinia';
+import { watch } from 'vue';
 // 不能从 '@/api' 汇总入口导入：该入口会把全部业务 API 模块带入首屏依赖图。
 import { systemApi } from '@/api/system';
+
+let inflightDictionaryPromise = null;
 
 export const useDictionaryStore = defineStore('dictionary', {
   state: () => ({
@@ -78,6 +81,7 @@ export const useDictionaryStore = defineStore('dictionary', {
 
     resetForSession() {
       this._generation += 1;
+      inflightDictionaryPromise = null;
       this.types = [];
       this.groups = {};
       this.isLoaded = false;
@@ -85,54 +89,84 @@ export const useDictionaryStore = defineStore('dictionary', {
     },
 
     /**
-     * 初始化/刷新全局业务字典
+     * 初始化/刷新全局业务字典（并发调用共享同一 Promise，确保调用方等待真实加载完成）
      */
     async fetchDictionary(force = false) {
-      // 避免重复请求
-      if (this.isLoading) return;
-      // 如果已经加载过并要求优先使用缓存
       if (this.isLoaded && !force) return;
+      if (this.isLoading && inflightDictionaryPromise && !force) {
+        return inflightDictionaryPromise;
+      }
 
       const generation = this._generation;
       this.isLoading = true;
-      try {
-        // 请求后台数据，需确保引入的是正确的 api
-        const apiToUse = systemApi;
 
-        if (!apiToUse) {
-          console.error('[Dictionary Store] 无法找到 getBusinessTypes API');
-          return;
+      const requestPromise = (async () => {
+        try {
+          const apiToUse = systemApi;
+          if (!apiToUse || typeof apiToUse.getBusinessTypeDictionary !== 'function') {
+            console.error('[Dictionary Store] 无法找到 getBusinessTypeDictionary API');
+            return;
+          }
+
+          const response = await apiToUse.getBusinessTypeDictionary();
+          if (generation !== this._generation) return;
+          if (response?.data) {
+            const allTypes = Array.isArray(response.data) ? response.data : (response.data.list || []);
+            this.types = allTypes;
+
+            const newGroups = {};
+            allTypes.forEach(item => {
+              const groupCode = item.groupCode || item.group_code;
+              if (!groupCode) return;
+              if (!newGroups[groupCode]) {
+                newGroups[groupCode] = [];
+              }
+              newGroups[groupCode].push(item);
+            });
+
+            this.groups = newGroups;
+            this.isLoaded = true;
+          }
+        } catch (error) {
+          console.error('[Dictionary Store] 初始化字典错误:', error);
+        } finally {
+          if (generation === this._generation) {
+            this.isLoading = false;
+          }
+          if (inflightDictionaryPromise === requestPromise) {
+            inflightDictionaryPromise = null;
+          }
         }
+      })();
 
-        const response = await apiToUse.getBusinessTypeDictionary();
-        if (generation !== this._generation) return;
-        if (response.data) {
-          // 处理后端分页包裹或者直接数组的格式
-          const allTypes = Array.isArray(response.data) ? response.data : (response.data.list || []);
-          this.types = allTypes;
-
-          // 根据 group_code 对所有字典进行分组，便于前端快速查找
-          const newGroups = {};
-          allTypes.forEach(item => {
-            const groupCode = item.groupCode;
-            if (!groupCode) return;
-
-            if (!newGroups[groupCode]) {
-              newGroups[groupCode] = [];
-            }
-            newGroups[groupCode].push(item);
-          });
-
-          this.groups = newGroups;
-          this.isLoaded = true;
-        }
-      } catch (error) {
-        console.error('[Dictionary Store] 初始化字典错误:', error);
-      } finally {
-        if (generation === this._generation) {
-          this.isLoading = false;
-        }
-      }
+      inflightDictionaryPromise = requestPromise;
+      return requestPromise;
     }
   }
 });
+
+/**
+ * 监听认证会话状态，登录或会话恢复时自动拉取字典，登出或切换账号时自动重置会话字典
+ */
+export const watchAuthenticatedDictionary = (pinia, authStore) => {
+  const dictionaryStore = useDictionaryStore(pinia);
+  let lastOwner = null;
+
+  return watch(
+    () => [
+      Boolean(authStore.isAuthenticated),
+      authStore.user?.id ?? authStore.user?.username ?? null
+    ],
+    ([authenticated, owner]) => {
+      if (!authenticated) {
+        lastOwner = null;
+        dictionaryStore.resetForSession();
+        return;
+      }
+      const forceReload = lastOwner !== null && owner !== null && lastOwner !== owner;
+      lastOwner = owner;
+      dictionaryStore.fetchDictionary(forceReload).catch(() => {});
+    },
+    { immediate: true }
+  );
+};

@@ -1456,20 +1456,8 @@ const getTaskStatusClass = (status) => {
   return ''
 }
 
-// 任务状态文本（统一使用业务标准的下划线命名）
-const getTaskStatusText = (status) => {
-  const statusMap = {
-    pending: '待开始',
-    preparing: '配料中',
-    material_issued: '已发料',
-    material_partial_issued: '部分发料',
-    in_progress: '生产中',
-    inspection: '待检验',
-    warehousing: '入库中',
-    completed: '已完成'
-  }
-  return statusMap[status] || status
-}
+// 任务状态文本（统一消费领域状态字典）
+const getTaskStatusText = (status) => getProductionStatusText(status)
 
 // 计算倒计时
 const getCountdown = (expectedEndDate, status) => {

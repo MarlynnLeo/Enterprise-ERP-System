@@ -268,6 +268,7 @@ import { formatCurrency } from '@/utils/helpers/formatters';
 import { parseListData, parseResponseData } from '@/utils/responseParser';
 import { useListDetailNavigation } from '@/composables/useListDetailNavigation';
 import { usePageRequestScope } from '@/composables/usePageRequestScope';
+import { getProductionStatusText, getProductionStatusColor } from '@/constants/systemConstants';
 
 const activeTab = ref('detail');
 const loading = ref(false);
@@ -498,29 +499,9 @@ const formatHours = (value) => {
   return num.toFixed(2) + ' 小时';
 };
 
-// 工序状态类型
-const getStatusType = (status) => {
-  const map = {
-    'pending': 'info',
-    'in_progress': 'warning',
-    'completed': 'success',
-    'warehousing': 'success',
-    'paused': 'warning'
-  };
-  return map[status] || 'info';
-};
-
-// 工序状态文本
-const getStatusText = (status) => {
-  const map = {
-    'pending': '待开始',
-    'in_progress': '进行中',
-    'completed': '已完成',
-    'warehousing': '已入库',
-    'paused': '暂停'
-  };
-  return map[status] || status;
-};
+// 生产任务/工序状态类型与文本（统一消费领域状态字典）
+const getStatusType = (status) => getProductionStatusColor(status);
+const getStatusText = (status) => getProductionStatusText(status);
 
 // 初始化
 let activatedOnce = false;

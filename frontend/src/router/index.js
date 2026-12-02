@@ -8,6 +8,7 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { getActivePinia } from 'pinia'
 import { useAuthStore } from '../stores/auth'
+import { useDictionaryStore } from '../stores/dictionary'
 import { useThemeStore } from '../stores/theme'
 import { useUiPreferenceStore } from '../stores/uiPreferences'
 import { ElMessage } from 'element-plus/es/components/message/index'
@@ -220,12 +221,23 @@ router.beforeEach(async (to) => {
     to.path !== '/force-password' && to.meta.requiresAuth && !authStore.permissionsLoaded
   )
 
+  const activePinia = getActivePinia()
+  const ensureDictionaryReady = () => {
+    if (!activePinia) return Promise.resolve()
+    const dictionaryStore = useDictionaryStore(activePinia)
+    if (dictionaryStore.isLoaded || typeof dictionaryStore.fetchDictionary !== 'function') {
+      return Promise.resolve()
+    }
+    return dictionaryStore.fetchDictionary().catch(() => {})
+  }
+
   if (needSessionProbe) {
     const canParallelBootstrap = Boolean(authStore.isAuthenticated && authStore.user && needPermissions)
     if (canParallelBootstrap) {
       const [profileOutcome, permissionsOutcome] = await Promise.allSettled([
         authStore.fetchUserProfile(false, false, true),
-        authStore.fetchUserPermissions()
+        authStore.fetchUserPermissions(),
+        ensureDictionaryReady()
       ])
       if (profileOutcome.status === 'rejected' || !authStore.isAuthenticated) {
         return '/login'
@@ -276,7 +288,6 @@ router.beforeEach(async (to) => {
         themeStore.loadThemeForUser(themeOwner).catch(() => {})
       }, 3000)
     }
-    const activePinia = getActivePinia()
     if (activePinia) {
       const uiPrefStore = useUiPreferenceStore(activePinia)
       const prefOwner = authStore.user?.id ? String(authStore.user.id) : null
@@ -289,23 +300,29 @@ router.beforeEach(async (to) => {
   // ✅ 修复: 不再基于 user.role 跳过权限检查
   // 所有用户都需要加载权限数据,由后端决定是否给予管理员权限
 
-  // 确保权限数据已加载 — 在所有需要认证的路由中预加载（统一入口）
-  // 避免 Layout.vue 和路由守卫两处重复加载，同时消除菜单骨架屏闪烁
-  if (to.path !== '/force-password' && to.meta.requiresAuth && authStore.isAuthenticated && !authStore.permissionsLoaded) {
-    try {
-      await authStore.fetchUserPermissions()
-    } catch (error) {
-      console.error('加载权限数据失败:', error)
-      ElMessage.error('权限数据加载失败，请重新登录')
-      // fail-closed：权限未知时禁止进入受控页，避免半会话越权
-      try {
-        if (typeof authStore.clearClientSession === 'function') {
-          authStore.clearClientSession()
+  // 确保权限与业务状态字典已就绪 — 在所有需要认证的路由中统一预加载
+  // 避免 Cookie 恢复或 F5 刷新时业务页面在字典未就绪状态下渲染英文状态码
+  if (to.path !== '/force-password' && to.meta.requiresAuth && authStore.isAuthenticated) {
+    if (!authStore.permissionsLoaded) {
+      const [permissionsOutcome] = await Promise.allSettled([
+        authStore.fetchUserPermissions(),
+        ensureDictionaryReady()
+      ])
+      if (permissionsOutcome.status === 'rejected') {
+        console.error('加载权限数据失败:', permissionsOutcome.reason)
+        ElMessage.error('权限数据加载失败，请重新登录')
+        // fail-closed：权限未知时禁止进入受控页，避免半会话越权
+        try {
+          if (typeof authStore.clearClientSession === 'function') {
+            authStore.clearClientSession()
+          }
+        } catch {
+          // ignore
         }
-      } catch {
-        // ignore
+        return '/login'
       }
-      return '/login'
+    } else {
+      await ensureDictionaryReady()
     }
   }
 

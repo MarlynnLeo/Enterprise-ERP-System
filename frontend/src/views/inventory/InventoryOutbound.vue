@@ -1377,11 +1377,6 @@ export default {
       const transitions = { confirmed: ['draft'], completed: ['confirmed'], cancelled: ['draft', 'confirmed'] }
       if (!id || updatingOutboundId.value !== null || !authStore.hasPermission(permission) || !transitions[newStatus]?.includes(row.status)) return
       updatingOutboundId.value = id
-      const statusText = {
-        'confirmed': '确认',
-        'completed': '完成',
-        'cancelled': '取消'
-      }
 
       try {
         // 库存预检用于提示，最终可用量由后端事务校验。
@@ -1415,7 +1410,7 @@ export default {
           }
         }
         await inventoryApi.updateOutboundStatus(id, newStatus)
-        ElMessage.success(`${statusText[newStatus]}成功`)
+        ElMessage.success(`${getInboundOutboundStatusText(newStatus)}成功`)
         await fetchOutboundList()
         if (viewDialogVisible.value && currentOutbound.id === id) {
           await handleView({ id })

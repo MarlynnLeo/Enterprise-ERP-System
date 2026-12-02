@@ -276,6 +276,16 @@ import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { Refresh, Download } from '@element-plus/icons-vue'
 import { qualityApi } from '@/api/quality'
+import {
+  getCommonStatusText,
+  getCommonStatusColor,
+  getProductionStatusText,
+  getProductionStatusColor,
+  getQualityStatusText,
+  getQualityStatusColor,
+  getWorkflowStatusText,
+  getWorkflowStatusColor
+} from '@/constants/systemConstants'
 import dayjs from 'dayjs'
 import { formatDateTime } from '@/utils/helpers/dateUtils'
 const route = useRoute()
@@ -626,53 +636,33 @@ const getQuantityClass = (quantity) => {
   return 'quantity-normal'
 }
 
-// 获取状态类型
-const getStatusType = (status) => {
-  const statusMap = {
-    'active': 'success',
-    'in_progress': 'warning',
-    'completed': 'success',
-    'cancelled': 'info',
-    'pending': 'warning'
-  }
-  return statusMap[status] || 'info'
+// 获取批次追溯状态类型与文本（优先消费领域状态字典）
+const resolveTraceStatusText = (status) => {
+  if (!status) return ''
+  const common = getCommonStatusText(status)
+  if (common && common !== status) return common
+  const prod = getProductionStatusText(status)
+  if (prod && prod !== status) return prod
+  const qual = getQualityStatusText(status)
+  if (qual && qual !== status) return qual
+  return getWorkflowStatusText(status)
 }
 
-// 获取状态文本
-const getStatusText = (status) => {
-  const statusMap = {
-    'active': '正常',
-    'in_progress': '进行中',
-    'completed': '已完成',
-    'cancelled': '已取消',
-    'pending': '待处理'
-  }
-  return statusMap[status] || status
+const resolveTraceStatusColor = (status) => {
+  if (!status) return 'info'
+  const common = getCommonStatusText(status)
+  if (common && common !== status) return getCommonStatusColor(status)
+  const prod = getProductionStatusText(status)
+  if (prod && prod !== status) return getProductionStatusColor(status)
+  const qual = getQualityStatusText(status)
+  if (qual && qual !== status) return getQualityStatusColor(status)
+  return getWorkflowStatusColor(status)
 }
 
-// 获取步骤状态类型
-const getStepStatusType = (status) => {
-  const statusMap = {
-    'completed': 'success',
-    'in_progress': 'warning',
-    'pending': 'info',
-    'failed': 'danger',
-    'skipped': 'info'
-  }
-  return statusMap[status] || 'info'
-}
-
-// 获取步骤状态文本
-const getStepStatusText = (status) => {
-  const statusMap = {
-    'completed': '已完成',
-    'in_progress': '进行中',
-    'pending': '待处理',
-    'failed': '失败',
-    'skipped': '已跳过'
-  }
-  return statusMap[status] || status
-}
+const getStatusType = (status) => resolveTraceStatusColor(status)
+const getStatusText = (status) => resolveTraceStatusText(status)
+const getStepStatusType = (status) => resolveTraceStatusColor(status)
+const getStepStatusText = (status) => resolveTraceStatusText(status)
 
 // 监听路由参数变化实现自动查询
 watch(

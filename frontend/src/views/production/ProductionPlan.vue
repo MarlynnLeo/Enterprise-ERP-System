@@ -195,6 +195,8 @@ const rules = {
 import {
   getProductionStatusText,
   getProductionStatusColor,
+  getInventoryStatusText,
+  getInventoryStatusColor,
   PRODUCTION_STATUS_KEYS,
   PRODUCTION_PLAN_CANCELABLE_STATUSES,
   PRODUCTION_PLAN_PUSHABLE_STATUSES,
@@ -2467,7 +2469,10 @@ onBeforeUnmount(() => {
               <template #default="{ row }">
                 <el-tag v-if="row.stockStatus === 'sufficient'" type="success" size="small">充足</el-tag>
                 <el-tag v-else-if="row.stockStatus === 'shortage'" type="danger" size="small">缺料</el-tag>
-                <el-tag v-else type="info" size="small">{{ row.stockStatus || '-' }}</el-tag>
+                <el-tag v-else-if="row.stockStatus" :type="getInventoryStatusColor(row.stockStatus)" size="small">
+                  {{ getInventoryStatusText(row.stockStatus) }}
+                </el-tag>
+                <span v-else class="text-muted">-</span>
               </template>
             </el-table-column>
             <el-table-column prop="remark" label="备注" min-width="100" show-overflow-tooltip />

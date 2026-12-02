@@ -478,6 +478,7 @@ import { Plus, Download, Upload, Edit, Delete } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth'
 import { loadExcelJS } from '@/utils/lazyVendors'
 import { useListDetailNavigation } from '@/composables/useListDetailNavigation'
+import { getEquipmentStatusText, getEquipmentStatusColor } from '@/constants/systemConstants'
 // 权限store
 const authStore = useAuthStore()
 
@@ -752,31 +753,9 @@ const handleCurrentChange = (page) => {
   fetchEquipmentList()
 }
 
-// 获取状态对应的类型
-const getStatusType = (status) => {
-  const map = {
-    normal: 'success',
-    idle: 'info',
-    offline: 'info',
-    maintenance: 'warning',
-    repair: 'danger',
-    scrapped: 'info'
-  }
-  return map[status] || 'info'
-}
-
-// 获取状态对应的文本
-const getStatusText = (status) => {
-  const map = {
-    normal: '正常',
-    idle: '闲置',
-    offline: '离线',
-    maintenance: '维护中',
-    repair: '维修中',
-    scrapped: '已报废'
-  }
-  return map[status] || '未知'
-}
+// 获取状态对应的类型与文本（统一消费领域状态字典）
+const getStatusType = (status) => getEquipmentStatusColor(status)
+const getStatusText = (status) => getEquipmentStatusText(status) || '未知'
 
 // 批量导入相关方法
 const showImportDialog = () => {

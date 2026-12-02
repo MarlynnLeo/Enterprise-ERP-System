@@ -17,7 +17,7 @@ import router from './router'
 import { useAuthStore } from './stores/auth'
 import { useLanguageStore } from './stores/language'
 import { useThemeStore } from './stores/theme'
-import { useDictionaryStore } from './stores/dictionary'
+import { watchAuthenticatedDictionary } from './stores/dictionary'
 import i18n from './locales'
 import { initPerformanceMode, runWhenIdle } from '@/utils/performanceMode'
 import './assets/main.css'
@@ -175,12 +175,7 @@ setupErrorReporter(app, {
   canReport: () => authStore.isAuthenticated && authStore.sessionProbed
 })
 
-const dictionaryStore = useDictionaryStore(pinia)
-if (authStore.isAuthenticated) {
-  runWhenIdle(() => {
-    dictionaryStore.fetchDictionary()
-  }, 3000)
-}
+watchAuthenticatedDictionary(pinia, authStore)
 
 
 app.use(permissionDirective)

@@ -218,6 +218,7 @@ import { useAuthStore } from '@/stores/auth'
 import { usePagination } from '@/composables/usePagination'
 import { extractApiData } from '@/utils/apiHelper'
 import { getApiErrorMessage } from '@/utils/errorHandler'
+import { getProductionStatusText } from '@/constants/systemConstants'
 
 const router = useRouter()
 const authStore = useAuthStore()
@@ -245,7 +246,7 @@ const statusTabs = [
 ]
 const startableStatuses = new Set(['material_issued', 'material_partial_issued', 'in_progress'])
 const terminalProcessStatuses = new Set(['completed', 'cancelled'])
-const taskStatusText = status => statusTabs.find(tab => tab.value === status)?.label || status
+const taskStatusText = status => getProductionStatusText(status)
 const processStatusText = status => ({ pending: '未开始', in_progress: '生产中', completed: '已完成', cancelled: '已跳过' })[status] || status
 const statusType = status => status === 'completed' ? 'success' : status === 'in_progress' ? 'primary' : status === 'cancelled' || status === 'pending' ? 'default' : 'warning'
 const clampProgress = value => Number.isFinite(Number(value)) ? Math.min(100, Math.max(0, Math.round(Number(value)))) : 0

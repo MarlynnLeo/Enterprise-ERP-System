@@ -6,7 +6,6 @@
 
 import { reactive, watchEffect } from 'vue';
 import { useDictionaryStore } from '@/stores/dictionary';
-import { startCase } from 'lodash-es';
 
 // =======================
 // 后端字典缺省容灾配置 (FALLBACK)
@@ -80,6 +79,7 @@ const FALLBACK_DICTIONARY = {
   inbound_outbound_status: {
     draft: { name: '草稿', color: 'info' },
     confirmed: { name: '确认', color: 'warning' },
+    processing: { name: '处理中', color: 'primary' },
     partial_completed: { name: '部分', color: 'warning' },
     completed: { name: '完成', color: 'success' },
     reversed: { name: '已冲销', color: 'info' },
@@ -106,12 +106,15 @@ const FALLBACK_DICTIONARY = {
     draft: { name: '草稿', color: 'info' },
     pending: { name: '待确认', color: 'warning' },
     confirmed: { name: '已确认', color: 'primary' },
+    approved: { name: '已批准', color: 'success' },
+    processing: { name: '处理中', color: 'primary' },
     in_production: { name: '生产中', color: 'primary' },
     ready_to_ship: { name: '待发货', color: 'warning' },
     shipped: { name: '已发货', color: 'primary' },
     delivered: { name: '已交付', color: 'success' },
     completed: { name: '已完成', color: 'success' },
     cancelled: { name: '已取消', color: 'danger' },
+    rejected: { name: '已拒绝', color: 'danger' },
   },
   quality_status: {
     pending: { name: '待检验', color: 'warning' },
@@ -121,14 +124,20 @@ const FALLBACK_DICTIONARY = {
     rework: { name: '返工', color: 'warning' },
     review: { name: '复检', color: 'primary' },
     partial: { name: '部分合格', color: 'warning' },
+    conditional: { name: '让步接收', color: 'warning' },
+    completed: { name: '已完成', color: 'success' },
     cancelled: { name: '已取消', color: 'danger' },
   },
   purchase_status: {
     draft: { name: '草稿', color: 'info' },
     pending: { name: '待处理', color: 'warning' },
-    submitted: { name: '待审核', color: 'warning' },
-    approved: { name: '已审核', color: 'success' },
+    submitted: { name: '待审批', color: 'warning' },
+    approved: { name: '已批准', color: 'success' },
     confirmed: { name: '已确认', color: 'primary' },
+    received: { name: '已收货', color: 'primary' },
+    inspecting: { name: '检验中', color: 'warning' },
+    inspected: { name: '检验完成', color: 'primary' },
+    warehousing: { name: '入库中', color: 'primary' },
     processing: { name: '处理中', color: 'primary' },
     partial_received: { name: '部分收货', color: 'warning' },
     completed: { name: '已完成', color: 'success' },
@@ -185,11 +194,9 @@ const FALLBACK_DICTIONARY = {
   },
   equipment_status: {
     normal: { name: '正常', color: 'success' },
-    running: { name: '运行中', color: 'success' },
-    idle: { name: '空闲', color: 'info' },
+    idle: { name: '闲置', color: 'info' },
     maintenance: { name: '维护中', color: 'warning' },
-    fault: { name: '故障', color: 'danger' },
-    repair: { name: '维修中', color: 'danger' },
+    repair: { name: '故障维修', color: 'danger' },
     scrapped: { name: '已报废', color: 'info' },
     offline: { name: '离线', color: 'info' },
   },
@@ -275,10 +282,12 @@ const FALLBACK_DICTIONARY = {
   ecn_status: {
     draft: { name: '草稿', color: 'info' },
     pending: { name: '待审核', color: 'warning' },
+    pending_approval: { name: '待审批', color: 'warning' },
     reviewing: { name: '审核中', color: 'primary' },
     approved: { name: '已通过', color: 'success' },
     rejected: { name: '已拒绝', color: 'danger' },
     executing: { name: '执行中', color: 'primary' },
+    implementing: { name: '实施中', color: 'primary' },
     completed: { name: '已完成', color: 'success' },
     cancelled: { name: '已取消', color: 'info' },
   },
@@ -296,36 +305,205 @@ const FALLBACK_DICTIONARY = {
   performance_period_status: {
     draft: { name: '草稿', color: 'info' },
     active: { name: '进行中', color: 'success' },
+    in_progress: { name: '进行中', color: 'primary' },
     evaluating: { name: '考评中', color: 'warning' },
+    scoring: { name: '评分中', color: 'warning' },
     completed: { name: '已完成', color: 'primary' },
     closed: { name: '已归档', color: 'info' },
+    archived: { name: '已归档', color: 'info' },
   },
   performance_eval_status: {
     draft: { name: '草稿', color: 'info' },
     pending_self: { name: '待自评', color: 'warning' },
+    self_evaluation: { name: '待自评', color: 'warning' },
     pending_manager: { name: '待主管评', color: 'warning' },
+    manager_scoring: { name: '待主管评分', color: 'primary' },
     completed: { name: '已完成', color: 'success' },
+  },
+  warehouse_type: {
+    warehouse: { name: '仓库', color: 'primary' },
+    material: { name: '原料仓', color: 'success' },
+    wip: { name: '在制品仓', color: 'warning' },
+    product: { name: '成品仓', color: 'success' },
+    finished_goods: { name: '成品库', color: 'success' },
+    component: { name: '零部件库', color: 'primary' },
+    defect: { name: '次品库', color: 'danger' },
+    quarantine: { name: '隔离仓', color: 'warning' },
+    scrap: { name: '报废仓', color: 'danger' },
+    production: { name: '生产区', color: 'primary' },
+    staging: { name: '暂存区', color: 'info' },
+    shipping: { name: '发货区', color: 'primary' },
+    receiving: { name: '收货区', color: 'success' },
+    quality: { name: '质检区', color: 'warning' },
+    return: { name: '退货区', color: 'warning' },
+    other: { name: '其他', color: 'info' },
+  },
+  inventory_status: {
+    available: { name: '可用', color: 'success' },
+    reserved: { name: '已预留', color: 'warning' },
+    locked: { name: '已锁定', color: 'warning' },
+    expired: { name: '已过期', color: 'danger' },
+    inspection: { name: '待检验', color: 'warning' },
+    defective: { name: '不良品', color: 'danger' },
+    quarantine: { name: '隔离', color: 'warning' },
+    damaged: { name: '损坏', color: 'danger' },
+  },
+  purchase_return_status: {
+    draft: { name: '草稿', color: 'info' },
+    confirmed: { name: '已确认', color: 'primary' },
+    completed: { name: '已完成', color: 'success' },
+    cancelled: { name: '已取消', color: 'danger' },
+  },
+  requisition_status: {
+    draft: { name: '草稿', color: 'info' },
+    submitted: { name: '已提交', color: 'warning' },
+    approved: { name: '已批准', color: 'success' },
+    rejected: { name: '已拒绝', color: 'danger' },
+    completed: { name: '已完成', color: 'success' },
+    cancelled: { name: '已取消', color: 'info' },
+  },
+  sales_exchange_status: {
+    pending: { name: '待处理', color: 'warning' },
+    processing: { name: '处理中', color: 'primary' },
+    completed: { name: '已完成', color: 'success' },
+    cancelled: { name: '已取消', color: 'info' },
+  },
+  first_article_result: {
+    pending: { name: '待检验', color: 'warning' },
+    passed: { name: '合格', color: 'success' },
+    failed: { name: '不合格', color: 'danger' },
+    conditional: { name: '有条件放行', color: 'warning' },
+  },
+  budget_status: {
+    draft: { name: '草稿', color: 'info' },
+    pending_approval: { name: '待审批', color: 'warning' },
+    approved: { name: '已审批', color: 'success' },
+    executing: { name: '执行中', color: 'primary' },
+    completed: { name: '已完成', color: 'success' },
+    closed: { name: '已关闭', color: 'info' },
+  },
+  replacement_status: {
+    pending: { name: '待收货', color: 'warning' },
+    partial: { name: '部分收货', color: 'primary' },
+    completed: { name: '已完成', color: 'success' },
+    cancelled: { name: '已取消', color: 'info' },
+  },
+  rework_status: {
+    pending: { name: '待处理', color: 'warning' },
+    in_progress: { name: '进行中', color: 'primary' },
+    completed: { name: '已完成', color: 'success' },
+    cancelled: { name: '已取消', color: 'info' },
+  },
+  scrap_status: {
+    pending: { name: '待审批', color: 'warning' },
+    approved: { name: '已审批', color: 'success' },
+    rejected: { name: '已驳回', color: 'danger' },
+    completed: { name: '已完成', color: 'success' },
+    cancelled: { name: '已取消', color: 'info' },
+  },
+  quality_inspection_type: {
+    visual: { name: '外观检查', color: 'info' },
+    dimension: { name: '尺寸检查', color: 'info' },
+    quantity: { name: '数量检查', color: 'info' },
+    function: { name: '功能检查', color: 'primary' },
+    weight: { name: '重量检查', color: 'info' },
+    performance: { name: '性能检查', color: 'primary' },
+    safety: { name: '安全检查', color: 'warning' },
+    electrical: { name: '电气检查', color: 'warning' },
+    other: { name: '其他检查', color: 'info' },
+  },
+  asset_type: {
+    machine: { name: '机器设备', color: 'primary' },
+    electronic: { name: '电子设备', color: 'primary' },
+    furniture: { name: '办公家具', color: 'info' },
+    building: { name: '房屋建筑', color: 'success' },
+    vehicle: { name: '车辆', color: 'warning' },
+    other: { name: '其他', color: 'info' },
+  },
+  costing_method: {
+    standard: { name: '标准成本法', color: 'primary' },
+    actual: { name: '实际成本法', color: 'info' },
+    actual_combined: { name: '实际综合成本法', color: 'info' },
+    weighted_average: { name: '加权平均法', color: 'primary' },
+    fifo: { name: '先进先出法', color: 'success' },
+    lifo: { name: '后进先出法', color: 'warning' },
+    moving_average: { name: '移动平均法', color: 'primary' },
+  },
+  finance_transaction_type: {
+    income: { name: '收入', color: 'success' },
+    expense: { name: '支出', color: 'danger' },
+    transfer: { name: '转账', color: 'primary' },
+    deposit: { name: '存款', color: 'success' },
+    withdrawal: { name: '取款', color: 'warning' },
+    interest: { name: '利息', color: 'info' },
+    fee: { name: '费用', color: 'warning' },
+  },
+  priority_level: {
+    low: { name: '低', color: 'info' },
+    normal: { name: '普通', color: 'primary' },
+    high: { name: '高', color: 'warning' },
+    urgent: { name: '紧急', color: 'danger' },
+    critical: { name: '严重', color: 'danger' },
+  },
+  tax_invoice_status: {
+    uncertified: { name: '未认证', color: 'info' },
+    certified: { name: '已认证', color: 'success' },
+    deducted: { name: '已抵扣', color: 'warning' },
+    void: { name: '已作废', color: 'danger' },
+  },
+  workflow_status: {
+    not_started: { name: '未发起', color: 'info' },
+    pending: { name: '待审批', color: 'warning' },
+    in_progress: { name: '审批中', color: 'primary' },
+    approved: { name: '已通过', color: 'success' },
+    rejected: { name: '已驳回', color: 'danger' },
+    cancelled: { name: '已取消', color: 'info' },
+    withdrawn: { name: '已撤回', color: 'info' },
+    skipped: { name: '已跳过', color: 'info' },
+    timeout: { name: '已超时', color: 'danger' },
   }
 };
 
+const getFallbackMap = (groupCode) => {
+  const group = FALLBACK_DICTIONARY[groupCode] || {};
+  const map = {};
+  for (const [code, item] of Object.entries(group)) {
+    map[code] = item.name;
+  }
+  return map;
+};
+
+const getFallbackColors = (groupCode) => {
+  const group = FALLBACK_DICTIONARY[groupCode] || {};
+  const map = {};
+  for (const [code, item] of Object.entries(group)) {
+    map[code] = item.color || 'info';
+  }
+  return map;
+};
 
 /**
  * 助手函数：创建一个响应式的字典对象映射，等同于原有的 { key: value } 形式。
- * 它可以支持原有组件中进行的 Object.keys(XXX_TYPES) 循环。
+ * 默认使用领域基线字典初始化，后端字典就绪后以数据库配置为准。
  */
 const createDictionaryGroup = (groupCode) => {
-  const state = reactive({});
+  const state = reactive(getFallbackMap(groupCode));
   watchEffect(() => {
+    const nextMap = getFallbackMap(groupCode);
     try {
       const store = useDictionaryStore();
-      if (store.isLoaded) {
-        // 清空旧的 keys
-        for (const key in state) delete state[key];
-        Object.assign(state, store.getMap(groupCode));
+      if (store?.isLoaded && typeof store.getMap === 'function') {
+        const remoteMap = store.getMap(groupCode);
+        if (Object.keys(remoteMap).length > 0) {
+          for (const key in nextMap) delete nextMap[key];
+          Object.assign(nextMap, remoteMap);
+        }
       }
     } catch {
-      // Pinia 可能尚未初始化
+      // Pinia 尚未挂载时保持基线映射
     }
+    for (const key in state) delete state[key];
+    Object.assign(state, nextMap);
   });
   return state;
 };
@@ -334,18 +512,22 @@ const createDictionaryGroup = (groupCode) => {
  * 助手函数：创建对应的颜色映射表
  */
 const createDictionaryColors = (groupCode) => {
-  const state = reactive({});
+  const state = reactive(getFallbackColors(groupCode));
   watchEffect(() => {
+    const nextColors = getFallbackColors(groupCode);
     try {
       const store = useDictionaryStore();
-      if (store.isLoaded) {
-        for (const key in state) delete state[key];
-        const types = store.groups[groupCode] || [];
-        types.forEach(t => {
-          state[t.code] = t.tagType || t.tag_type || 'info';
+      if (store?.isLoaded && store.groups?.[groupCode]?.length > 0) {
+        for (const key in nextColors) delete nextColors[key];
+        store.groups[groupCode].forEach(t => {
+          nextColors[t.code] = t.tagType || t.tag_type || 'info';
         });
       }
-    } catch {}
+    } catch {
+      // Pinia 尚未挂载时保持基线颜色映射
+    }
+    for (const key in state) delete state[key];
+    Object.assign(state, nextColors);
   });
   return state;
 };
@@ -392,13 +574,13 @@ export const EQUIPMENT_STATUS = createDictionaryGroup('equipment_status');
 export const EQUIPMENT_STATUS_COLORS = createDictionaryColors('equipment_status');
 export const COMMON_STATUS = createDictionaryGroup('common_status');
 export const COMMON_STATUS_COLORS = createDictionaryColors('common_status');
-export const FINANCE_TRANSACTION_TYPES = createDictionaryGroup('finance_transaction');
-export const FINANCE_TRANSACTION_COLORS = createDictionaryColors('finance_transaction');
+export const FINANCE_TRANSACTION_TYPES = createDictionaryGroup('finance_transaction_type');
+export const FINANCE_TRANSACTION_COLORS = createDictionaryColors('finance_transaction_type');
 export const COSTING_METHOD = createDictionaryGroup('costing_method');
 export const GL_TRANSACTION_TYPES = createDictionaryGroup('gl_transaction_type');
 export const GL_TRANSACTION_COLORS = createDictionaryColors('gl_transaction_type');
-export const PRIORITY_LEVELS = createDictionaryGroup('priority');
-export const PRIORITY_COLORS = createDictionaryColors('priority');
+export const PRIORITY_LEVELS = createDictionaryGroup('priority_level');
+export const PRIORITY_COLORS = createDictionaryColors('priority_level');
 export const APPROVAL_STATUS = createDictionaryGroup('approval_status');
 export const APPROVAL_STATUS_COLORS = createDictionaryColors('approval_status');
 export const USER_STATUS = createDictionaryGroup('user_status');
@@ -569,55 +751,55 @@ export const isIncreaseTransaction = (type) => INVENTORY_TRANSACTION_GROUPS.INCR
 export const isDecreaseTransaction = (type) => INVENTORY_TRANSACTION_GROUPS.DECREASE.includes(type);
 export const isTransferTransaction = (type) => INVENTORY_TRANSACTION_GROUPS.TRANSFER.includes(type);
 
-export const BUSINESS_TYPE_CATEGORIES = { 'in': '入库', 'out': '出库', 'transfer': '调拨', 'adjust': '调整' };
+export const BUSINESS_TYPE_CATEGORIES = { 'in': '入库', 'out': '出库', 'transfer': '调拨', 'adjust': '调整', 'status': '状态' };
 export const BUSINESS_TYPE_CATEGORY_OPTIONS = [
   { label: '入库', value: 'in' },
   { label: '出库', value: 'out' },
   { label: '调拨', value: 'transfer' },
-  { label: '调整', value: 'adjust' }
+  { label: '调整', value: 'adjust' },
+  { label: '状态', value: 'status' }
 ];
-export const BUSINESS_TYPE_CATEGORY_COLORS = { 'in': 'success', 'out': 'warning', 'transfer': 'primary', 'adjust': 'info' };
+export const BUSINESS_TYPE_CATEGORY_COLORS = { 'in': 'success', 'out': 'warning', 'transfer': 'primary', 'adjust': 'info', 'status': 'primary' };
 export const getBusinessTypeCategoryName = (category) => BUSINESS_TYPE_CATEGORIES[category] || category;
 export const getBusinessTypeCategoryColor = (category) => BUSINESS_TYPE_CATEGORY_COLORS[category] || 'info';
 
 // =======================
-// 旧 API Getter 实现（无缝兼容与容灾拦截调用）
+// 统一字典读取实现（优先读取已加载后端业务字典，离线时回退同构领域基线，绝不伪造英文首字母大写）
 // =======================
 const getText = (group, code) => {
-  if (!code) return '';
+  if (code === null || code === undefined || code === '') return '';
   const rawCode = String(code).trim();
+  if (!rawCode) return '';
   const normalizedCode = rawCode.toLowerCase();
   try {
     const storeObj = useDictionaryStore();
-    // 强制触发响应式依赖追踪：直接读取 storeObj.groups 的内容
-    // 并且读取 storeObj.isLoaded
-    const isLoaded = storeObj?.isLoaded;
     const groups = storeObj?.groups || {};
     const groupData = groups[group] || [];
 
-    // 查找字典项
     const item = groupData.find(i =>
-      i.code === code ||
+      i.code === rawCode ||
       String(i.code || '').toLowerCase() === normalizedCode ||
-      i.name === code
+      i.name === rawCode
     );
 
     if (item) {
       return item.name;
     }
 
-    // 如果还没加载完或者没找到，尝试 fallback
-    const fallbackItem = FALLBACK_DICTIONARY[group]?.[code] || FALLBACK_DICTIONARY[group]?.[normalizedCode];
-    if (fallbackItem) {
-      // 容错时打印 warn
-      if (isLoaded) {
+    const fallbackGroup = FALLBACK_DICTIONARY[group];
+    if (fallbackGroup) {
+      const fallbackItem = fallbackGroup[rawCode] || fallbackGroup[normalizedCode] ||
+        Object.values(fallbackGroup).find(v => v.name === rawCode);
+      if (fallbackItem) {
+        return fallbackItem.name;
       }
-      return fallbackItem.name;
     }
 
-    return startCase(rawCode);
+    return rawCode;
   } catch {
-    return startCase(rawCode);
+    const fallbackGroup = FALLBACK_DICTIONARY[group];
+    const fallbackItem = fallbackGroup?.[rawCode] || fallbackGroup?.[normalizedCode];
+    return fallbackItem ? fallbackItem.name : rawCode;
   }
 };
 
@@ -784,6 +966,55 @@ export const getReworkStatusText = (code) => getText('rework_status', code);
 export const getReworkStatusColor = (code) => getColor('rework_status', code);
 export const getScrapStatusText = (code) => getText('scrap_status', code);
 export const getScrapStatusColor = (code) => getColor('scrap_status', code);
+export const getRequisitionStatusText = (code) => getText('requisition_status', code);
+export const getRequisitionStatusColor = (code) => getColor('requisition_status', code);
+export const getSalesExchangeStatusText = (code) => getText('sales_exchange_status', code);
+export const getSalesExchangeStatusColor = (code) => getColor('sales_exchange_status', code);
+export const getWorkflowStatusText = (code) => getText('workflow_status', code);
+export const getWorkflowStatusColor = (code) => getColor('workflow_status', code);
+
+const TAX_INVOICE_STATUS_ALIASES = Object.freeze({
+  '未认证': 'uncertified',
+  '已认证': 'certified',
+  '已抵扣': 'deducted',
+  '已作废': 'void',
+});
+export const normalizeTaxInvoiceStatusCode = (code) => TAX_INVOICE_STATUS_ALIASES[code] || code;
+export const getTaxInvoiceStatusText = (code) => getText('tax_invoice_status', normalizeTaxInvoiceStatusCode(code));
+export const getTaxInvoiceStatusColor = (code) => getColor('tax_invoice_status', normalizeTaxInvoiceStatusCode(code));
+
+const FINANCE_INVOICE_STATUS_MAP = Object.freeze({
+  draft: { ap: '草稿', ar: '草稿', color: 'info' },
+  '草稿': { ap: '草稿', ar: '草稿', color: 'info' },
+  confirmed: { ap: '已确认', ar: '已确认', color: 'primary' },
+  '已确认': { ap: '已确认', ar: '已确认', color: 'primary' },
+  partial_paid: { ap: '部分付款', ar: '部分收款', color: 'warning' },
+  partial: { ap: '部分付款', ar: '部分收款', color: 'warning' },
+  '部分付款': { ap: '部分付款', ar: '部分收款', color: 'warning' },
+  '部分收款': { ap: '部分付款', ar: '部分收款', color: 'warning' },
+  paid: { ap: '已付款', ar: '已收款', color: 'success' },
+  '已付款': { ap: '已付款', ar: '已收款', color: 'success' },
+  '已收款': { ap: '已付款', ar: '已收款', color: 'success' },
+  overdue: { ap: '已逾期', ar: '已逾期', color: 'danger' },
+  '已逾期': { ap: '已逾期', ar: '已逾期', color: 'danger' },
+  cancelled: { ap: '已取消', ar: '已取消', color: 'info' },
+  '已取消': { ap: '已取消', ar: '已取消', color: 'info' },
+  void: { ap: '已作废', ar: '已作废', color: 'danger' },
+  '已作废': { ap: '已作废', ar: '已作废', color: 'danger' },
+});
+export const getFinanceInvoiceStatusText = (status, side = 'ap') => {
+  if (!status) return '';
+  const raw = String(status).trim();
+  const entry = FINANCE_INVOICE_STATUS_MAP[raw] || FINANCE_INVOICE_STATUS_MAP[raw.toLowerCase()];
+  if (!entry) return raw;
+  return side === 'ar' ? entry.ar : entry.ap;
+};
+export const getFinanceInvoiceStatusColor = (status) => {
+  if (!status) return 'info';
+  const raw = String(status).trim();
+  const entry = FINANCE_INVOICE_STATUS_MAP[raw] || FINANCE_INVOICE_STATUS_MAP[raw.toLowerCase()];
+  return entry?.color || getColor('common_status', raw);
+};
 
 // 额外补充特定 API
 export const isValidStatusTransition = (currentStatus, newStatus, transitions = PURCHASE_STATUS_TRANSITIONS) => {
@@ -870,38 +1101,6 @@ export default {
   getBudgetStatusText,
   getBudgetStatusColor,
   PRODUCTION_STATUS,
-  PRODUCTION_STATUS_COLORS,
-  PRODUCTION_STATUS_KEYS,
-  PRODUCTION_PLAN_PUSHABLE_STATUSES,
-  PRODUCTION_PLAN_CANCELABLE_STATUSES,
-  PRODUCTION_PLAN_STATUS_OPTIONS,
-  getProductionStatusText,
-  getProductionStatusColor,
-  EQUIPMENT_STATUS,
-  EQUIPMENT_STATUS_COLORS,
-  getEquipmentStatusText,
-  getEquipmentStatusColor,
-  COMMON_STATUS,
-  COMMON_STATUS_COLORS,
-  getCommonStatusText,
-  getCommonStatusColor,
-  FINANCE_TRANSACTION_TYPES,
-  FINANCE_TRANSACTION_COLORS,
-  COSTING_METHOD,
-  getCostingMethodText,
-  GL_TRANSACTION_TYPES,
-  GL_TRANSACTION_COLORS,
-  getGLTransactionTypeText,
-  getGLTransactionTypeColor,
-  PRIORITY_LEVELS,
-  PRIORITY_COLORS,
-  APPROVAL_STATUS,
-  APPROVAL_STATUS_COLORS,
-  getApprovalStatusText,
-  getApprovalStatusColor,
-  USER_STATUS,
-  USER_STATUS_COLORS,
-  getUserStatusText,
   PRODUCTION_STATUS_COLORS,
   PRODUCTION_STATUS_KEYS,
   PRODUCTION_PLAN_PUSHABLE_STATUSES,
