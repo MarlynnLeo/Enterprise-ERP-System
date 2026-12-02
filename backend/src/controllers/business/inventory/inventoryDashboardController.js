@@ -104,7 +104,7 @@ const getDashboardSummary = async (req, res) => {
       GROUP BY month
     `;
 
-    // 5. 预警统计（全量聚合，不受列表 LIMIT 截断）与预警清单
+    // 5. 预警统计（仅统计启用且已配置最小/最大库存上下限的物料，排除未设上下限的废弃/非常规物料）
     const alertSubquery = `
       FROM materials m
       LEFT JOIN units u ON m.unit_id = u.id
@@ -117,28 +117,36 @@ const getDashboardSummary = async (req, res) => {
           AND (mat.location_id IS NULL OR il.location_id = mat.location_id)${stockLedgerFilter.sql}
         GROUP BY il.material_id
       ) s ON m.id = s.material_id
-      WHERE (COALESCE(s.quantity, 0) < COALESCE(m.min_stock, 0) AND COALESCE(m.min_stock, 0) > 0)
-         OR (COALESCE(s.quantity, 0) > COALESCE(m.max_stock, 0) AND COALESCE(m.max_stock, 0) > 0)
-         OR (COALESCE(s.quantity, 0) <= 0)
+      WHERE m.deleted_at IS NULL
+        AND m.status = 1
+        AND (m.min_stock > 0 OR m.max_stock > 0)
+        AND (
+          (m.min_stock > 0 AND COALESCE(s.quantity, 0) < m.min_stock)
+          OR (m.max_stock > 0 AND COALESCE(s.quantity, 0) > m.max_stock)
+        )
     `;
 
     const alertCountQuery = `
       SELECT
-        SUM(
-          CASE
-            WHEN COALESCE(s.quantity, 0) <= 0
-              OR (COALESCE(m.min_stock, 0) > 0 AND COALESCE(s.quantity, 0) < COALESCE(m.min_stock, 0))
-            THEN 1 ELSE 0
-          END
+        COALESCE(
+          SUM(
+            CASE
+              WHEN m.min_stock > 0 AND COALESCE(s.quantity, 0) < m.min_stock
+              THEN 1 ELSE 0
+            END
+          ),
+          0
         ) AS low_count,
-        SUM(
-          CASE
-            WHEN COALESCE(s.quantity, 0) > 0
-              AND NOT (COALESCE(m.min_stock, 0) > 0 AND COALESCE(s.quantity, 0) < COALESCE(m.min_stock, 0))
-              AND COALESCE(m.max_stock, 0) > 0
-              AND COALESCE(s.quantity, 0) > COALESCE(m.max_stock, 0)
-            THEN 1 ELSE 0
-          END
+        COALESCE(
+          SUM(
+            CASE
+              WHEN NOT (m.min_stock > 0 AND COALESCE(s.quantity, 0) < m.min_stock)
+                AND m.max_stock > 0
+                AND COALESCE(s.quantity, 0) > m.max_stock
+              THEN 1 ELSE 0
+            END
+          ),
+          0
         ) AS overstock_count
       ${alertSubquery}
     `;
@@ -155,6 +163,13 @@ const getDashboardSummary = async (req, res) => {
         COALESCE(s.quantity, 0) as quantity,
         COALESCE(l.name, '未分配库位') as location
       ${alertSubquery}
+      ORDER BY
+        CASE
+          WHEN m.min_stock > 0 AND COALESCE(s.quantity, 0) <= 0 THEN 0
+          WHEN m.min_stock > 0 AND COALESCE(s.quantity, 0) < m.min_stock THEN 1
+          ELSE 2
+        END ASC,
+        m.id ASC
       LIMIT 200
     `;
 
@@ -224,7 +239,7 @@ const getDashboardSummary = async (req, res) => {
       const safe = parseFloat(item.safetyStock);
       const max = parseFloat(item.maxStock);
 
-      if (qty <= 0) {
+      if (safe > 0 && qty <= 0) {
         type = 'critical';
         status = '零库存';
       } else if (safe > 0 && qty < safe) {

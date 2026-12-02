@@ -217,10 +217,12 @@ const statistics = computed(() => {
   }
 })
 
+const hasStockLimit = item => toNumber(item.safetyStock ?? item.minStock) > 0 || toNumber(item.maxStock) > 0
+
 const alertItems = computed(() => {
   const data = dashboardData.value || {}
   const items = data.alertItems || data.alertsList || []
-  return Array.isArray(items) ? items : []
+  return Array.isArray(items) ? items.filter(hasStockLimit) : []
 })
 
 const monthKeys = computed(() => {
@@ -273,7 +275,8 @@ const paginatedAlertItems = computed(() => {
   return alertItems.value.slice(start, start + alertPageSize.value)
 })
 
-const isCriticalStock = item => item.type === 'critical' || toNumber(item.quantity) <= 0
+const isCriticalStock = item =>
+  item.type === 'critical' || (toNumber(item.safetyStock ?? item.minStock) > 0 && toNumber(item.quantity) <= 0)
 
 const getStatusTagType = item => {
   if (isCriticalStock(item)) return 'danger'
