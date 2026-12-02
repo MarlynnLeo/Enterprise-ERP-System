@@ -11,6 +11,7 @@ const cacheService = require('./cache/CacheManager'); // ✅ 新增：缓存服�
 const Precision = require('../utils/precision');
 const { INTERNAL_POSTING_TOKEN } = require('./inventoryPostingContext');
 const { toLocalDateString } = require('../utils/dateUtils');
+const { CodeGenerators } = require('../utils/codeGenerator');
 
 /**
  * 统一的库存管理服务 - 单表架构版本
@@ -1367,7 +1368,7 @@ class InventoryService {
       throw new Error('对账调整缺少有效成本，请先维护物料成本资料');
     }
 
-    const refNo = `ADJ-RECON-${materialId}-${locationId}-${Date.now()}`;
+    const refNo = await CodeGenerators.generateAdjustmentCode(connection);
     await this.updateStock(
       {
         materialId,
