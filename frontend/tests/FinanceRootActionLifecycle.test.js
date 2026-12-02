@@ -184,11 +184,21 @@ describe('期初余额实际编辑与提交', () => {
     await clickButton(wrapper, '完成初始化')
     expect(state.api.openingBalances.initialize).toHaveBeenCalledExactlyOnceWith({ balanceDate: expect.any(String), manualBalances: [{ accountId: 1, amount: 125.5 }, { accountId: 2, amount: 125.5 }] })
   })
-  test('系统来源不可手改，已导入期初阻止初始化', async () => {
-    state.api.openingBalances.preview.mockResolvedValue({ data: { rows: [{ ...bankRows()[0], openingSourceType: 'import', manualAllowed: false, sourceDetails: { amount: 120 }, openingAmount: 120 }] } })
+  test('系统来源不可手改，已导入期初阻止初始化，并将导入说明与预警收敛至页头提示图标', async () => {
+    state.api.openingBalances.preview.mockResolvedValue({
+      data: {
+        rows: [{ ...bankRows()[0], openingSourceType: 'import', manualAllowed: false, sourceDetails: { amount: 120 }, openingAmount: 120 }],
+        warnings: ['没有可用的库存年度冻结结存，库存期初需要先完成库存年结或人工补录'],
+      },
+    })
     await open(OpeningBalances)
     expect(wrapper.find('input[type=number]').exists()).toBe(false)
     expect(button(wrapper, '完成初始化').element.disabled).toBe(true)
+    expect(wrapper.find('.warning-list').exists()).toBe(false)
+    expect(wrapper.find('.opening-notice-trigger').exists()).toBe(true)
+    expect(wrapper.get('[data-badge]').attributes('data-badge-value')).toBe('2')
+    expect(wrapper.get('.opening-notices-popover').text()).toContain('总账期初已从老系统导入（2026-08-01）')
+    expect(wrapper.get('.opening-notices-popover').text()).toContain('没有可用的库存年度冻结结存，库存期初需要先完成库存年结或人工补录')
     await clickButton(wrapper, '完成初始化')
     expect(state.api.openingBalances.initialize).not.toHaveBeenCalled()
   })

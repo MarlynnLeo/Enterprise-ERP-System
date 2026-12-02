@@ -10,7 +10,46 @@
   <div class="module-page opening-balances-container">
     <PageHeader title="期初余额" subtitle="来源驱动的总账期初初始化">
       <template #actions>
-<el-date-picker
+        <el-popover
+          v-if="openingNotices.length"
+          placement="bottom-end"
+          :width="440"
+          trigger="hover"
+          :show-after="80"
+          :hide-after="200"
+        >
+          <template #reference>
+            <button
+              type="button"
+              class="opening-notice-trigger"
+              aria-label="查看期初初始化提示"
+              title="查看期初初始化提示"
+            >
+              <el-badge :value="openingNotices.length" :max="99" type="warning">
+                <el-icon :size="18"><WarningFilled /></el-icon>
+              </el-badge>
+            </button>
+          </template>
+          <div class="opening-notices-popover">
+            <div class="opening-notices-header">
+              <el-icon class="opening-notices-header-icon"><WarningFilled /></el-icon>
+              <span>期初初始化提示（{{ openingNotices.length }}）</span>
+            </div>
+            <div class="opening-notices-list">
+              <div
+                v-for="(notice, index) in openingNotices"
+                :key="`${index}-${notice.title}`"
+                class="opening-notice-item"
+              >
+                <div class="opening-notice-title">{{ notice.title }}</div>
+                <div v-if="notice.description" class="opening-notice-desc">
+                  {{ notice.description }}
+                </div>
+              </div>
+            </div>
+          </div>
+        </el-popover>
+        <el-date-picker
             v-model="balanceDate"
             type="date"
             placeholder="期初日期"
@@ -34,27 +73,6 @@
           </el-button>
       </template>
     </PageHeader>
-
-    <el-alert
-      v-if="hasImportedOpening"
-      class="mb-md"
-      type="warning"
-      show-icon
-      :closable="false"
-      title="总账期初已从老系统导入（2026-08-01）"
-      description="不要点「完成初始化」。该操作会按银行/库存年结/应收发票重算，当前这些来源是空的，会把已导入的期初冲掉。"
-    />
-
-    <div v-if="warnings.length" class="warning-list">
-      <el-alert
-        v-for="warning in warnings"
-        :key="warning"
-        :title="warning"
-        type="warning"
-        :closable="false"
-        show-icon
-      />
-    </div>
 
     <!-- 统计信息 -->
     <div class="stats-row">
@@ -233,7 +251,7 @@ import { getApiErrorMessage } from '@/utils/errorHandler'
 import { ref, reactive, computed, onMounted } from 'vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { formatCurrency, formatLocalDate } from '@/utils/format'
-import { Check, TrendCharts, Warning, CircleCheck, Refresh } from '@element-plus/icons-vue'
+import { Check, TrendCharts, Warning, WarningFilled, CircleCheck, Refresh } from '@element-plus/icons-vue'
 import { financeApi } from '@/api'
 import { parseDataObject } from '@/utils/responseParser'
 import FinanceQueryCard from '@/components/common/FinanceQueryCard.vue'
@@ -319,6 +337,22 @@ const hasImportedOpening = computed(() =>
     row.openingSourceType === 'import' || row.opening_source_type === 'import'
   )
 )
+
+const openingNotices = computed(() => {
+  const items = []
+  if (hasImportedOpening.value) {
+    items.push({
+      title: '总账期初已从老系统导入（2026-08-01）',
+      description: '不要点「完成初始化」。该操作会按银行/库存年结/应收发票重算，当前这些来源是空的，会把已导入的期初冲掉。'
+    })
+  }
+  for (const warning of warnings.value) {
+    if (warning) {
+      items.push({ title: warning, description: '' })
+    }
+  }
+  return items
+})
 
 // 格式化金额 - 已统一使用 @/utils/format 导入
 
@@ -461,10 +495,77 @@ onMounted(() => {
   gap: 10px;
 }
 
-.warning-list {
-  display: grid;
+.opening-notice-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--color-border-base);
+  border-radius: 50%;
+  background: var(--color-warning-light, var(--color-bg-base));
+  color: var(--color-warning);
+  cursor: pointer;
+  transition: border-color 0.2s ease, background-color 0.2s ease;
+}
+
+.opening-notice-trigger:hover,
+.opening-notice-trigger:focus-visible {
+  border-color: var(--color-warning);
+  background: var(--color-bg-hover);
+  outline: none;
+}
+
+.opening-notices-popover {
+  display: flex;
+  flex-direction: column;
   gap: 10px;
-  margin-bottom: 20px;
+}
+
+.opening-notices-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text-primary);
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--color-border-lighter, var(--color-border-base));
+}
+
+.opening-notices-header-icon {
+  color: var(--color-warning);
+  font-size: 16px;
+}
+
+.opening-notices-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.opening-notice-item {
+  padding: 8px 10px;
+  border-radius: var(--border-radius-small, 4px);
+  background: var(--color-bg-section);
+  border-left: 3px solid var(--color-warning);
+}
+
+.opening-notice-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--color-text-primary);
+  line-height: 1.5;
+}
+
+.opening-notice-desc {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  line-height: 1.5;
 }
 
 .stats-row {

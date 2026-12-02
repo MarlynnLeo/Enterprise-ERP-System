@@ -140,6 +140,8 @@ export const financeStubs = {
   ElResult: { props: ['title', 'subTitle'], template: '<div><p>{{ title }}</p><p>{{ subTitle }}</p><slot name="extra"/></div>' },
   ElDropdown: Slot, ElDropdownMenu: Slot, ElDropdownItem: Slot,
   ElAlert: { props: ['title'], template: '<p>{{ title }}</p>' }, ElDivider: Slot,
+  ElBadge: { props: ['value'], template: '<span data-badge :data-badge-value="value"><slot/></span>' },
+  ElPopover: { template: '<div><slot name="reference"/><slot/></div>' },
   ElPopconfirm: { template: '<div><slot name="reference"/><button @click="$emit(\'confirm\')">确认操作</button></div>' },
   AppDialog: { props: ['modelValue', 'title'], template: '<section v-if="modelValue" :data-dialog="title"><slot/><slot name="footer"/></section>' },
   EmptyState: true, RelatedOrderDialog: true,
