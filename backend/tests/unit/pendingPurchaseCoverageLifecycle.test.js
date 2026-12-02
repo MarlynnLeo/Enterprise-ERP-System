@@ -8,13 +8,21 @@ jest.mock('../../src/services/NotificationService', () => ({
 jest.mock('../../src/utils/codeGenerator', () => ({
   CodeGenerators: { generatePurchaseRequisitionCode: jest.fn().mockResolvedValue('PR-SECOND') },
 }));
+jest.mock('../../src/config/businessRulesConfig', () => ({
+  getModuleRules: jest.fn().mockResolvedValue({
+    autoCreatePROnIssueShortage: true,
+    autoSubmitPROnIssueShortage: false,
+  }),
+}));
 
 const { DatabaseSync } = require('node:sqlite');
 const { pool } = require('../../src/config/db');
 const {
   getPendingRequisitionQtyByMaterial,
 } = require('../../src/services/business/PendingPurchaseCoverageService');
-const InventoryAlertService = require('../../src/services/business/InventoryAlertService');
+const {
+  createRequisitionFromOutboundShortage,
+} = require('../../src/services/business/ShortageRequisitionService');
 
 let fixture;
 let connection;
@@ -28,8 +36,10 @@ beforeEach(() => {
     CREATE TABLE materials (id INTEGER PRIMARY KEY, code TEXT, name TEXT, specs TEXT, unit_id INTEGER,
       min_stock REAL, location_id INTEGER, supplier_id INTEGER, status INTEGER, deleted_at TEXT);
     CREATE TABLE units (id INTEGER PRIMARY KEY, name TEXT);
+    CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT, status INTEGER);
     CREATE TABLE purchase_requisitions (id INTEGER PRIMARY KEY, requisition_number TEXT, request_date TEXT,
-      requester TEXT, real_name TEXT, remarks TEXT, status TEXT, created_at TEXT, updated_at TEXT, deleted_at TEXT);
+      requester TEXT, real_name TEXT, remarks TEXT, status TEXT, source_type TEXT, source_id INTEGER,
+      source_material_id INTEGER, created_by INTEGER, created_at TEXT, updated_at TEXT, deleted_at TEXT);
     CREATE TABLE purchase_requisition_items (id INTEGER PRIMARY KEY, requisition_id INTEGER, material_id INTEGER,
       material_code TEXT, material_name TEXT, specification TEXT, unit TEXT, unit_id INTEGER, quantity REAL);
     CREATE TABLE purchase_orders (id INTEGER PRIMARY KEY, order_no TEXT, requisition_id INTEGER, status TEXT, deleted_at TEXT);
@@ -67,6 +77,7 @@ beforeEach(() => {
     rollback: jest.fn(),
     release: jest.fn(),
     execute: jest.fn(async (sql, params = []) => {
+      if (sql.includes('FROM information_schema.COLUMNS')) return [[]];
       const statement = fixture.prepare(sql);
       if (statement.columns().length) return [statement.all(...params)];
       const result = statement.run(...params);
@@ -90,20 +101,26 @@ test('a full stock scan stays within MySQL bind limits even with many requested 
 });
 
 test('creates the second replenishment after the first posted purchase was consumed and deduplicates that new draft', async () => {
-  const first = await InventoryAlertService.checkLowStockAndCreateRequisition({
-    operator: 'audit',
-  });
-  expect(first.lowStockCount).toBe(0);
-  fixture.exec(
-    "INSERT INTO inventory_ledger (id, material_id, location_id, transaction_type, reference_type, reference_no, quantity) VALUES (2, 7, 1, 'production_outbound', 'outbound', 'OUT-CONSUME', -12)"
-  );
+  expect(await pending()).toBe(0);
 
-  const second = await InventoryAlertService.checkLowStockAndCreateRequisition({
-    operator: 'audit',
+  const second = await createRequisitionFromOutboundShortage(connection, {
+    outboundId: 201,
+    outboundNo: 'OUT-201',
+    operator: 'system',
+    shortageItems: [
+      {
+        material_id: 7,
+        material_code: 'RAW-7',
+        material_name: '原料',
+        unit_id: 1,
+        unit_name: '个',
+        shortage_quantity: 10,
+      },
+    ],
   });
 
   expect(second).toEqual(
-    expect.objectContaining({ requisitionCreated: true, requisitionNo: 'PR-SECOND' })
+    expect.objectContaining({ created: true, requisitionNo: 'PR-SECOND' })
   );
   expect(fixture.prepare('SELECT COUNT(*) AS total FROM purchase_requisitions').get().total).toBe(
     2
@@ -112,12 +129,25 @@ test('creates the second replenishment after the first posted purchase was consu
     fixture
       .prepare('SELECT quantity FROM purchase_requisition_items WHERE requisition_id = ?')
       .get(second.requisitionId).quantity
-  ).toBe(12);
-  const repeated = await InventoryAlertService.checkLowStockAndCreateRequisition({
-    operator: 'audit',
+  ).toBe(10);
+
+  const repeated = await createRequisitionFromOutboundShortage(connection, {
+    outboundId: 202,
+    outboundNo: 'OUT-202',
+    operator: 'system',
+    shortageItems: [
+      {
+        material_id: 7,
+        material_code: 'RAW-7',
+        material_name: '原料',
+        unit_id: 1,
+        unit_name: '个',
+        shortage_quantity: 10,
+      },
+    ],
   });
   expect(repeated).toEqual(
-    expect.objectContaining({ requisitionCreated: false, alreadyInRequisition: 1 })
+    expect.objectContaining({ created: false, reason: 'already_covered_by_pending_pr' })
   );
   expect(fixture.prepare('SELECT COUNT(*) AS total FROM purchase_requisitions').get().total).toBe(
     2
@@ -394,13 +424,25 @@ test.each(['ER_LOCK_DEADLOCK', 'ER_TABLEACCESS_DENIED_ERROR', 'PROTOCOL_CONNECTI
     );
 
     await expect(
-      InventoryAlertService.checkLowStockAndCreateRequisition({ operator: 'audit' })
+      createRequisitionFromOutboundShortage(connection, {
+        outboundId: 203,
+        outboundNo: 'OUT-203',
+        operator: 'system',
+        shortageItems: [
+          {
+            material_id: 7,
+            material_code: 'RAW-7',
+            material_name: '原料',
+            unit_id: 1,
+            unit_name: '个',
+            shortage_quantity: 5,
+          },
+        ],
+      })
     ).rejects.toBe(failure);
 
     expect(fixture.prepare('SELECT COUNT(*) AS total FROM purchase_requisitions').get().total).toBe(
       1
     );
-    expect(connection.commit).not.toHaveBeenCalled();
-    expect(connection.rollback).toHaveBeenCalledTimes(1);
   }
 );

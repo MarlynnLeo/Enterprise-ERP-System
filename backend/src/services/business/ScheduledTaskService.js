@@ -77,9 +77,6 @@ class ScheduledTaskService {
       this.scheduleDailyDatabaseBackup();
     }
 
-    // 每天上午9点执行库存预警检查并自动生成采购申请
-    this.scheduleLowStockAlertCheck();
-
     // 每天上午9:30执行逾期发票检查
     this.scheduleOverdueInvoiceCheck();
 
@@ -384,40 +381,6 @@ class ScheduledTaskService {
 
     task.start();
     this.tasks.set('inventoryConsistencyCheck', task);
-  }
-
-  /**
-   * 调度低库存预警检查任务
-   * 每天上午9点执行，检查低库存并自动生成采购申请
-   */
-  static scheduleLowStockAlertCheck() {
-    const task = cron.schedule(
-      '0 9 * * *',
-      () =>
-        this.runExclusive('lowStockAlertCheck', async () => {
-          try {
-            logger.info('开始执行低库存预警检查...');
-
-            const { resolveActorLabel } = require('../../utils/userUtils');
-            const result = await InventoryAlertService.checkLowStockAndCreateRequisition({
-              autoCreate: true,
-              operator: await resolveActorLabel(null),
-            });
-
-            logger.info(`低库存预警检查完成: ${result.message}`);
-          } catch (error) {
-            logger.error('低库存预警检查任务失败:', error);
-            await this.sendErrorNotification('低库存预警检查失败', error.message);
-          }
-        }),
-      {
-        scheduled: false,
-        timezone: 'Asia/Shanghai',
-      }
-    );
-
-    task.start();
-    this.tasks.set('lowStockAlertCheck', task);
   }
 
   /**
@@ -734,25 +697,6 @@ class ScheduledTaskService {
       }
     }
     return { checked: alerts.length, triggered };
-  }
-
-  /**
-   * 手动执行低库存预警检查
-   * @param {boolean} autoCreate 是否自动创建采购申请
-   * @returns {Promise<Object>} 检查结果
-   */
-  static async executeLowStockAlertManually(autoCreate = false) {
-    try {
-      logger.info('手动执行低库存预警检查...');
-      const result = await InventoryAlertService.checkLowStockAndCreateRequisition({
-        autoCreate,
-        operator: 'manual',
-      });
-      return result;
-    } catch (error) {
-      logger.error('手动低库存预警检查失败:', error);
-      throw error;
-    }
   }
 
   /**

@@ -692,48 +692,6 @@ router.get(
 // ========== 库存预警管理 ==========
 const InventoryAlertService = require('../services/business/InventoryAlertService');
 
-// 手动检查低库存预警（不自动创建采购申请）
-router.get(
-  '/alerts/low-stock/check',
-  requirePermission('inventory:stock:view'),
-  async (req, res) => {
-    try {
-      const result = await InventoryAlertService.checkLowStockAndCreateRequisition({
-        autoCreate: false,
-        operator: getUserIdentifierFromRequest(req),
-      });
-      ResponseHandler.success(res, result);
-    } catch (error) {
-      logger.error('检查低库存预警失败:', error);
-      ResponseHandler.error(res, error.message || '检查低库存预警失败', 'SERVER_ERROR', 500, error);
-    }
-  }
-);
-
-// 检查低库存并自动生成采购申请
-router.post(
-  '/alerts/low-stock/auto-requisition',
-  requirePermission('inventory:stock:edit'),
-  async (req, res) => {
-    try {
-      const result = await InventoryAlertService.checkLowStockAndCreateRequisition({
-        autoCreate: true,
-        operator: getUserIdentifierFromRequest(req),
-      });
-      ResponseHandler.success(res, result, result.message);
-    } catch (error) {
-      logger.error('自动生成采购申请失败:', error);
-      ResponseHandler.error(
-        res,
-        error.message || '自动生成采购申请失败',
-        'SERVER_ERROR',
-        500,
-        error
-      );
-    }
-  }
-);
-
 // 检查批次过期预警
 router.get(
   '/alerts/batch-expiry/check',

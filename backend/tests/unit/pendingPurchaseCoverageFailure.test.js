@@ -5,14 +5,20 @@ jest.mock('../../src/utils/logger', () => ({
 jest.mock('../../src/utils/codeGenerator', () => ({
   CodeGenerators: { generatePurchaseRequisitionCode: jest.fn().mockResolvedValue('PR-AUDIT') },
 }));
-jest.mock('../../src/services/NotificationService', () => ({ notifyByPermissions: jest.fn() }));
+jest.mock('../../src/config/businessRulesConfig', () => ({
+  getModuleRules: jest.fn().mockResolvedValue({
+    autoCreatePROnIssueShortage: true,
+    autoSubmitPROnIssueShortage: false,
+  }),
+}));
 
-const { pool } = require('../../src/config/db');
 const { CodeGenerators } = require('../../src/utils/codeGenerator');
 const {
   getPendingRequisitionQtyByMaterial,
 } = require('../../src/services/business/PendingPurchaseCoverageService');
-const InventoryAlertService = require('../../src/services/business/InventoryAlertService');
+const {
+  createRequisitionFromOutboundShortage,
+} = require('../../src/services/business/ShortageRequisitionService');
 
 function connection(failure) {
   return {
@@ -22,19 +28,17 @@ function connection(failure) {
     release: jest.fn().mockResolvedValue(),
     destroy: jest.fn().mockResolvedValue(),
     execute: jest.fn(async (sql) => {
+      if (sql.includes('FROM purchase_requisitions') && sql.includes('source_type')) return [[]];
       if (sql.includes('FROM purchase_requisition_items')) throw failure;
-      if (sql.includes('FROM materials m'))
+      if (sql.includes('FROM materials m') || sql.includes('FROM materials WHERE'))
         return [
           [
             {
               material_id: 7,
-              material_code: 'RAW-7',
-              material_name: '原料',
+              code: 'RAW-7',
+              name: '原料',
+              specs: '标准',
               unit_id: 1,
-              unit_name: '个',
-              current_quantity: 0,
-              safety_stock: 10,
-              shortage_quantity: 10,
             },
           ],
         ];
@@ -58,17 +62,27 @@ test.each(['ER_LOCK_DEADLOCK', 'ER_TABLEACCESS_DENIED_ERROR', 'PROTOCOL_CONNECTI
   async (code) => {
     const error = Object.assign(new Error('在途请购查询不可用'), { code });
     const conn = connection(error);
-    pool.getConnection.mockResolvedValueOnce(conn);
 
     await expect(
-      InventoryAlertService.checkLowStockAndCreateRequisition({ operator: 'audit' })
+      createRequisitionFromOutboundShortage(conn, {
+        outboundId: 88,
+        outboundNo: 'OUT-AUDIT',
+        operator: 'audit',
+        shortageItems: [
+          {
+            material_id: 7,
+            material_code: 'RAW-7',
+            material_name: '原料',
+            unit_id: 1,
+            unit_name: '个',
+            shortage_quantity: 10,
+          },
+        ],
+      })
     ).rejects.toBe(error);
 
     expect(CodeGenerators.generatePurchaseRequisitionCode).not.toHaveBeenCalled();
     expect(conn.execute.mock.calls.some(([sql]) => /INSERT\s+INTO/i.test(sql))).toBe(false);
-    expect(conn.commit).not.toHaveBeenCalled();
-    expect(conn.rollback).toHaveBeenCalledTimes(1);
-    expect(conn.release).toHaveBeenCalledTimes(1);
   }
 );
 
