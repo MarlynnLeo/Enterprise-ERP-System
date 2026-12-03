@@ -9,6 +9,10 @@ const { parsePagination } = require('../../utils/safePagination');
 const { releaseTransactionConnection } = require('../../utils/transactionConnection');
 const BomExplosionService = require('../BomExplosionService');
 const { findMaterial } = require('./AIMaterialResolver');
+const {
+  executeWithOperationalFallback,
+  operationalLocationStockSubquery,
+} = require('../../utils/operationalStockSql');
 
 const MAX_BOM_ITEMS = 2000;
 const MAX_DISPLAY_ITEMS = 100;
@@ -420,10 +424,16 @@ async function checkBomStock(args) {
   if (!materials.length) return failure('BOM 中没有可核算的叶子物料');
   const materialIds = [...new Set(materials.map((item) => item.materialId))];
   const placeholders = materialIds.map(() => '?').join(',');
-  const [stocks] = await pool.query(
-    `SELECT material_id, SUM(quantity) AS quantity FROM inventory_stock_balances
-     WHERE material_id IN (${placeholders}) AND batch_number <> '__LOCATION_LOCK__' GROUP BY material_id`,
-    materialIds
+  const [stocks] = await executeWithOperationalFallback(
+    pool,
+    (includePending) => ({
+      sql: `SELECT material_id, SUM(quantity) AS quantity FROM ${operationalLocationStockSubquery({
+        includePending,
+      })} op_sb
+       WHERE material_id IN (${placeholders}) GROUP BY material_id`,
+      params: materialIds,
+    }),
+    'query'
   );
   const [reservations] = await pool.query(
     `SELECT material_id, SUM(reserved_quantity) AS quantity FROM inventory_reservations

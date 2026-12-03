@@ -302,20 +302,12 @@ class ProductSalesTraceabilityService {
         await InventoryService.getCurrentStock(productId, row.location_id, connection, true, false);
       }
 
-      // 锁后再读 FIFO 批次视图，保证并发下不会重复分配
+      // 锁后再读 FIFO 批次视图（已包含待财务过账入出库），保证并发下不会重复分配
       const [availableBatches] = await connection.execute(
         `
         SELECT
           batch_number,
-          current_quantity + COALESCE((
-            SELECT SUM(l.signed_quantity)
-            FROM inventory_posting_lines l
-            JOIN inventory_posting_documents d ON d.id = l.posting_document_id
-            WHERE l.material_id = v.material_id AND l.location_id = v.location_id
-              AND CONVERT(l.batch_number USING utf8mb4) COLLATE utf8mb4_unicode_ci = CONVERT(v.batch_number USING utf8mb4) COLLATE utf8mb4_unicode_ci
-              AND d.finance_status = 'pending' AND d.posting_kind = 'movement'
-              AND l.posted_quantity IS NULL
-          ), 0) as available_quantity,
+          current_quantity as available_quantity,
           location_id,
           receipt_date
         FROM v_batch_stock v
@@ -348,24 +340,9 @@ class ProductSalesTraceabilityService {
       }
 
       if (remainingQuantity > 0) {
-        const [pendingInboundRows] = await connection.execute(
-          `SELECT COALESCE(SUM(l.signed_quantity), 0) AS pending_inbound_qty
-             FROM inventory_posting_lines l
-             JOIN inventory_posting_documents d ON d.id = l.posting_document_id
-            WHERE l.material_id = ?
-              AND l.signed_quantity > 0
-              AND d.finance_status = 'pending'
-              AND d.posting_kind = 'movement'`,
-          [productId]
-        );
-        const pendingInboundQty = Number(pendingInboundRows?.[0]?.pending_inbound_qty || 0);
-        const stockHint =
-          pendingInboundQty > 0
-            ? `（另有 ${pendingInboundQty} 件入库过账单待财务审核，请先由财务人员完成入库过账审核后再办理销售出库）`
-            : '';
         throw Object.assign(
           new Error(
-            `成品“${productCode || '所选物料'}”可用库存不足，缺少数量: ${remainingQuantity}${stockHint}`
+            `成品“${productCode || '所选物料'}”可用库存不足，缺少数量: ${remainingQuantity}`
           ),
           {
             statusCode: 400,

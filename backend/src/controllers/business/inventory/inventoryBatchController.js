@@ -11,10 +11,11 @@ const { getMaterialBatchNumber } = require('./helpers');
 const { mapKeysToSnake } = require('../../../utils/fieldMap');
 
 const db = require('../../../config/db');
-
-// 统一库存查询子查询（基于 inventory_ledger 单表架构聚合计算当前库存）
-const STOCK_SUBQUERY = `(SELECT material_id, location_id, COALESCE(SUM(quantity), 0) as quantity, MAX(updated_at) as updated_at FROM inventory_stock_balances WHERE batch_number <> '__LOCATION_LOCK__' GROUP BY material_id, location_id)`;
-// DRY: 两处引用相同子查询，统一使用 STOCK_SUBQUERY
+const {
+  executeWithOperationalFallback,
+  operationalLocationStockSubquery,
+  operationalLedgerUnionSubquery,
+} = require('../../../utils/operationalStockSql');
 
 // 引入库存一致性校验服务
 
@@ -49,27 +50,31 @@ const getBatchMaterialStock = async (req, res) => {
       params.push(item.materialId, item.locationId);
     });
 
-    const query = `
-      SELECT
-        m.id as material_id,
-        m.code as material_code,
-        m.name as material_name,
-        m.specs as specification,
-        u.id as unit_id,
-        u.name as unit_name,
-        s.location_id,
-        l.name as location_name,
-        COALESCE(s.quantity, 0) as quantity,
-        COALESCE(s.quantity, 0) as stock_quantity,
-        0 as stock_id
-      FROM materials m
-      LEFT JOIN units u ON u.id = m.unit_id
-      LEFT JOIN ${STOCK_SUBQUERY} s ON m.id = s.material_id
-      LEFT JOIN locations l ON s.location_id = l.id
-      WHERE (${materialConditions})
-    `;
-
-    const [rows] = await connection.execute(query, params);
+    const [rows] = await executeWithOperationalFallback(connection, (includePending) => ({
+      sql: `
+        SELECT
+          m.id as material_id,
+          m.code as material_code,
+          m.name as material_name,
+          m.specs as specification,
+          u.id as unit_id,
+          u.name as unit_name,
+          s.location_id,
+          l.name as location_name,
+          COALESCE(s.quantity, 0) as quantity,
+          COALESCE(s.quantity, 0) as stock_quantity,
+          0 as stock_id
+        FROM materials m
+        LEFT JOIN units u ON u.id = m.unit_id
+        LEFT JOIN ${operationalLocationStockSubquery({
+          includePending,
+          withUpdatedAt: true,
+        })} s ON m.id = s.material_id
+        LEFT JOIN locations l ON s.location_id = l.id
+        WHERE (${materialConditions})
+      `,
+      params,
+    }));
 
     // 创建结果映射，确保每个请求的物料都有对应的结果
     const resultMap = new Map();
@@ -152,34 +157,38 @@ const getBatchInventory = async (req, res) => {
         : '';
     const inventoryParams = [...materialIdList, ...effectiveLocationIdList];
 
-    // 优化的库存查询SQL - 优先使用事务记录聚合，库存表作为补充
-    const inventoryQuery = `
-      WITH stock_inventory AS (
+    // 优化的库存查询SQL - 统一包含待财务过账业务变动
+    const [inventoryResults] = await executeWithOperationalFallback(connection, (includePending) => ({
+      sql: `
+        WITH stock_inventory AS (
+          SELECT
+            material_id,
+            location_id,
+            quantity as stock_quantity
+          FROM ${operationalLocationStockSubquery({
+            includePending,
+            withUpdatedAt: true,
+          })} as current_stock
+          WHERE material_id IN (${materialPlaceholders}) ${locationFilter}
+          AND quantity > 0
+        )
         SELECT
-          material_id,
-          location_id,
-          quantity as stock_quantity
-        FROM ${STOCK_SUBQUERY} as current_stock
-        WHERE material_id IN (${materialPlaceholders}) ${locationFilter}
-        AND quantity > 0
-      )
-      SELECT
-        s.material_id as material_id,
-        s.location_id as location_id,
-        COALESCE(s.stock_quantity, 0) as quantity,
-        'stock_balance' as source,
-        m.name as material_name,
-        m.code as material_code,
-        u.name as unit,
-        l.name as location_name
-      FROM stock_inventory s
-      LEFT JOIN materials m ON s.material_id = m.id
-      LEFT JOIN units u ON m.unit_id = u.id
-      LEFT JOIN locations l ON s.location_id = l.id
-      ORDER BY material_id, location_id
-    `;
-
-    const [inventoryResults] = await connection.execute(inventoryQuery, inventoryParams);
+          s.material_id as material_id,
+          s.location_id as location_id,
+          COALESCE(s.stock_quantity, 0) as quantity,
+          'stock_balance' as source,
+          m.name as material_name,
+          m.code as material_code,
+          u.name as unit,
+          l.name as location_name
+        FROM stock_inventory s
+        LEFT JOIN materials m ON s.material_id = m.id
+        LEFT JOIN units u ON m.unit_id = u.id
+        LEFT JOIN locations l ON s.location_id = l.id
+        ORDER BY material_id, location_id
+      `,
+      params: inventoryParams,
+    }));
 
     // 构建结果映射
     const inventoryMap = {};
@@ -286,54 +295,54 @@ const getBatchInventoryDetail = async (req, res) => {
       return ResponseHandler.error(res, '请选择物料', 'BAD_REQUEST', 400);
     }
 
-    // ✅ 单表架构：从 inventory_ledger 聚合查询批次库存
-    // 修复：移除对 location_id 的强制聚合，使得同批次跨库位可以合并展示，并过滤掉数量<=0的无意义批次及错误的无批次负结存
-    const query = `
-      SELECT
-        vbs.material_id,
-        m.code as material_code,
-        m.name as material_name,
-        vbs.batch_number,
-        ? as location_id,
-        wl.name as location_name,
-        vbs.current_quantity,
-        vbs.current_quantity as available_quantity,
-        0 as reserved_quantity,
-        vbs.current_quantity as original_quantity,
-        u.name as unit_name,
-        vbs.receipt_date as first_in_date,
-        vbs.last_transaction_date,
-        vbs.expiry_date,
-        'active' as status,
-        vbs.unit_cost,
-        (vbs.current_quantity * COALESCE(vbs.unit_cost, 0)) as total_cost,
-        vbs.supplier_name
-      FROM (
-        SELECT
-          material_id,
-          COALESCE(batch_number, '[无批次]') as batch_number,
-          SUM(quantity) as current_quantity,
-          MIN(created_at) as receipt_date,
-          MAX(created_at) as last_transaction_date,
-          MAX(unit_cost) as unit_cost,
-          MAX(supplier_name) as supplier_name,
-          MAX(expiry_date) as expiry_date
-        FROM inventory_ledger
-        WHERE material_id = ? ${location_id ? 'AND location_id = ?' : ''}
-        GROUP BY material_id, COALESCE(batch_number, '[无批次]')
-        HAVING SUM(quantity) > 0
-      ) vbs
-      LEFT JOIN materials m ON vbs.material_id = m.id
-      LEFT JOIN locations wl ON wl.id = ?
-      LEFT JOIN units u ON m.unit_id = u.id
-      ORDER BY vbs.receipt_date ASC
-    `;
-
     const params = [location_id || null, material_id];
     if (location_id) params.push(location_id);
     params.push(location_id || null);
 
-    const [rows] = await db.pool.execute(query, params);
+    // 统一聚合正式台账与待财务过账批次流水
+    const [rows] = await executeWithOperationalFallback(db.pool, (includePending) => ({
+      sql: `
+        SELECT
+          vbs.material_id,
+          m.code as material_code,
+          m.name as material_name,
+          vbs.batch_number,
+          ? as location_id,
+          wl.name as location_name,
+          vbs.current_quantity,
+          vbs.current_quantity as available_quantity,
+          0 as reserved_quantity,
+          vbs.current_quantity as original_quantity,
+          u.name as unit_name,
+          vbs.receipt_date as first_in_date,
+          vbs.last_transaction_date,
+          vbs.expiry_date,
+          'active' as status,
+          vbs.unit_cost,
+          (vbs.current_quantity * COALESCE(vbs.unit_cost, 0)) as total_cost,
+          vbs.supplier_name
+        FROM (
+          SELECT
+            material_id,
+            COALESCE(batch_number, '[无批次]') as batch_number,
+            SUM(quantity) as current_quantity,
+            MIN(created_at) as receipt_date,
+            MAX(created_at) as last_transaction_date,
+            MAX(unit_cost) as unit_cost,
+            MAX(supplier_name) as supplier_name,
+            MAX(expiry_date) as expiry_date
+          FROM ${operationalLedgerUnionSubquery({ includePending })} op_ledger
+          WHERE material_id = ? ${location_id ? 'AND location_id = ?' : ''}
+          GROUP BY material_id, COALESCE(batch_number, '[无批次]')
+          HAVING SUM(quantity) > 0
+        ) vbs
+        LEFT JOIN materials m ON vbs.material_id = m.id
+        LEFT JOIN locations wl ON wl.id = ?
+        LEFT JOIN units u ON m.unit_id = u.id
+        ORDER BY vbs.receipt_date ASC
+      `,
+      params,
+    }));
 
     ResponseHandler.success(res, rows, '获取批次库存成功');
   } catch (error) {
@@ -354,39 +363,35 @@ const getBatchTransactionsDetail = async (req, res) => {
       return ResponseHandler.error(res, '物料和批次号不能为空', 'BAD_REQUEST', 400);
     }
 
-    // 单表架构：直接查询 inventory_ledger
-    const query = `
-      SELECT
-        il.id,
-        il.batch_number,
-        il.material_id,
-        m.code as material_code,
-        m.name as material_name,
-        il.transaction_type,
-        il.quantity,
-        il.location_id,
-        l.name as location_name,
-        il.reference_no,
-        il.reference_type,
-        il.operator,
-        il.remark,
-        il.created_at as date,
-        il.before_quantity,
-        il.after_quantity
-      FROM inventory_ledger il
-      LEFT JOIN materials m ON il.material_id = m.id
-      LEFT JOIN locations l ON il.location_id = l.id
-      WHERE il.material_id = ?
-        AND (il.batch_number = ? OR (il.batch_number IS NULL AND ? = '[无批次]') OR (il.batch_number = '' AND ? = '[无批次]'))
-      ORDER BY il.created_at DESC
-    `;
-
-    const [rows] = await db.pool.execute(query, [
-      material_id,
-      batch_number,
-      batch_number,
-      batch_number,
-    ]);
+    // 统一查询正式台账与待财务过账流水
+    const [rows] = await executeWithOperationalFallback(db.pool, (includePending) => ({
+      sql: `
+        SELECT
+          il.id,
+          il.batch_number,
+          il.material_id,
+          m.code as material_code,
+          m.name as material_name,
+          il.transaction_type,
+          il.quantity,
+          il.location_id,
+          l.name as location_name,
+          il.reference_no,
+          il.reference_type,
+          il.operator,
+          il.remark,
+          il.created_at as date,
+          il.before_quantity,
+          il.after_quantity
+        FROM ${operationalLedgerUnionSubquery({ includePending })} il
+        LEFT JOIN materials m ON il.material_id = m.id
+        LEFT JOIN locations l ON il.location_id = l.id
+        WHERE il.material_id = ?
+          AND (il.batch_number = ? OR (il.batch_number IS NULL AND ? = '[无批次]') OR (il.batch_number = '' AND ? = '[无批次]'))
+        ORDER BY il.created_at DESC
+      `,
+      params: [material_id, batch_number, batch_number, batch_number],
+    }));
 
     ResponseHandler.success(res, rows, '获取批次流水成功');
   } catch (error) {

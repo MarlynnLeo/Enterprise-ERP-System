@@ -15,6 +15,12 @@ const BusinessTypeService = require('../../../services/BusinessTypeService');
 const DataScopeService = require('../../../services/DataScopeService');
 const Precision = require('../../../utils/precision');
 const { toLocalDateString } = require('../../../utils/dateUtils');
+const {
+  executeWithOperationalFallback,
+  operationalLocationStockSubquery,
+  operationalMaterialStockSubquery,
+  operationalLedgerUnionSubquery,
+} = require('../../../utils/operationalStockSql');
 
 async function resolveLedgerTransactionTypeFilter(transactionType, tableAlias = 'inventory_ledger') {
   const raw = String(transactionType || '').trim();
@@ -187,82 +193,77 @@ const _insertInventoryLedgerLocal = async (
 
 const _getStockStatistics = async (req, res) => {
   try {
-    const ledgerScope = '';
-    const ledgerScopeNoAlias = '';
     const materialScope = '';
-    // 并行执行四组查询：基础统计、金额总计、分类金额 Top5、仓库金额（直接走连接池并发 + 实时余额表）
+    // 并行执行四组查询：基础统计、金额总计、分类金额 Top5、仓库金额（含待财务过账实时业务可用库存）
     const [statsResult, valueResult, categoryValueResult, locationValueResult] =
       await Promise.all([
         // 1. 基础数量统计
-        db.pool.execute(`
-          SELECT
-            (SELECT COUNT(id) FROM materials m WHERE 1 = 1${materialScope}) as total_items,
-            (SELECT COUNT(DISTINCT location_id) FROM inventory_stock_balances WHERE batch_number <> '__LOCATION_LOCK__'${ledgerScopeNoAlias}) as total_locations,
-            SUM(CASE WHEN max_qty < safety_stock OR max_qty IS NULL THEN 1 ELSE 0 END) as low_stock,
-            SUM(CASE WHEN max_qty IS NULL OR max_qty <= 0 THEN 1 ELSE 0 END) as out_of_stock
-          FROM (
-            SELECT m.id, MAX(s.quantity) as max_qty, m.safety_stock
-            FROM materials m
-            LEFT JOIN (
-              SELECT il.material_id, il.location_id, SUM(il.quantity) as quantity
-              FROM inventory_stock_balances il
-              WHERE COALESCE(il.batch_number, '') <> '__LOCATION_LOCK__'${ledgerScope}
-              GROUP BY il.material_id, il.location_id
-            ) s ON m.id = s.material_id
-            WHERE 1 = 1${materialScope}
-            GROUP BY m.id, m.safety_stock
-          ) AS stock_summary
-        `),
+        executeWithOperationalFallback(db.pool, (includePending) => ({
+          sql: `
+            SELECT
+              (SELECT COUNT(id) FROM materials m WHERE 1 = 1${materialScope}) as total_items,
+              (SELECT COUNT(DISTINCT location_id) FROM ${operationalLocationStockSubquery({
+                includePending,
+                havingClause: 'HAVING SUM(quantity) <> 0',
+              })} loc_cnt) as total_locations,
+              SUM(CASE WHEN max_qty < safety_stock OR max_qty IS NULL THEN 1 ELSE 0 END) as low_stock,
+              SUM(CASE WHEN max_qty IS NULL OR max_qty <= 0 THEN 1 ELSE 0 END) as out_of_stock
+            FROM (
+              SELECT m.id, MAX(s.quantity) as max_qty, m.safety_stock
+              FROM materials m
+              LEFT JOIN ${operationalLocationStockSubquery({ includePending })} s ON m.id = s.material_id
+              WHERE 1 = 1${materialScope}
+              GROUP BY m.id, m.safety_stock
+            ) AS stock_summary
+          `,
+        })),
         // 2. 库存总金额
-        db.pool.execute(`
-          SELECT
-            COALESCE(SUM(current_stock.quantity * IFNULL(m.cost_price, 0)), 0) as totalValue
-          FROM (
-            SELECT il.material_id, SUM(il.quantity) as quantity
-            FROM inventory_stock_balances il
-            WHERE COALESCE(il.batch_number, '') <> '__LOCATION_LOCK__'${ledgerScope}
-            GROUP BY il.material_id
-            HAVING SUM(il.quantity) > 0
-          ) current_stock
-          LEFT JOIN materials m ON current_stock.material_id = m.id
-        `),
+        executeWithOperationalFallback(db.pool, (includePending) => ({
+          sql: `
+            SELECT
+              COALESCE(SUM(current_stock.quantity * IFNULL(m.cost_price, 0)), 0) as totalValue
+            FROM ${operationalMaterialStockSubquery({
+              includePending,
+              havingClause: 'HAVING SUM(op_mat_loc.quantity) > 0',
+            })} current_stock
+            LEFT JOIN materials m ON current_stock.material_id = m.id
+          `,
+        })),
         // 3. 按分类汇总金额 Top 5
-        db.pool.execute(`
-          SELECT
-            COALESCE(c.name, '未分类') as category_name,
-            COALESCE(SUM(current_stock.quantity * IFNULL(m.cost_price, 0)), 0) as total_value,
-            COUNT(DISTINCT current_stock.material_id) as item_count
-          FROM (
-            SELECT il.material_id, SUM(il.quantity) as quantity
-            FROM inventory_stock_balances il
-            WHERE COALESCE(il.batch_number, '') <> '__LOCATION_LOCK__'${ledgerScope}
-            GROUP BY il.material_id
-            HAVING SUM(il.quantity) > 0
-          ) current_stock
-          LEFT JOIN materials m ON current_stock.material_id = m.id
-          LEFT JOIN categories c ON m.category_id = c.id
-          GROUP BY c.id, c.name
-          ORDER BY total_value DESC
-          LIMIT 5
-        `),
+        executeWithOperationalFallback(db.pool, (includePending) => ({
+          sql: `
+            SELECT
+              COALESCE(c.name, '未分类') as category_name,
+              COALESCE(SUM(current_stock.quantity * IFNULL(m.cost_price, 0)), 0) as total_value,
+              COUNT(DISTINCT current_stock.material_id) as item_count
+            FROM ${operationalMaterialStockSubquery({
+              includePending,
+              havingClause: 'HAVING SUM(op_mat_loc.quantity) > 0',
+            })} current_stock
+            LEFT JOIN materials m ON current_stock.material_id = m.id
+            LEFT JOIN categories c ON m.category_id = c.id
+            GROUP BY c.id, c.name
+            ORDER BY total_value DESC
+            LIMIT 5
+          `,
+        })),
         // 4. 按仓库汇总金额
-        db.pool.execute(`
-          SELECT
-            COALESCE(l.name, '未分配库位') as location_name,
-            COALESCE(SUM(current_stock.quantity * IFNULL(m.cost_price, 0)), 0) as total_value,
-            COUNT(DISTINCT current_stock.material_id) as item_count
-          FROM (
-            SELECT il.material_id, il.location_id, SUM(il.quantity) as quantity
-            FROM inventory_stock_balances il
-            WHERE il.batch_number <> '__LOCATION_LOCK__'${ledgerScope}
-            GROUP BY il.material_id, il.location_id
-            HAVING SUM(il.quantity) > 0
-          ) current_stock
-          LEFT JOIN materials m ON current_stock.material_id = m.id
-          LEFT JOIN locations l ON current_stock.location_id = l.id
-          GROUP BY current_stock.location_id, l.name
-          ORDER BY total_value DESC
-        `),
+        executeWithOperationalFallback(db.pool, (includePending) => ({
+          sql: `
+            SELECT
+              COALESCE(l.name, '未分配库位') as location_name,
+              COALESCE(SUM(current_stock.quantity * IFNULL(m.cost_price, 0)), 0) as total_value,
+              COUNT(DISTINCT current_stock.material_id) as item_count
+            FROM ${operationalLocationStockSubquery({
+              includePending,
+              havingClause: 'HAVING SUM(quantity) > 0',
+            })} current_stock
+            LEFT JOIN materials m ON current_stock.material_id = m.id
+            LEFT JOIN locations l ON current_stock.location_id = l.id
+            GROUP BY current_stock.location_id, l.name
+            ORDER BY total_value DESC
+          `,
+        })),
       ]);
 
     const statistics = {
@@ -407,67 +408,76 @@ const getTransactionList = async (req, res) => {
 
     const whereClause = conditions.length > 0 ? 'WHERE ' + conditions.join(' AND ') : '';
 
-    // 查询总记录数 - 使用新的单表架构
-    const [countResult] = await connection.query(
-      `SELECT COUNT(*) as total
-       FROM inventory_ledger
-       LEFT JOIN materials ON inventory_ledger.material_id = materials.id
-       ${whereClause}`,
-      params
+    // 查询总记录数 - 含待财务过账业务流水
+    const [countResult] = await executeWithOperationalFallback(
+      connection,
+      (includePending) => ({
+        sql: `SELECT COUNT(*) as total
+         FROM ${operationalLedgerUnionSubquery({ includePending })} inventory_ledger
+         LEFT JOIN materials ON inventory_ledger.material_id = materials.id
+         ${whereClause}`,
+        params,
+      }),
+      'query'
     );
 
     const total = countResult[0].total;
 
-    // 查询流水数据 - 使用新的单表架构
-    const query = `
-      SELECT
-        inventory_ledger.id,
-        inventory_ledger.material_id as materialId,
-        materials.code as materialCode,
-        materials.name as materialName,
-        inventory_ledger.location_id as locationId,
-        locations.name as locationName,
-        inventory_ledger.transaction_type as transactionType,
-        inventory_ledger.quantity,
-        inventory_ledger.unit_id as unitId,
-        units.name as unitName,
-        inventory_ledger.reference_no as referenceNo,
-        inventory_ledger.reference_type as referenceType,
-        CASE
-          WHEN inventory_ledger.operator = 'system' THEN '系统'
-          ELSE COALESCE(users.real_name, users.username, inventory_ledger.operator)
-        END as operator,
-        inventory_ledger.remark as remarks,
-        inventory_ledger.before_quantity as beforeQuantity,
-        inventory_ledger.after_quantity as afterQuantity,
-        inventory_ledger.transaction_no as transactionNo,
-        COALESCE(
-          NULLIF(inventory_ledger.total_value, 0),
-          ABS(COALESCE(inventory_ledger.quantity, 0)) *
-            COALESCE(NULLIF(inventory_ledger.unit_cost, 0), materials.cost_price, 0),
-          0
-        ) as amount,
-        DATE_FORMAT(COALESCE(inventory_ledger.transaction_date, DATE(inventory_ledger.created_at)), '%Y-%m-%d') as transactionDate,
-        DATE_FORMAT(inventory_ledger.created_at, '%Y-%m-%d %H:%i:%s') as transactionTime,
-        inventory_ledger.created_at as createdAt,
-        'ledger' as source_table
-      FROM
-        inventory_ledger
-      LEFT JOIN
-        materials ON inventory_ledger.material_id = materials.id
-      LEFT JOIN
-        locations ON inventory_ledger.location_id = locations.id
-      LEFT JOIN
-        units ON inventory_ledger.unit_id = units.id
-      LEFT JOIN
-        users ON CONVERT(inventory_ledger.operator USING utf8mb4) = CONVERT(users.username USING utf8mb4)
-      ${whereClause}
-      ORDER BY ${safeSortField} ${safeSortOrder}
-      LIMIT ${pagination.limit} OFFSET ${pagination.offset}
-    `;
-
-    // 注意：LIMIT 和 OFFSET 不能使用参数绑定，必须直接嵌入 SQL
-    const [transactions] = await connection.query(query, params);
+    // 查询流水数据 - 含待财务过账业务流水
+    const [transactions] = await executeWithOperationalFallback(
+      connection,
+      (includePending) => ({
+        sql: `
+          SELECT
+            inventory_ledger.id,
+            inventory_ledger.material_id as materialId,
+            materials.code as materialCode,
+            materials.name as materialName,
+            inventory_ledger.location_id as locationId,
+            locations.name as locationName,
+            inventory_ledger.transaction_type as transactionType,
+            inventory_ledger.quantity,
+            inventory_ledger.unit_id as unitId,
+            units.name as unitName,
+            inventory_ledger.reference_no as referenceNo,
+            inventory_ledger.reference_type as referenceType,
+            CASE
+              WHEN inventory_ledger.operator = 'system' THEN '系统'
+              ELSE COALESCE(users.real_name, users.username, inventory_ledger.operator)
+            END as operator,
+            inventory_ledger.remark as remarks,
+            inventory_ledger.before_quantity as beforeQuantity,
+            inventory_ledger.after_quantity as afterQuantity,
+            inventory_ledger.transaction_no as transactionNo,
+            COALESCE(
+              NULLIF(inventory_ledger.total_value, 0),
+              ABS(COALESCE(inventory_ledger.quantity, 0)) *
+                COALESCE(NULLIF(inventory_ledger.unit_cost, 0), materials.cost_price, 0),
+              0
+            ) as amount,
+            DATE_FORMAT(COALESCE(inventory_ledger.transaction_date, DATE(inventory_ledger.created_at)), '%Y-%m-%d') as transactionDate,
+            DATE_FORMAT(inventory_ledger.created_at, '%Y-%m-%d %H:%i:%s') as transactionTime,
+            inventory_ledger.created_at as createdAt,
+            ${includePending ? 'inventory_ledger.finance_status' : "'approved'"} as financeStatus,
+            ${includePending ? 'inventory_ledger.source_table' : "'ledger'"} as source_table
+          FROM
+            ${operationalLedgerUnionSubquery({ includePending })} inventory_ledger
+          LEFT JOIN
+            materials ON inventory_ledger.material_id = materials.id
+          LEFT JOIN
+            locations ON inventory_ledger.location_id = locations.id
+          LEFT JOIN
+            units ON inventory_ledger.unit_id = units.id
+          LEFT JOIN
+            users ON CONVERT(inventory_ledger.operator USING utf8mb4) = CONVERT(users.username USING utf8mb4)
+          ${whereClause}
+          ORDER BY ${safeSortField} ${safeSortOrder}
+          LIMIT ${pagination.limit} OFFSET ${pagination.offset}
+        `,
+        params,
+      }),
+      'query'
+    );
     const inventoryTypeRules = await BusinessTypeService.getTypesByGroup('inventory_transaction');
     const inventoryTypeMap = Object.fromEntries(
       inventoryTypeRules.map((item) => [item.code, item.name])
@@ -566,43 +576,47 @@ const getTransactionList = async (req, res) => {
       : null;
     const statsQueryParams = [...increaseTypes, ...decreaseTypes, ...transferTypes, ...statsParams];
 
-    // 查询所有统计数据 - 使用新的单表架构
-    const [statsResult] = await connection.query(
-      `SELECT
-         COUNT(*) as totalTransactions,
-         SUM(CASE
-           WHEN ${increasePlaceholders ? `inventory_ledger.transaction_type IN (${increasePlaceholders})` : '1=0'} THEN 1
-           ELSE 0
-         END) as inboundCount,
-         SUM(CASE
-           WHEN ${decreasePlaceholders ? `inventory_ledger.transaction_type IN (${decreasePlaceholders})` : '1=0'} THEN 1
-           ELSE 0
-         END) as outboundCount,
-         SUM(CASE
-           WHEN ${transferPlaceholders ? `inventory_ledger.transaction_type IN (${transferPlaceholders})` : '1=0'} THEN 1
-           ELSE 0
-         END) as transferCount,
-         SUM(CASE
-           WHEN LOWER(inventory_ledger.transaction_type) = 'check' OR LOWER(inventory_ledger.transaction_type) = '盘点' THEN 1
-           ELSE 0
-         END) as checkCount,
-         SUM(ABS(inventory_ledger.quantity)) as totalQuantity,
-         COALESCE(
-           SUM(
-             COALESCE(
-               NULLIF(inventory_ledger.total_value, 0),
-               ABS(COALESCE(inventory_ledger.quantity, 0)) *
-                 COALESCE(NULLIF(inventory_ledger.unit_cost, 0), m_stats.cost_price, 0),
-               0
-             )
-           ),
-           0
-         ) as totalAmount,
-         COUNT(DISTINCT inventory_ledger.operator) as uniqueOperators
-       FROM inventory_ledger
-       LEFT JOIN materials m_stats ON inventory_ledger.material_id = m_stats.id
-       ${whereClauseForStats}`,
-      statsQueryParams
+    // 查询所有统计数据 - 含待财务过账业务流水
+    const [statsResult] = await executeWithOperationalFallback(
+      connection,
+      (includePending) => ({
+        sql: `SELECT
+           COUNT(*) as totalTransactions,
+           SUM(CASE
+             WHEN ${increasePlaceholders ? `inventory_ledger.transaction_type IN (${increasePlaceholders})` : '1=0'} THEN 1
+             ELSE 0
+           END) as inboundCount,
+           SUM(CASE
+             WHEN ${decreasePlaceholders ? `inventory_ledger.transaction_type IN (${decreasePlaceholders})` : '1=0'} THEN 1
+             ELSE 0
+           END) as outboundCount,
+           SUM(CASE
+             WHEN ${transferPlaceholders ? `inventory_ledger.transaction_type IN (${transferPlaceholders})` : '1=0'} THEN 1
+             ELSE 0
+           END) as transferCount,
+           SUM(CASE
+             WHEN LOWER(inventory_ledger.transaction_type) = 'check' OR LOWER(inventory_ledger.transaction_type) = '盘点' THEN 1
+             ELSE 0
+           END) as checkCount,
+           SUM(ABS(inventory_ledger.quantity)) as totalQuantity,
+           COALESCE(
+             SUM(
+               COALESCE(
+                 NULLIF(inventory_ledger.total_value, 0),
+                 ABS(COALESCE(inventory_ledger.quantity, 0)) *
+                   COALESCE(NULLIF(inventory_ledger.unit_cost, 0), m_stats.cost_price, 0),
+                 0
+               )
+             ),
+             0
+           ) as totalAmount,
+           COUNT(DISTINCT inventory_ledger.operator) as uniqueOperators
+         FROM ${operationalLedgerUnionSubquery({ includePending })} inventory_ledger
+         LEFT JOIN materials m_stats ON inventory_ledger.material_id = m_stats.id
+         ${whereClauseForStats}`,
+        params: statsQueryParams,
+      }),
+      'query'
     );
 
     // 处理统计数据

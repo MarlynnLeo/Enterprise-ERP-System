@@ -9,6 +9,10 @@ const { desensitizeDataForUser } = require('../../../utils/desensitizer');
 const { pool: dbPool } = require('../../../config/db');
 const FileAccessService = require('../../../services/FileAccessService');
 const { mapKeysToSnake } = require('../../../utils/fieldMap');
+const {
+  executeWithOperationalFallback,
+  operationalLocationStockSubquery,
+} = require('../../../utils/operationalStockSql');
 
 const materialService = require('../../../services/materialService');
 
@@ -332,32 +336,37 @@ const materialController = {
     try {
       const { pool: dbPool } = require('../../../config/db');
 
-      // ✅ 使用 inventory_stock_balances 汇总一次替代每行关联子查询全扫 inventory_ledger
-      const [result] = await dbPool.query(`
-        WITH sb_loc AS (
-          SELECT material_id, location_id, SUM(quantity) AS qty
-          FROM inventory_stock_balances
-          WHERE batch_number <> '__LOCATION_LOCK__'
-          GROUP BY material_id, location_id
-        ),
-        sb_total AS (
-          SELECT material_id, SUM(qty) AS qty
-          FROM sb_loc
-          GROUP BY material_id
-        )
-        SELECT
-          COUNT(*) as total,
-          SUM(CASE WHEN m.status = 1 THEN 1 ELSE 0 END) as active,
-          SUM(CASE WHEN m.status = 0 THEN 1 ELSE 0 END) as inactive,
-          SUM(CASE WHEN m.min_stock > 0 AND m.min_stock >= COALESCE(
-            CASE WHEN m.location_id IS NULL THEN st.qty ELSE sl.qty END,
-            0
-          ) THEN 1 ELSE 0 END) as lowStock
-        FROM materials m
-        LEFT JOIN sb_total st ON m.location_id IS NULL AND st.material_id = m.id
-        LEFT JOIN sb_loc sl ON m.location_id IS NOT NULL AND sl.material_id = m.id AND sl.location_id = m.location_id
-        WHERE m.deleted_at IS NULL
-      `);
+      // 统一汇总正式余额与待财务过账业务变动
+      const [result] = await executeWithOperationalFallback(
+        dbPool,
+        (includePending) => ({
+          sql: `
+            WITH sb_loc AS (
+              SELECT material_id, location_id, quantity AS qty
+              FROM ${operationalLocationStockSubquery({ includePending })} op_sb_loc
+            ),
+            sb_total AS (
+              SELECT material_id, SUM(qty) AS qty
+              FROM sb_loc
+              GROUP BY material_id
+            )
+            SELECT
+              COUNT(*) as total,
+              SUM(CASE WHEN m.status = 1 THEN 1 ELSE 0 END) as active,
+              SUM(CASE WHEN m.status = 0 THEN 1 ELSE 0 END) as inactive,
+              SUM(CASE WHEN m.min_stock > 0 AND m.min_stock >= COALESCE(
+                CASE WHEN m.location_id IS NULL THEN st.qty ELSE sl.qty END,
+                0
+              ) THEN 1 ELSE 0 END) as lowStock
+            FROM materials m
+            LEFT JOIN sb_total st ON m.location_id IS NULL AND st.material_id = m.id
+            LEFT JOIN sb_loc sl ON m.location_id IS NOT NULL AND sl.material_id = m.id AND sl.location_id = m.location_id
+            WHERE m.deleted_at IS NULL
+          `,
+          params: [],
+        }),
+        'query'
+      );
 
       ResponseHandler.success(res, result[0], '获取物料统计成功');
     } catch (error) {

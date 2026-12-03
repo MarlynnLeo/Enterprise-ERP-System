@@ -17,6 +17,10 @@ const { PRODUCTION_STATUS_KEYS } = require('../../../constants/systemConstants')
 const ScopeGuard = require('../../../authorization/ScopeGuard');
 const Precision = require('../../../utils/precision');
 const { roundQuantity } = require('../../../utils/quantity');
+const {
+  executeWithOperationalFallback,
+  operationalLocationStockSubquery,
+} = require('../../../utils/operationalStockSql');
 
 // 采购状态常量
 const PURCHASE_PENDING = 'pending';
@@ -189,81 +193,81 @@ exports.getMaterialShortageSummary = async (req, res) => {
       PRODUCTION_STATUS_KEYS.IN_PROGRESS,
     ];
 
-    const query = `
-      SELECT
-        pp.id as plan_id,
-        pp.code as plan_code,
-        pp.name as plan_name,
-        pp.contract_code,
-        pp.status as plan_status,
-        pp.start_date,
-        pp.end_date,
-        pp.quantity as plan_quantity,
-        pp.product_id,
-        product.code as product_code,
-        product.name as product_name,
-        product.specs as product_specs,
-        product_unit.name as product_unit,
-        m.id as material_id,
-        m.code as material_code,
-        m.name as material_name,
-        m.specs as material_specs,
-        u.name as material_unit,
-        ppm.required_quantity AS plan_required_quantity,
-        GREATEST(0, COALESCE(ppm.required_quantity, 0) - COALESCE(ppm.issue_quantity, 0)) AS required_quantity,
-        COALESCE(inv.stock_quantity, 0) as current_stock_quantity,
-        COALESCE(po_pending.pending_receipt_quantity, 0) as pending_receipt_quantity,
-        CASE
-          WHEN EXISTS (
-            SELECT 1
-            FROM purchase_requisitions pr
-            INNER JOIN purchase_requisition_items pri ON pr.id = pri.requisition_id
-            WHERE pri.material_id = m.id
-              AND pr.status NOT IN ('cancelled', 'rejected')
-              AND pr.deleted_at IS NULL
-              AND pr.source_type = 'production_plan'
-              AND pr.source_id = pp.id
-              AND (pr.source_material_id IS NULL OR pr.source_material_id = m.id)
-          ) THEN 'requested'
-          ELSE 'pending'
-        END as purchase_status
-      FROM production_plans pp
-      INNER JOIN production_plan_materials ppm ON pp.id = ppm.plan_id
-      INNER JOIN materials m ON ppm.material_id = m.id
-      LEFT JOIN units u ON m.unit_id = u.id
-      LEFT JOIN materials product ON pp.product_id = product.id
-      LEFT JOIN units product_unit ON product.unit_id = product_unit.id
-      LEFT JOIN (
-        SELECT isb.material_id, SUM(isb.quantity) as stock_quantity
-        FROM inventory_stock_balances isb
-        WHERE isb.batch_number <> '__LOCATION_LOCK__'
-        GROUP BY isb.material_id
-      ) inv ON inv.material_id = ppm.material_id
-      LEFT JOIN (
-        SELECT
-          poi.material_id,
-          SUM(GREATEST(COALESCE(poi.quantity, 0) - COALESCE(poi.received_quantity, 0), 0)) as pending_receipt_quantity
-        FROM purchase_orders po
-        INNER JOIN purchase_order_items poi ON po.id = poi.order_id
-        WHERE po.status IN ('approved', 'partial_received')
-          AND po.deleted_at IS NULL
-        GROUP BY poi.material_id
-      ) po_pending ON po_pending.material_id = ppm.material_id
-      ${scopeClause.join || ''}
-      WHERE pp.status IN (?)
-        AND pp.deleted_at IS NULL
-        AND ppm.material_id IS NOT NULL
-        AND GREATEST(0, COALESCE(ppm.required_quantity, 0) - COALESCE(ppm.issue_quantity, 0)) > 0
-        ${scopeClause.where || ''}
-        ${searchWhereClause}
-      ORDER BY m.id ASC, pp.start_date ASC, pp.created_at ASC, pp.id ASC
-    `;
-
-    const [rows] = await pool.query(query, [
-      activeStatuses,
-      ...(scopeClause.params || []),
-      ...searchParams,
-    ]);
+    const [rows] = await executeWithOperationalFallback(
+      pool,
+      (includePending) => ({
+        sql: `
+          SELECT
+            pp.id as plan_id,
+            pp.code as plan_code,
+            pp.name as plan_name,
+            pp.contract_code,
+            pp.status as plan_status,
+            pp.start_date,
+            pp.end_date,
+            pp.quantity as plan_quantity,
+            pp.product_id,
+            product.code as product_code,
+            product.name as product_name,
+            product.specs as product_specs,
+            product_unit.name as product_unit,
+            m.id as material_id,
+            m.code as material_code,
+            m.name as material_name,
+            m.specs as material_specs,
+            u.name as material_unit,
+            ppm.required_quantity AS plan_required_quantity,
+            GREATEST(0, COALESCE(ppm.required_quantity, 0) - COALESCE(ppm.issue_quantity, 0)) AS required_quantity,
+            COALESCE(inv.stock_quantity, 0) as current_stock_quantity,
+            COALESCE(po_pending.pending_receipt_quantity, 0) as pending_receipt_quantity,
+            CASE
+              WHEN EXISTS (
+                SELECT 1
+                FROM purchase_requisitions pr
+                INNER JOIN purchase_requisition_items pri ON pr.id = pri.requisition_id
+                WHERE pri.material_id = m.id
+                  AND pr.status NOT IN ('cancelled', 'rejected')
+                  AND pr.deleted_at IS NULL
+                  AND pr.source_type = 'production_plan'
+                  AND pr.source_id = pp.id
+                  AND (pr.source_material_id IS NULL OR pr.source_material_id = m.id)
+              ) THEN 'requested'
+              ELSE 'pending'
+            END as purchase_status
+          FROM production_plans pp
+          INNER JOIN production_plan_materials ppm ON pp.id = ppm.plan_id
+          INNER JOIN materials m ON ppm.material_id = m.id
+          LEFT JOIN units u ON m.unit_id = u.id
+          LEFT JOIN materials product ON pp.product_id = product.id
+          LEFT JOIN units product_unit ON product.unit_id = product_unit.id
+          LEFT JOIN (
+            SELECT isb.material_id, SUM(isb.quantity) as stock_quantity
+            FROM ${operationalLocationStockSubquery({ includePending })} isb
+            GROUP BY isb.material_id
+          ) inv ON inv.material_id = ppm.material_id
+          LEFT JOIN (
+            SELECT
+              poi.material_id,
+              SUM(GREATEST(COALESCE(poi.quantity, 0) - COALESCE(poi.received_quantity, 0), 0)) as pending_receipt_quantity
+            FROM purchase_orders po
+            INNER JOIN purchase_order_items poi ON po.id = poi.order_id
+            WHERE po.status IN ('approved', 'partial_received')
+              AND po.deleted_at IS NULL
+            GROUP BY poi.material_id
+          ) po_pending ON po_pending.material_id = ppm.material_id
+          ${scopeClause.join || ''}
+          WHERE pp.status IN (?)
+            AND pp.deleted_at IS NULL
+            AND ppm.material_id IS NOT NULL
+            AND GREATEST(0, COALESCE(ppm.required_quantity, 0) - COALESCE(ppm.issue_quantity, 0)) > 0
+            ${scopeClause.where || ''}
+            ${searchWhereClause}
+          ORDER BY m.id ASC, pp.start_date ASC, pp.created_at ASC, pp.id ASC
+        `,
+        params: [activeStatuses, ...(scopeClause.params || []), ...searchParams],
+      }),
+      'query'
+    );
     const stockCursor = new Map();
     const calculatedRows = [];
 

@@ -6,6 +6,10 @@
 const { pool } = require('../../config/db');
 const Precision = require('../../utils/precision');
 const BomExplosionService = require('../BomExplosionService');
+const {
+  executeWithOperationalFallback,
+  operationalLocationStockSubquery,
+} = require('../../utils/operationalStockSql');
 
 class MaterialReadinessService {
   /**
@@ -109,22 +113,25 @@ class MaterialReadinessService {
     }
     const materialIds = [...requirements.values()].map((item) => item.material_id);
     const materialPh = materialIds.map(() => '?').join(',');
-    const [stockRows] = await pool.query(
-      `SELECT isb.material_id,
-              GREATEST(
-                0,
-                SUM(isb.quantity) - COALESCE((
-                  SELECT SUM(ir.reserved_quantity)
-                    FROM inventory_reservations ir
-                   WHERE ir.material_id = isb.material_id
-                     AND ir.status = 'active'
-                ), 0)
-              ) AS available_qty
-       FROM inventory_stock_balances isb
-       WHERE isb.material_id IN (${materialPh})
-         AND isb.batch_number <> '__LOCATION_LOCK__'
-       GROUP BY isb.material_id`,
-      materialIds
+    const [stockRows] = await executeWithOperationalFallback(
+      pool,
+      (includePending) => ({
+        sql: `SELECT isb.material_id,
+                GREATEST(
+                  0,
+                  SUM(isb.quantity) - COALESCE((
+                    SELECT SUM(ir.reserved_quantity)
+                      FROM inventory_reservations ir
+                     WHERE ir.material_id = isb.material_id
+                       AND ir.status = 'active'
+                  ), 0)
+                ) AS available_qty
+         FROM ${operationalLocationStockSubquery({ includePending })} isb
+         WHERE isb.material_id IN (${materialPh})
+         GROUP BY isb.material_id`,
+        params: materialIds,
+      }),
+      'query'
     );
 
     const stockMap = {};

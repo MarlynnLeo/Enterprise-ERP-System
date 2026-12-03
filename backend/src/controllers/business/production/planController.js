@@ -13,6 +13,10 @@ const { pool } = require('../../../config/db');
 const { handleError } = require('./shared/errorHandler');
 const { softDelete } = require('../../../utils/softDelete');
 const {
+  executeWithOperationalFallback,
+  operationalMaterialStockSubquery,
+} = require('../../../utils/operationalStockSql');
+const {
   calculateMaterialRequirementsWithStock,
   calculateAndInsertMaterials,
   resolveBomForProduct,
@@ -265,26 +269,29 @@ exports.getProductionPlans = async (req, res) => {
            GROUP BY plan_id`,
           [planIds]
         ),
-        pool.query(
-          `SELECT
-             ppm.plan_id,
-             CASE
-               WHEN COUNT(ppm.id) = 0 THEN 'unknown'
-               WHEN SUM(CASE WHEN ppm.required_quantity > COALESCE(inv.stock_qty, 0) THEN 1 ELSE 0 END) > 0 THEN 'shortage'
-               ELSE 'sufficient'
-             END as material_stock_status
-           FROM production_plan_materials ppm
-           LEFT JOIN (
-             SELECT il.material_id, SUM(il.quantity) as stock_qty
-             FROM inventory_stock_balances il
-             JOIN materials mat ON il.material_id = mat.id
-             WHERE il.batch_number <> '__LOCATION_LOCK__'
-               AND (mat.location_id IS NULL OR il.location_id = mat.location_id)
-             GROUP BY il.material_id
-           ) inv ON inv.material_id = ppm.material_id
-           WHERE ppm.plan_id IN (?)
-           GROUP BY ppm.plan_id`,
-          [planIds]
+        executeWithOperationalFallback(
+          pool,
+          (includePending) => ({
+            sql: `SELECT
+               ppm.plan_id,
+               CASE
+                 WHEN COUNT(ppm.id) = 0 THEN 'unknown'
+                 WHEN SUM(CASE WHEN ppm.required_quantity > COALESCE(inv.stock_qty, 0) THEN 1 ELSE 0 END) > 0 THEN 'shortage'
+                 ELSE 'sufficient'
+               END as material_stock_status
+             FROM production_plan_materials ppm
+             LEFT JOIN (
+               SELECT s.material_id, s.quantity as stock_qty
+               FROM ${operationalMaterialStockSubquery({
+                 includePending,
+                 respectMaterialLocation: true,
+               })} s
+             ) inv ON inv.material_id = ppm.material_id
+             WHERE ppm.plan_id IN (?)
+             GROUP BY ppm.plan_id`,
+            params: [planIds],
+          }),
+          'query'
         ),
       ]);
 
@@ -373,33 +380,33 @@ exports.getPlanMaterials = async (req, res) => {
         const resolved = await resolveBomForProduct(plan.product_id, null, pool);
         bomId = resolved.bomId;
       } catch {
-        // 产品无 BOM，返回已存储的物料需求（实时查询库存）
-        const [materials] = await pool.query(
-          `SELECT
-            ppm.id,
-            ppm.material_id,
-            m.code,
-            m.name,
-            m.specs as specification,
-            m.unit_id,
-            u.name as unit,
-            ppm.level,
-            ppm.required_quantity,
-            COALESCE(
-              (SELECT SUM(il.quantity)
-               FROM inventory_stock_balances il
-               WHERE il.material_id = m.id
-                 AND il.batch_number <> '__LOCATION_LOCK__'
-                 AND (m.location_id IS NULL OR il.location_id = m.location_id)
-              ),
-              0
-            ) as stock_quantity
-          FROM production_plan_materials ppm
-          JOIN materials m ON ppm.material_id = m.id
-          LEFT JOIN units u ON m.unit_id = u.id
-          WHERE ppm.plan_id = ?
-          ORDER BY ppm.level ASC, m.code`,
-          [id]
+        // 产品无 BOM，返回已存储的物料需求（实时查询含待过账可用库存）
+        const [materials] = await executeWithOperationalFallback(
+          pool,
+          (includePending) => ({
+            sql: `SELECT
+              ppm.id,
+              ppm.material_id,
+              m.code,
+              m.name,
+              m.specs as specification,
+              m.unit_id,
+              u.name as unit,
+              ppm.level,
+              ppm.required_quantity,
+              COALESCE(inv.quantity, 0) as stock_quantity
+            FROM production_plan_materials ppm
+            JOIN materials m ON ppm.material_id = m.id
+            LEFT JOIN units u ON m.unit_id = u.id
+            LEFT JOIN ${operationalMaterialStockSubquery({
+              includePending,
+              respectMaterialLocation: true,
+            })} inv ON inv.material_id = m.id
+            WHERE ppm.plan_id = ?
+            ORDER BY ppm.level ASC, m.code`,
+            params: [id],
+          }),
+          'query'
         );
         return ResponseHandler.success(res, materials);
       }

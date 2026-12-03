@@ -12,6 +12,10 @@ const Precision = require('../utils/precision');
 const { INTERNAL_POSTING_TOKEN } = require('./inventoryPostingContext');
 const { toLocalDateString } = require('../utils/dateUtils');
 const { CodeGenerators } = require('../utils/codeGenerator');
+const {
+  executeWithOperationalFallback,
+  operationalMaterialStockSubquery,
+} = require('../utils/operationalStockSql');
 
 /**
  * 统一的库存管理服务 - 单表架构版本
@@ -1610,18 +1614,19 @@ class InventoryService {
     const conn = connection || db.pool;
 
     try {
-      const [rows] = await conn.execute(
-        `
-        SELECT COALESCE(SUM(il.quantity), 0) as total_stock
-        FROM inventory_ledger il
-        JOIN materials mat ON il.material_id = mat.id
-        WHERE il.material_id = ?
-          AND (mat.location_id IS NULL OR il.location_id = mat.location_id)
-      `,
-        [materialId]
-      );
+      const [rows] = await executeWithOperationalFallback(conn, (includePending) => ({
+        sql: `
+          SELECT COALESCE(s.quantity, 0) AS total_stock
+          FROM ${operationalMaterialStockSubquery({
+            includePending,
+            respectMaterialLocation: true,
+          })} s
+          WHERE s.material_id = ?
+        `,
+        params: [materialId],
+      }));
 
-      return parseFloat(rows[0].total_stock) || 0;
+      return parseFloat(rows[0]?.total_stock) || 0;
     } catch (error) {
       logger.error(`获取物料${materialId}总库存失败:`, error);
       return 0;
@@ -1643,19 +1648,17 @@ class InventoryService {
 
     try {
       const placeholders = materialIds.map(() => '?').join(',');
-      const [rows] = await conn.execute(
-        `
-        SELECT
-          il.material_id,
-          COALESCE(SUM(il.quantity), 0) as total_stock
-        FROM inventory_ledger il
-        JOIN materials mat ON il.material_id = mat.id
-        WHERE il.material_id IN (${placeholders})
-          AND (mat.location_id IS NULL OR il.location_id = mat.location_id)
-        GROUP BY il.material_id
-      `,
-        materialIds
-      );
+      const [rows] = await executeWithOperationalFallback(conn, (includePending) => ({
+        sql: `
+          SELECT s.material_id, COALESCE(s.quantity, 0) AS total_stock
+          FROM ${operationalMaterialStockSubquery({
+            includePending,
+            respectMaterialLocation: true,
+          })} s
+          WHERE s.material_id IN (${placeholders})
+        `,
+        params: materialIds,
+      }));
 
       // 转换为映射对象
       const stockMap = {};

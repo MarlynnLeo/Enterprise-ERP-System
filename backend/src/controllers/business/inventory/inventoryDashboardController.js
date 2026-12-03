@@ -2,6 +2,10 @@ const db = require('../../../config/db');
 const { logger } = require('../../../utils/logger');
 const { ResponseHandler } = require('../../../utils/responseHandler');
 const appCache = require('../../../utils/appCache');
+const {
+  executeWithOperationalFallback,
+  operationalMaterialStockSubquery,
+} = require('../../../utils/operationalStockSql');
 
 const getDashboardSummary = async (req, res) => {
   try {
@@ -20,22 +24,21 @@ const getDashboardSummary = async (req, res) => {
     const twelveMonthsAgo = new Date(now.getFullYear() - 1, now.getMonth(), now.getDate());
     const twelveMonthsAgoDate = `${twelveMonthsAgo.getFullYear()}-${pad2(twelveMonthsAgo.getMonth() + 1)}-${pad2(twelveMonthsAgo.getDate())}`;
 
-    // 1. 获取基础统计数据(总库存种类和总金额)
-    const stockQuery = `
-      SELECT
-        COUNT(DISTINCT current_stock.material_id) as totalItems,
-        COALESCE(SUM(current_stock.quantity * COALESCE(m.cost_price, 0)), 0) as totalValue
-      FROM (
-        SELECT il.material_id, SUM(il.quantity) as quantity
-        FROM inventory_stock_balances il
-        JOIN materials mat ON il.material_id = mat.id
-        WHERE il.batch_number <> '__LOCATION_LOCK__'
-          AND (mat.location_id IS NULL OR il.location_id = mat.location_id)${stockLedgerFilter.sql}
-        GROUP BY il.material_id
-        HAVING SUM(il.quantity) > 0
-      ) current_stock
-      LEFT JOIN materials m ON current_stock.material_id = m.id
-    `;
+    // 1. 获取基础统计数据(总库存种类和总金额 — 含待财务过账业务可用库存)
+    const buildStockQuery = (includePending) => ({
+      sql: `
+        SELECT
+          COUNT(DISTINCT current_stock.material_id) as totalItems,
+          COALESCE(SUM(current_stock.quantity * COALESCE(m.cost_price, 0)), 0) as totalValue
+        FROM ${operationalMaterialStockSubquery({
+          includePending,
+          respectMaterialLocation: true,
+          havingClause: 'HAVING SUM(op_mat_loc.quantity) > 0',
+        })} current_stock
+        LEFT JOIN materials m ON current_stock.material_id = m.id
+      `,
+      params: stockLedgerFilter.params,
+    });
 
     // 2. 本月入库与出库单据数、物料数量（基于真实入库单与出库单表，可走日期索引）
     const thisMonthInboundQuery = `
@@ -105,18 +108,14 @@ const getDashboardSummary = async (req, res) => {
     `;
 
     // 5. 预警统计（仅统计启用且已配置最小/最大库存上下限的物料，排除未设上下限的废弃/非常规物料）
-    const alertSubquery = `
+    const buildAlertSubquery = (includePending) => `
       FROM materials m
       LEFT JOIN units u ON m.unit_id = u.id
       LEFT JOIN locations l ON m.location_id = l.id
-      LEFT JOIN (
-        SELECT il.material_id, SUM(il.quantity) as quantity
-        FROM inventory_stock_balances il
-        JOIN materials mat ON il.material_id = mat.id
-        WHERE il.batch_number <> '__LOCATION_LOCK__'
-          AND (mat.location_id IS NULL OR il.location_id = mat.location_id)${stockLedgerFilter.sql}
-        GROUP BY il.material_id
-      ) s ON m.id = s.material_id
+      LEFT JOIN ${operationalMaterialStockSubquery({
+        includePending,
+        respectMaterialLocation: true,
+      })} s ON m.id = s.material_id
       WHERE m.deleted_at IS NULL
         AND m.status = 1
         AND (m.min_stock > 0 OR m.max_stock > 0)
@@ -126,52 +125,58 @@ const getDashboardSummary = async (req, res) => {
         )
     `;
 
-    const alertCountQuery = `
-      SELECT
-        COALESCE(
-          SUM(
-            CASE
-              WHEN m.min_stock > 0 AND COALESCE(s.quantity, 0) < m.min_stock
-              THEN 1 ELSE 0
-            END
-          ),
-          0
-        ) AS low_count,
-        COALESCE(
-          SUM(
-            CASE
-              WHEN NOT (m.min_stock > 0 AND COALESCE(s.quantity, 0) < m.min_stock)
-                AND m.max_stock > 0
-                AND COALESCE(s.quantity, 0) > m.max_stock
-              THEN 1 ELSE 0
-            END
-          ),
-          0
-        ) AS overstock_count
-      ${alertSubquery}
-    `;
+    const buildAlertCountQuery = (includePending) => ({
+      sql: `
+        SELECT
+          COALESCE(
+            SUM(
+              CASE
+                WHEN m.min_stock > 0 AND COALESCE(s.quantity, 0) < m.min_stock
+                THEN 1 ELSE 0
+              END
+            ),
+            0
+          ) AS low_count,
+          COALESCE(
+            SUM(
+              CASE
+                WHEN NOT (m.min_stock > 0 AND COALESCE(s.quantity, 0) < m.min_stock)
+                  AND m.max_stock > 0
+                  AND COALESCE(s.quantity, 0) > m.max_stock
+                THEN 1 ELSE 0
+              END
+            ),
+            0
+          ) AS overstock_count
+        ${buildAlertSubquery(includePending)}
+      `,
+      params: stockLedgerFilter.params,
+    });
 
-    const alertQuery = `
-      SELECT
-        m.id,
-        m.code,
-        m.name,
-        m.specs as specification,
-        u.name as unit,
-        COALESCE(m.min_stock, 0) as safetyStock,
-        COALESCE(m.max_stock, 0) as maxStock,
-        COALESCE(s.quantity, 0) as quantity,
-        COALESCE(l.name, '未分配库位') as location
-      ${alertSubquery}
-      ORDER BY
-        CASE
-          WHEN m.min_stock > 0 AND COALESCE(s.quantity, 0) <= 0 THEN 0
-          WHEN m.min_stock > 0 AND COALESCE(s.quantity, 0) < m.min_stock THEN 1
-          ELSE 2
-        END ASC,
-        m.id ASC
-      LIMIT 200
-    `;
+    const buildAlertQuery = (includePending) => ({
+      sql: `
+        SELECT
+          m.id,
+          m.code,
+          m.name,
+          m.specs as specification,
+          u.name as unit,
+          COALESCE(m.min_stock, 0) as safetyStock,
+          COALESCE(m.max_stock, 0) as maxStock,
+          COALESCE(s.quantity, 0) as quantity,
+          COALESCE(l.name, '未分配库位') as location
+        ${buildAlertSubquery(includePending)}
+        ORDER BY
+          CASE
+            WHEN m.min_stock > 0 AND COALESCE(s.quantity, 0) <= 0 THEN 0
+            WHEN m.min_stock > 0 AND COALESCE(s.quantity, 0) < m.min_stock THEN 1
+            ELSE 2
+          END ASC,
+          m.id ASC
+        LIMIT 200
+      `,
+      params: stockLedgerFilter.params,
+    });
 
     const monthParams = [monthStart, nextMonthStart, monthStart, nextMonthStart];
     const trendParams = [twelveMonthsAgoDate, twelveMonthsAgoDate];
@@ -185,14 +190,14 @@ const getDashboardSummary = async (req, res) => {
       [alertCountRes],
       [alertRes],
     ] = await Promise.all([
-      db.pool.execute(stockQuery, stockLedgerFilter.params),
+      executeWithOperationalFallback(db.pool, buildStockQuery),
       db.pool.execute(thisMonthInboundQuery, monthParams),
       db.pool.execute(thisMonthOutboundQuery, monthParams),
       db.pool.execute(categoryQuery),
       db.pool.execute(inboundTrendQuery, trendParams),
       db.pool.execute(outboundTrendQuery, trendParams),
-      db.pool.execute(alertCountQuery, stockLedgerFilter.params),
-      db.pool.execute(alertQuery, stockLedgerFilter.params),
+      executeWithOperationalFallback(db.pool, buildAlertCountQuery),
+      executeWithOperationalFallback(db.pool, buildAlertQuery),
     ]);
 
     const totalItems = stockRes[0]?.totalItems || 0;

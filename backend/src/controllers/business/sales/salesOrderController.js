@@ -21,6 +21,10 @@ const { currentDateString, toLocalDateString } = require('../../../utils/dateUti
 const { buildDateRangeSql } = require('../../../middleware/dataYearScope');
 const { desensitizeDataForUser } = require('../../../utils/desensitizer');
 const {
+  executeWithOperationalFallback,
+  operationalLocationStockSubquery,
+} = require('../../../utils/operationalStockSql');
+const {
   buildWorkbenchRevision,
   assertWorkbenchRevision,
 } = require('../../../utils/workbenchRevision');
@@ -254,35 +258,39 @@ exports.getSalesOrders = async (req, res) => {
       );
       const [orders] = await connection.query(ordersQuery, params);
 
-      // 如果需要订单明细，批量获取（可选）
+      // 如果需要订单明细，批量获取（可选，含待财务过账业务可用库存）
       let orderItems = [];
       if (orders.length > 0) {
         const orderIds = orders.map((order) => order.id);
-        const [items] = await connection.query(
-          `
-        SELECT
-          soi.*,
-          soi.product_code,
-          soi.product_specs,
-          m.code as material_code,
-          m.name as material_name,
-          m.specs as specification,
-          u.name as unit_name,
-          (soi.quantity * soi.unit_price) as total_price,
-          soi.remark,
-          COALESCE((
-            SELECT SUM(quantity)
-            FROM inventory_stock_balances
-            WHERE material_id = soi.material_id
-              AND batch_number <> '__LOCATION_LOCK__'
-          ), 0) as stock_quantity
-        FROM sales_order_items soi
-        LEFT JOIN materials m ON soi.material_id = m.id
-        LEFT JOIN units u ON m.unit_id = u.id
-        WHERE soi.order_id IN (${orderIds.map(() => '?').join(',')})
-        ORDER BY soi.order_id, soi.id
-      `,
-          orderIds
+        const [items] = await executeWithOperationalFallback(
+          connection,
+          (includePending) => ({
+            sql: `
+              SELECT
+                soi.*,
+                soi.product_code,
+                soi.product_specs,
+                m.code as material_code,
+                m.name as material_name,
+                m.specs as specification,
+                u.name as unit_name,
+                (soi.quantity * soi.unit_price) as total_price,
+                soi.remark,
+                COALESCE(op_stock.quantity, 0) as stock_quantity
+              FROM sales_order_items soi
+              LEFT JOIN materials m ON soi.material_id = m.id
+              LEFT JOIN units u ON m.unit_id = u.id
+              LEFT JOIN (
+                SELECT material_id, SUM(quantity) as quantity
+                FROM ${operationalLocationStockSubquery({ includePending })} op_loc
+                GROUP BY material_id
+              ) op_stock ON op_stock.material_id = soi.material_id
+              WHERE soi.order_id IN (${orderIds.map(() => '?').join(',')})
+              ORDER BY soi.order_id, soi.id
+            `,
+            params: orderIds,
+          }),
+          'query'
         );
 
         orderItems = items;
@@ -417,31 +425,35 @@ exports.getSalesOrder = async (req, res) => {
       }
 
       // 查询订单明细（包含库存数量）
-      const [itemResults] = await connection.query(
-        `
-        SELECT
-          soi.*,
-          soi.product_code,
-          soi.product_specs,
-          m.code as resolved_material_code,
-          m.name as resolved_material_name,
-          m.specs as resolved_specification,
-          u.name as resolved_unit_name,
-          soi.remark,
-          COALESCE((
-            SELECT SUM(quantity)
-            FROM inventory_stock_balances
-            WHERE material_id = soi.material_id
-              AND batch_number <> '__LOCATION_LOCK__'
-          ), 0) as resolved_stock_quantity
-        FROM sales_order_items soi
-        LEFT JOIN materials m ON soi.material_id = m.id
-        LEFT JOIN units u ON m.unit_id = u.id
-        WHERE soi.order_id = ?
-        ORDER BY soi.id
-        FOR SHARE
-      `,
-        [order.id]
+      const [itemResults] = await executeWithOperationalFallback(
+        connection,
+        (includePending) => ({
+          sql: `
+            SELECT
+              soi.*,
+              soi.product_code,
+              soi.product_specs,
+              m.code as resolved_material_code,
+              m.name as resolved_material_name,
+              m.specs as resolved_specification,
+              u.name as resolved_unit_name,
+              soi.remark,
+              COALESCE(op_stock.quantity, 0) as resolved_stock_quantity
+            FROM sales_order_items soi
+            LEFT JOIN materials m ON soi.material_id = m.id
+            LEFT JOIN units u ON m.unit_id = u.id
+            LEFT JOIN (
+              SELECT material_id, SUM(quantity) as quantity
+              FROM ${operationalLocationStockSubquery({ includePending })} op_loc
+              GROUP BY material_id
+            ) op_stock ON op_stock.material_id = soi.material_id
+            WHERE soi.order_id = ?
+            ORDER BY soi.id
+            FOR SHARE
+          `,
+          params: [order.id],
+        }),
+        'query'
       );
 
       // 详情出参：仅 camel（salesOrderMap）
@@ -585,17 +597,16 @@ exports.updateOrderStatus = async (req, res) => {
             : [[]];
         const materialInfoMap = new Map(allMaterialInfo.map((m) => [m.id, m]));
 
-        // 批量查出所有物料库存（消除 N+1，使用实时余额表）
+        // 批量查出所有物料业务可用库存（消除 N+1，含待财务过账业务变动）
         const [allStockInfo] =
           materialIds.length > 0
-            ? await connection.execute(
-                `SELECT material_id, COALESCE(SUM(quantity), 0) as current_quantity
-               FROM inventory_stock_balances
-               WHERE material_id IN (${matPh})
-                 AND batch_number <> '__LOCATION_LOCK__'
-               GROUP BY material_id`,
-                materialIds
-              )
+            ? await executeWithOperationalFallback(connection, (includePending) => ({
+                sql: `SELECT material_id, COALESCE(SUM(quantity), 0) as current_quantity
+                 FROM ${operationalLocationStockSubquery({ includePending })} op_loc
+                 WHERE material_id IN (${matPh})
+                 GROUP BY material_id`,
+                params: materialIds,
+              }))
             : [[]];
         const stockMap = new Map(
           allStockInfo.map((s) => [s.material_id, parseFloat(s.current_quantity) || 0])

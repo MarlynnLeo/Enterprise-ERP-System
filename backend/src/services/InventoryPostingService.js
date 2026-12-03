@@ -993,24 +993,42 @@ class InventoryPostingService {
       throw serviceError('批量审核ID列表中包含无效ID', 400, 'INVALID_INPUT');
     }
     const uniqueIds = [...new Set(ids.map((id) => Number(id)))];
-    const results = [];
-    let successCount = 0;
-    let failureCount = 0;
-    for (const id of uniqueIds) {
-      try {
-        const res = await this.approve(id, actor);
-        successCount += 1;
-        results.push({ id, success: true, result: res });
-      } catch (err) {
-        failureCount += 1;
-        results.push({
-          id,
-          success: false,
-          error: err.message || '审核失败',
-          code: err.code || 'APPROVE_FAILED',
-        });
+    const resultById = new Map();
+    const isStockShortageError = (err) =>
+      err?.code === 'INSUFFICIENT_STOCK' || /库存不足/.test(String(err?.message || ''));
+
+    // 支持按月集中批量审核时勾选顺序（常见新到旧倒序）存在“出库在前、入库在后”：
+    // 先按传入顺序逐条执行，若出库因对应入库尚未正式落账而库存不足，则在同批入库过账成功后自动多轮重放。
+    let queue = [...uniqueIds];
+    while (queue.length > 0) {
+      let passProgress = false;
+      const deferred = [];
+      for (const id of queue) {
+        try {
+          const res = await this.approve(id, actor);
+          resultById.set(id, { id, success: true, result: res });
+          passProgress = true;
+        } catch (err) {
+          resultById.set(id, {
+            id,
+            success: false,
+            error: err.message || '审核失败',
+            code: err.code || 'APPROVE_FAILED',
+          });
+          if (isStockShortageError(err)) {
+            deferred.push(id);
+          }
+        }
       }
+      if (!passProgress || deferred.length === 0 || deferred.length === queue.length) {
+        break;
+      }
+      queue = deferred;
     }
+
+    const results = uniqueIds.map((id) => resultById.get(id));
+    const successCount = results.filter((item) => item.success).length;
+    const failureCount = results.length - successCount;
     return {
       totalCount: uniqueIds.length,
       successCount,
@@ -1101,12 +1119,43 @@ class InventoryPostingService {
           WHERE id = ? AND finance_status = ?`,
         [STATUS.APPROVED, normalizedActor.id, normalizedActor.label, id, STATUS.PENDING]
       );
-      const results = await this._postLines(
-        conn,
-        { ...document, finance_status: STATUS.APPROVED },
-        lines,
-        normalizedActor
-      );
+      let results;
+      try {
+        results = await this._postLines(
+          conn,
+          { ...document, finance_status: STATUS.APPROVED },
+          lines,
+          normalizedActor
+        );
+      } catch (postError) {
+        if (
+          document.posting_kind === POSTING_KIND.MOVEMENT &&
+          (postError?.code === 'INSUFFICIENT_STOCK' ||
+            /库存不足/.test(String(postError?.message || '')))
+        ) {
+          const matIds = [
+            ...new Set(lines.map((l) => Number(l.material_id)).filter((mId) => mId > 0)),
+          ];
+          if (matIds.length > 0) {
+            const [pendingInbounds] = await conn.execute(
+              `SELECT COUNT(DISTINCT d.id) AS cnt
+                 FROM inventory_posting_lines l
+                 JOIN inventory_posting_documents d ON d.id = l.posting_document_id
+                WHERE l.material_id IN (${matIds.map(() => '?').join(',')})
+                  AND l.signed_quantity > 0
+                  AND d.finance_status = 'pending'
+                  AND d.posting_kind = 'movement'
+                  AND d.id <> ?`,
+              [...matIds, id]
+            );
+            const pendingCount = Number(pendingInbounds?.[0]?.cnt || 0);
+            if (pendingCount > 0) {
+              postError.message = `${postError.message}（尚有 ${pendingCount} 笔相关待过账入库单未财务审核，请先审核入库单或勾选后批量审核）`;
+            }
+          }
+        }
+        throw postError;
+      }
       let approvalEventId = null;
       let DomainEventService = null;
       let closureResult = null;
@@ -1255,6 +1304,66 @@ class InventoryPostingService {
       if (document.finance_status !== STATUS.PENDING)
         throw serviceError('当前状态不能驳回', 409, 'INVALID_STATUS');
       this._assertActorCanApprove(document, normalizedActor);
+      if (document.posting_kind === POSTING_KIND.MOVEMENT) {
+        const InventoryService = require('./InventoryService');
+        const [positiveLines] = await conn.execute(
+          `SELECT material_id, location_id, batch_number, signed_quantity
+             FROM inventory_posting_lines
+            WHERE posting_document_id = ? AND signed_quantity > 0
+            ORDER BY id ASC FOR UPDATE`,
+          [id]
+        );
+        for (const pLine of Array.isArray(positiveLines) ? positiveLines : []) {
+          const qty = Number(pLine.signed_quantity || 0);
+          if (!(qty > 0)) continue;
+          const operationalStock = await InventoryService.getCurrentStock(
+            pLine.material_id,
+            pLine.location_id,
+            conn,
+            true,
+            false,
+            true
+          );
+          if (Precision.sub(operationalStock, qty) < -0.000001) {
+            throw serviceError(
+              '该待过账入库单已有库存被后续出库/调拨单据占用或领用，直接驳回会导致可用库存为负；请先处理关联出库单后再驳回',
+              409,
+              'POSTING_IN_USE'
+            );
+          }
+          const batchKey = String(pLine.batch_number || '').trim();
+          if (batchKey) {
+            const [[ledgerBatchRow]] = await conn.execute(
+              `SELECT COALESCE(SUM(quantity), 0) AS qty
+                 FROM inventory_ledger
+                WHERE material_id = ? AND location_id = ? AND batch_number = ?
+                FOR UPDATE`,
+              [pLine.material_id, pLine.location_id, batchKey]
+            );
+            const [[pendingBatchRow]] = await conn.execute(
+              `SELECT COALESCE(SUM(l.signed_quantity), 0) AS qty
+                 FROM inventory_posting_lines l
+                 JOIN inventory_posting_documents d ON d.id = l.posting_document_id
+                WHERE l.material_id = ? AND l.location_id = ? AND l.batch_number = ?
+                  AND d.finance_status = 'pending' AND d.posting_kind = 'movement'
+                  AND l.posted_quantity IS NULL
+                FOR UPDATE`,
+              [pLine.material_id, pLine.location_id, batchKey]
+            );
+            const batchStock = Precision.add(
+              Number(ledgerBatchRow?.qty || 0),
+              Number(pendingBatchRow?.qty || 0)
+            );
+            if (Precision.sub(batchStock, qty) < -0.000001) {
+              throw serviceError(
+                `批次“${batchKey}”已有库存被后续出库/调拨单据占用或领用，直接驳回会导致批次可用库存为负；请先处理关联出库单后再驳回`,
+                409,
+                'POSTING_IN_USE'
+              );
+            }
+          }
+        }
+      }
       await conn.execute(
         `UPDATE inventory_posting_documents
             SET finance_status = ?, rejected_by = ?, rejected_label = ?, rejected_at = NOW(),

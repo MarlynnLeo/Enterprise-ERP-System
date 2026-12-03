@@ -18,10 +18,12 @@ const InventoryService = require('../../../services/InventoryService');
 const BusinessTypeService = require('../../../services/BusinessTypeService');
 const { getCurrentUserName } = require('../../../utils/userHelper');
 const { createImportBatchNumber } = require('../../../utils/inventoryImportBatch');
-
-// 统一库存查询子查询（基于 inventory_ledger 单表架构聚合计算当前库存）
-const STOCK_SUBQUERY = `(SELECT material_id, location_id, COALESCE(SUM(quantity), 0) as quantity, MAX(updated_at) as updated_at FROM inventory_stock_balances WHERE batch_number <> '__LOCATION_LOCK__' GROUP BY material_id, location_id)`;
-// DRY: 两处引用相同子查询，统一使用 STOCK_SUBQUERY
+const {
+  executeWithOperationalFallback,
+  operationalLocationStockSubquery,
+  operationalMaterialStockSubquery,
+  operationalLedgerUnionSubquery,
+} = require('../../../utils/operationalStockSql');
 
 const {
   getInventoryTransactionTypeText,
@@ -198,59 +200,61 @@ const getStockList = async (req, res) => {
       subqueryHaving = 'HAVING SUM(quantity) < 0';
     }
 
-    // 使用SUM(quantity)计算库存
-    const listQuery = `
-      SELECT
-        CONCAT(current_stock.material_id, '_', current_stock.location_id) as id,
-        current_stock.material_id as material_id,
-        m.name as material_name,
-        m.code as material_code,
-        m.specs as specification,
-        u.name as unit_name,
-        c.name as category_name,
-        current_stock.location_id as location_id,
-        l.name as location_name,
-        current_stock.quantity as quantity,
-        IFNULL(m.cost_price, 0) as unit_price,
-        current_stock.quantity * IFNULL(m.cost_price, 0) as total_amount,
-        current_stock.last_updated as updated_at,
-        IFNULL(m.min_stock, 0) as min_stock,
-        IFNULL(m.max_stock, 0) as max_stock
-      FROM (
-        SELECT material_id, location_id, SUM(quantity) as quantity, MAX(updated_at) as last_updated
-        FROM inventory_stock_balances
-        WHERE batch_number <> '__LOCATION_LOCK__'
-        GROUP BY material_id, location_id
-        ${subqueryHaving}
-      ) current_stock
-      LEFT JOIN materials m ON current_stock.material_id = m.id
-      LEFT JOIN units u ON m.unit_id = u.id
-      LEFT JOIN categories c ON m.category_id = c.id
-      LEFT JOIN locations l ON current_stock.location_id = l.id
-      ${whereClause}
-      ${orderByClause}
-      LIMIT ${pagination.limit} OFFSET ${pagination.offset}
-    `;
+    // 使用统一业务可用库存（正式余额 + 待财务过账净变动）计算当前库存
+    const buildListQuery = (includePending) => ({
+      sql: `
+        SELECT
+          CONCAT(current_stock.material_id, '_', current_stock.location_id) as id,
+          current_stock.material_id as material_id,
+          m.name as material_name,
+          m.code as material_code,
+          m.specs as specification,
+          u.name as unit_name,
+          c.name as category_name,
+          current_stock.location_id as location_id,
+          l.name as location_name,
+          current_stock.quantity as quantity,
+          IFNULL(m.cost_price, 0) as unit_price,
+          current_stock.quantity * IFNULL(m.cost_price, 0) as total_amount,
+          current_stock.last_updated as updated_at,
+          IFNULL(m.min_stock, 0) as min_stock,
+          IFNULL(m.max_stock, 0) as max_stock
+        FROM ${operationalLocationStockSubquery({
+          includePending,
+          withUpdatedAt: true,
+          havingClause: subqueryHaving,
+        })} current_stock
+        LEFT JOIN materials m ON current_stock.material_id = m.id
+        LEFT JOIN units u ON m.unit_id = u.id
+        LEFT JOIN categories c ON m.category_id = c.id
+        LEFT JOIN locations l ON current_stock.location_id = l.id
+        ${whereClause}
+        ${orderByClause}
+        LIMIT ${pagination.limit} OFFSET ${pagination.offset}
+      `,
+      params: queryParams,
+    });
 
-    const countQuery = `
-      SELECT COUNT(*) as total
-      FROM (
-        SELECT material_id, location_id, SUM(quantity) as quantity, MAX(updated_at) as last_updated
-        FROM inventory_stock_balances
-        WHERE batch_number <> '__LOCATION_LOCK__'
-        GROUP BY material_id, location_id
-        ${subqueryHaving}
-      ) current_stock
-      LEFT JOIN materials m ON current_stock.material_id = m.id
-      LEFT JOIN categories c ON m.category_id = c.id
-      ${whereClause}
-    `;
+    const buildCountQuery = (includePending) => ({
+      sql: `
+        SELECT COUNT(*) as total
+        FROM ${operationalLocationStockSubquery({
+          includePending,
+          withUpdatedAt: true,
+          havingClause: subqueryHaving,
+        })} current_stock
+        LEFT JOIN materials m ON current_stock.material_id = m.id
+        LEFT JOIN categories c ON m.category_id = c.id
+        ${whereClause}
+      `,
+      params: queryParams,
+    });
 
-    const [countResult] = await db.pool.execute(countQuery, queryParams);
+    const [[countResult], [stocks]] = await Promise.all([
+      executeWithOperationalFallback(db.pool, buildCountQuery),
+      executeWithOperationalFallback(db.pool, buildListQuery),
+    ]);
     const total = countResult[0].total;
-
-    // 执行查询
-    const [stocks] = await db.pool.execute(listQuery, queryParams);
 
     // 移除之前的内存过滤逻辑
 
@@ -330,31 +334,33 @@ const getStockRecords = async (req, res) => {
       queryParams.push(locationId);
     }
 
-    // 获取库存交易记录
-    const recordsQuery = `
-      SELECT
-        t.id,
-        t.transaction_type,
-        DATE_FORMAT(t.created_at, '%Y-%m-%d %H:%i:%s') as date,
-        ${generateStatusCaseSQL('t.transaction_type', INVENTORY_TRANSACTION_TYPES, 'type')},
-        t.quantity,
-        t.reference_no,
-        t.reference_type,
-        CASE
-          WHEN t.operator = 'system' THEN '系统'
-          ELSE COALESCE(
-            (SELECT u.real_name FROM users u WHERE u.username = t.operator LIMIT 1),
-            (SELECT u.username FROM users u WHERE u.username = t.operator LIMIT 1),
-            t.operator
-          )
-        END as operator,
-        t.remark
-      FROM inventory_ledger t
-      ${whereClause}
-      ORDER BY t.created_at ASC
-    `;
-
-    const [records] = await db.pool.execute(recordsQuery, queryParams);
+    // 获取库存交易记录（含未财务过账的业务出入库记录）
+    const [records] = await executeWithOperationalFallback(db.pool, (includePending) => ({
+      sql: `
+        SELECT
+          t.id,
+          t.transaction_type,
+          DATE_FORMAT(t.created_at, '%Y-%m-%d %H:%i:%s') as date,
+          ${generateStatusCaseSQL('t.transaction_type', INVENTORY_TRANSACTION_TYPES, 'type')},
+          t.quantity,
+          t.reference_no,
+          t.reference_type,
+          t.finance_status,
+          CASE
+            WHEN t.operator = 'system' THEN '系统'
+            ELSE COALESCE(
+              (SELECT u.real_name FROM users u WHERE u.username = t.operator LIMIT 1),
+              (SELECT u.username FROM users u WHERE u.username = t.operator LIMIT 1),
+              t.operator
+            )
+          END as operator,
+          t.remark
+        FROM ${operationalLedgerUnionSubquery({ includePending })} t
+        ${whereClause}
+        ORDER BY t.created_at ASC, t.source_table ASC, ABS(t.id) ASC
+      `,
+      params: queryParams,
+    }));
 
     // 手动计算变动前后数量 - 正向计算，从开始累加
     let runningTotal = 0; // 起始库存为0
@@ -485,41 +491,6 @@ const getMaterialsWithStock = async (req, res) => {
         : [];
 
     // 构建查询，获取物料及其默认库位的库存信息
-    const query = `
-      SELECT
-        m.id,
-        m.code,
-        m.name,
-        m.specs as specification,
-        c.name as category_name,
-        m.unit_id,
-        u.name as unit_name,
-        m.location_id,
-        COALESCE(l.name, m.location_name, '默认库位') as location_name,
-        COALESCE(s.quantity, 0) as stock_quantity,
-        COALESCE(s.quantity, 0) as quantity,
-        0 as stock_id
-      FROM
-        materials m
-        JOIN categories c ON m.category_id = c.id
-        JOIN units u ON m.unit_id = u.id
-        LEFT JOIN locations l ON m.location_id = l.id
-        LEFT JOIN (
-          SELECT il.material_id, SUM(il.quantity) as quantity
-          FROM inventory_ledger il
-          JOIN materials mat ON il.material_id = mat.id
-          WHERE mat.location_id IS NULL OR il.location_id = mat.location_id
-          GROUP BY il.material_id
-        ) s ON m.id = s.material_id
-      WHERE
-        m.status = 1 AND m.deleted_at IS NULL
-        ${materialCodes.length > 0 ? `AND m.code IN (${materialCodes.map(() => '?').join(',')})` : keyword ? 'AND (m.code LIKE ? OR m.name LIKE ?)' : ''}
-      ORDER BY
-        m.code
-      LIMIT ${materialCodes.length || 50}
-    `;
-
-    // 构建参数数组
     const params = [];
     if (materialCodes.length > 0) {
       params.push(...materialCodes);
@@ -527,7 +498,39 @@ const getMaterialsWithStock = async (req, res) => {
       params.push(`%${keyword}%`, `%${keyword}%`);
     }
 
-    const [rows] = await connection.execute(query, params);
+    const [rows] = await executeWithOperationalFallback(connection, (includePending) => ({
+      sql: `
+        SELECT
+          m.id,
+          m.code,
+          m.name,
+          m.specs as specification,
+          c.name as category_name,
+          m.unit_id,
+          u.name as unit_name,
+          m.location_id,
+          COALESCE(l.name, m.location_name, '默认库位') as location_name,
+          COALESCE(s.quantity, 0) as stock_quantity,
+          COALESCE(s.quantity, 0) as quantity,
+          0 as stock_id
+        FROM
+          materials m
+          JOIN categories c ON m.category_id = c.id
+          JOIN units u ON m.unit_id = u.id
+          LEFT JOIN locations l ON m.location_id = l.id
+          LEFT JOIN ${operationalMaterialStockSubquery({
+            includePending,
+            respectMaterialLocation: true,
+          })} s ON m.id = s.material_id
+        WHERE
+          m.status = 1 AND m.deleted_at IS NULL
+          ${materialCodes.length > 0 ? `AND m.code IN (${materialCodes.map(() => '?').join(',')})` : keyword ? 'AND (m.code LIKE ? OR m.name LIKE ?)' : ''}
+        ORDER BY
+          m.code
+        LIMIT ${materialCodes.length || 50}
+      `,
+      params,
+    }));
 
     // SQL 子查询已计算准确的库存，直接使用，无需逐行重查
     const processedRows = rows.map((row) => ({
@@ -568,35 +571,39 @@ const getMaterialsList = async (req, res) => {
     }
 
     // 查询物料列表
-    const query = `
-      SELECT
-        m.id,
-        m.code,
-        m.name,
-        m.specs as specification,
-        m.category_id,
-        c.name as category_name,
-        m.unit_id,
-        u.name as unit_name,
-        m.cost_price as price,
-        COALESCE(s.location_id, 1) as location_id,
-        COALESCE(l.name, '默认仓库') as location_name
-      FROM
-        materials m
-      LEFT JOIN
-        categories c ON m.category_id = c.id
-      LEFT JOIN
-        units u ON m.unit_id = u.id
-      LEFT JOIN ${STOCK_SUBQUERY} s ON m.id = s.material_id
-      LEFT JOIN
-        locations l ON s.location_id = l.id
-      ${whereClause}
-      GROUP BY m.id
-      ORDER BY m.code
-      LIMIT 50
-    `;
-
-    const [materials] = await db.pool.execute(query, params);
+    const [materials] = await executeWithOperationalFallback(db.pool, (includePending) => ({
+      sql: `
+        SELECT
+          m.id,
+          m.code,
+          m.name,
+          m.specs as specification,
+          m.category_id,
+          c.name as category_name,
+          m.unit_id,
+          u.name as unit_name,
+          m.cost_price as price,
+          COALESCE(s.location_id, 1) as location_id,
+          COALESCE(l.name, '默认仓库') as location_name
+        FROM
+          materials m
+        LEFT JOIN
+          categories c ON m.category_id = c.id
+        LEFT JOIN
+          units u ON m.unit_id = u.id
+        LEFT JOIN ${operationalLocationStockSubquery({
+          includePending,
+          withUpdatedAt: true,
+        })} s ON m.id = s.material_id
+        LEFT JOIN
+          locations l ON s.location_id = l.id
+        ${whereClause}
+        GROUP BY m.id
+        ORDER BY m.code
+        LIMIT 50
+      `,
+      params,
+    }));
 
     // 直接返回数组，而不是包装在对象中
     ResponseHandler.success(res, materials, '获取物料列表成功');
@@ -936,58 +943,58 @@ const getLowStock = async (req, res) => {
 
     // List and total share the same eligible material stock. Materials without
     // a default location use all locations, as in InventoryService.
-    const lowStockFromSQL = `
+    const buildLowStockFromSQL = (includePending) => `
       FROM materials m
       LEFT JOIN categories c ON m.category_id = c.id
       LEFT JOIN units u ON m.unit_id = u.id
       LEFT JOIN locations loc ON m.location_id = loc.id
-      LEFT JOIN (
-        SELECT il.material_id, SUM(il.quantity) as current_quantity
-        FROM inventory_ledger il
-        JOIN materials mat ON il.material_id = mat.id
-        WHERE mat.location_id IS NULL OR il.location_id = mat.location_id
-        GROUP BY il.material_id
-      ) stock ON m.id = stock.material_id
+      LEFT JOIN ${operationalMaterialStockSubquery({
+        includePending,
+        respectMaterialLocation: true,
+      })} stock ON m.id = stock.material_id
       WHERE m.min_stock > 0
-        AND COALESCE(stock.current_quantity, 0) < m.min_stock
+        AND COALESCE(stock.quantity, 0) < m.min_stock
         AND m.status = 1
         AND m.deleted_at IS NULL
     `;
 
     // 获取低库存物料（库存量小于最小库存量的物料）
-    const query = `
-      SELECT
-        m.id,
-        m.code,
-        m.name,
-        m.specs as specification,
-        m.min_stock,
-        m.max_stock,
-        c.name as category_name,
-        u.name as unit_name,
-        loc.name as location_name,
-        COALESCE(stock.current_quantity, 0) as current_quantity,
-        CASE
-          WHEN COALESCE(stock.current_quantity, 0) <= 0 THEN '缺货'
-          WHEN COALESCE(stock.current_quantity, 0) < m.min_stock THEN '低库存'
-          ELSE '正常'
-        END as status
-      ${lowStockFromSQL}
-      ORDER BY
-        CASE
-          WHEN COALESCE(stock.current_quantity, 0) <= 0 THEN 1
-          ELSE 2
-        END,
-        (m.min_stock - COALESCE(stock.current_quantity, 0)) DESC,
-        m.id ASC
-      LIMIT ${pagination.limit} OFFSET ${pagination.offset}
-    `;
-
-    const [rows] = await db.pool.execute(query);
-
-    // 获取总数
-    const countQuery = `SELECT COUNT(*) as total ${lowStockFromSQL}`;
-    const [countResult] = await db.pool.execute(countQuery);
+    const [[rows], [countResult]] = await Promise.all([
+      executeWithOperationalFallback(db.pool, (includePending) => ({
+        sql: `
+          SELECT
+            m.id,
+            m.code,
+            m.name,
+            m.specs as specification,
+            m.min_stock,
+            m.max_stock,
+            c.name as category_name,
+            u.name as unit_name,
+            loc.name as location_name,
+            COALESCE(stock.quantity, 0) as current_quantity,
+            CASE
+              WHEN COALESCE(stock.quantity, 0) <= 0 THEN '缺货'
+              WHEN COALESCE(stock.quantity, 0) < m.min_stock THEN '低库存'
+              ELSE '正常'
+            END as status
+          ${buildLowStockFromSQL(includePending)}
+          ORDER BY
+            CASE
+              WHEN COALESCE(stock.quantity, 0) <= 0 THEN 1
+              ELSE 2
+            END,
+            (m.min_stock - COALESCE(stock.quantity, 0)) DESC,
+            m.id ASC
+          LIMIT ${pagination.limit} OFFSET ${pagination.offset}
+        `,
+        params: [],
+      })),
+      executeWithOperationalFallback(db.pool, (includePending) => ({
+        sql: `SELECT COUNT(*) as total ${buildLowStockFromSQL(includePending)}`,
+        params: [],
+      })),
+    ]);
 
     ResponseHandler.success(
       res,
@@ -1628,34 +1635,33 @@ const exportStockData = async (req, res) => {
     }
 
     // ========== 2. 主查询 —— 与 getStockList 同源子查询 ==========
-    const mainSql = `
-      SELECT
-        cs.material_id,
-        m.code       AS material_code,
-        m.name       AS material_name,
-        m.specs      AS specification,
-        l.name       AS location_name,
-        c.name       AS category_name,
-        cs.quantity,
-        u.name       AS unit_name,
-        IFNULL(m.min_stock, 0) AS min_stock,
-        cs.last_updated AS updated_at
-      FROM (
-        SELECT material_id, location_id, SUM(quantity) AS quantity, MAX(updated_at) AS last_updated
-        FROM inventory_stock_balances
-        WHERE batch_number <> '__LOCATION_LOCK__'
-        GROUP BY material_id, location_id
-        ${subqueryHaving}
-      ) cs
-      LEFT JOIN materials m ON cs.material_id = m.id
-      LEFT JOIN locations l ON cs.location_id = l.id
-      LEFT JOIN categories c ON m.category_id = c.id
-      LEFT JOIN units u ON m.unit_id = u.id
-      ${whereClause}
-      ORDER BY m.code, l.name
-    `;
-
-    const [rows] = await db.pool.execute(mainSql, queryParams);
+    const [rows] = await executeWithOperationalFallback(db.pool, (includePending) => ({
+      sql: `
+        SELECT
+          cs.material_id,
+          m.code       AS material_code,
+          m.name       AS material_name,
+          m.specs      AS specification,
+          l.name       AS location_name,
+          c.name       AS category_name,
+          cs.quantity,
+          u.name       AS unit_name,
+          IFNULL(m.min_stock, 0) AS min_stock,
+          cs.last_updated AS updated_at
+        FROM ${operationalLocationStockSubquery({
+          includePending,
+          withUpdatedAt: true,
+          havingClause: subqueryHaving,
+        })} cs
+        LEFT JOIN materials m ON cs.material_id = m.id
+        LEFT JOIN locations l ON cs.location_id = l.id
+        LEFT JOIN categories c ON m.category_id = c.id
+        LEFT JOIN units u ON m.unit_id = u.id
+        ${whereClause}
+        ORDER BY m.code, l.name
+      `,
+      params: queryParams,
+    }));
     logger.info(`导出查询到 ${rows.length} 条库存数据`);
 
     const ExcelHelper = require('../../../utils/excelHelper');
@@ -1884,17 +1890,15 @@ const getStockByLocation = async (req, res) => {
       );
     }
 
-    // 查询指定物料在指定仓库的库存
-    const [stockRows] = await db.pool.execute(
-      `SELECT
-        COALESCE(SUM(quantity), 0) as quantity
-       FROM inventory_stock_balances
-       WHERE material_id = ? AND location_id = ?
-         AND batch_number <> '__LOCATION_LOCK__'`,
-      [material_id, location_id]
+    // 查询指定物料在指定仓库的业务可用库存（含待财务过账变动）
+    const quantity = await InventoryService.getCurrentStock(
+      parseInt(material_id, 10),
+      parseInt(location_id, 10),
+      null,
+      false,
+      false,
+      true
     );
-
-    const quantity = stockRows.length > 0 ? stockRows[0].quantity : 0;
 
     ResponseHandler.success(res, {
       material_id: parseInt(material_id),

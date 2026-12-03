@@ -5,6 +5,10 @@ const financeCache = require('../utils/finance/financeCache');
 const deleteMaterialRecord = require('./materialRecordDeletion');
 const materialCodeService = require('./materialCodeService');
 const { materialInput, invalid, status: enabledStatus } = require('./masterDataInput');
+const {
+  executeWithOperationalFallback,
+  operationalMaterialStockSubquery,
+} = require('../utils/operationalStockSql');
 
 const clearMaterialCaches = async () => {
   await Promise.all([
@@ -250,41 +254,44 @@ const materialService = {
 
   async getMaterialById(id) {
     try {
-      const sql = `
-        SELECT
-          m.id, m.code, m.name, m.specs, m.drawing_no, m.color_code, m.material, m.material_type,
-          m.category_id, m.product_category_id, m.unit_id, m.material_source_id, m.inspection_method_id,
-          m.supplier_id, m.location_id, m.production_group_id, m.manager_id, m.location_detail,
-          m.price, m.cost_price, m.safety_stock, m.min_stock, m.max_stock, m.tax_rate,
-          m.status, m.remark, m.created_at, m.updated_at,
-          COALESCE((SELECT SUM(sb.quantity) FROM inventory_stock_balances sb
-            WHERE sb.material_id = m.id
-              AND sb.batch_number <> '__LOCATION_LOCK__'
-              AND (m.location_id IS NULL OR sb.location_id = m.location_id)), 0) AS stock_quantity,
-          c.name as category_name,
-          pc.name as product_category_name,
-          u.name as unit_name,
-          ms.name as material_source_name,
-          im.name as inspection_method_name,
-          s.name as supplier_name,
-          s.code as supplier_code,
-          l.name as location_name,
-          pg.name as production_group_name,
-          mgr.real_name as manager_name,
-          mgr.username as manager_username
-        FROM materials m
-        LEFT JOIN categories c ON m.category_id = c.id
-        LEFT JOIN categories pc ON m.product_category_id = pc.id
-        LEFT JOIN units u ON m.unit_id = u.id
-        LEFT JOIN material_sources ms ON m.material_source_id = ms.id
-        LEFT JOIN inspection_methods im ON m.inspection_method_id = im.id
-        LEFT JOIN suppliers s ON m.supplier_id = s.id
-        LEFT JOIN locations l ON m.location_id = l.id
-        LEFT JOIN departments pg ON m.production_group_id = pg.id
-        LEFT JOIN users mgr ON m.manager_id = mgr.id
-        WHERE m.id = ? AND m.deleted_at IS NULL
-      `;
-      const [rows] = await pool.execute(sql, [id]);
+      const [rows] = await executeWithOperationalFallback(pool, (includePending) => ({
+        sql: `
+          SELECT
+            m.id, m.code, m.name, m.specs, m.drawing_no, m.color_code, m.material, m.material_type,
+            m.category_id, m.product_category_id, m.unit_id, m.material_source_id, m.inspection_method_id,
+            m.supplier_id, m.location_id, m.production_group_id, m.manager_id, m.location_detail,
+            m.price, m.cost_price, m.safety_stock, m.min_stock, m.max_stock, m.tax_rate,
+            m.status, m.remark, m.created_at, m.updated_at,
+            COALESCE(op_stock.quantity, 0) AS stock_quantity,
+            c.name as category_name,
+            pc.name as product_category_name,
+            u.name as unit_name,
+            ms.name as material_source_name,
+            im.name as inspection_method_name,
+            s.name as supplier_name,
+            s.code as supplier_code,
+            l.name as location_name,
+            pg.name as production_group_name,
+            mgr.real_name as manager_name,
+            mgr.username as manager_username
+          FROM materials m
+          LEFT JOIN ${operationalMaterialStockSubquery({
+            includePending,
+            respectMaterialLocation: true,
+          })} op_stock ON op_stock.material_id = m.id
+          LEFT JOIN categories c ON m.category_id = c.id
+          LEFT JOIN categories pc ON m.product_category_id = pc.id
+          LEFT JOIN units u ON m.unit_id = u.id
+          LEFT JOIN material_sources ms ON m.material_source_id = ms.id
+          LEFT JOIN inspection_methods im ON m.inspection_method_id = im.id
+          LEFT JOIN suppliers s ON m.supplier_id = s.id
+          LEFT JOIN locations l ON m.location_id = l.id
+          LEFT JOIN departments pg ON m.production_group_id = pg.id
+          LEFT JOIN users mgr ON m.manager_id = mgr.id
+          WHERE m.id = ? AND m.deleted_at IS NULL
+        `,
+        params: [id],
+      }));
       return rows.length > 0 ? rows[0] : null;
     } catch (error) {
       logger.error('getMaterialById error:', error);

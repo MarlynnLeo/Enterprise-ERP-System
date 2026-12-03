@@ -10,6 +10,10 @@ const { logger } = require('../../../utils/logger');
 const { parsePagination } = require('../../../utils/safePagination');
 const ScopeGuard = require('../../../authorization/ScopeGuard');
 const { buildDateRangeSql } = require('../../../middleware/dataYearScope');
+const {
+  executeWithOperationalFallback,
+  operationalMaterialStockSubquery,
+} = require('../../../utils/operationalStockSql');
 
 const { getConnection, pool } = require('../../../config/db');
 
@@ -127,8 +131,8 @@ exports.getDeliveryStats = async (req, res) => {
     whereClause += scopeClause.where;
     params.push(...scopeClause.params);
 
-    // 主查询：按订单+物料聚合订购量再关联已发货汇总，避免同物料多行明细重复统计发货量
-    const mainQuery = `
+    // 主查询：按订单+物料聚合订购量再关联已发货汇总，避免同物料多行明细重复统计发货量（含待财务过账业务可用库存）
+    const buildMainQuery = (includePending) => `
       SELECT
         so.id as order_id,
         so.order_no,
@@ -179,16 +183,10 @@ exports.getDeliveryStats = async (req, res) => {
       ) soi ON so.id = soi.order_id
       INNER JOIN materials m ON soi.material_id = m.id
       LEFT JOIN units u ON m.unit_id = u.id
-      LEFT JOIN (
-        SELECT
-          il.material_id,
-          SUM(il.quantity) as quantity
-        FROM inventory_stock_balances il
-        JOIN materials mat ON il.material_id = mat.id
-        WHERE il.batch_number <> '__LOCATION_LOCK__'
-          AND (mat.location_id IS NULL OR il.location_id = mat.location_id)
-        GROUP BY il.material_id
-      ) inv ON m.id = inv.material_id
+      LEFT JOIN ${operationalMaterialStockSubquery({
+        includePending,
+        respectMaterialLocation: true,
+      })} inv ON m.id = inv.material_id
       LEFT JOIN (
         ${SHIPPED_SUMMARY_SUBQUERY}
       ) shipped_summary ON soi.order_id = shipped_summary.order_id
@@ -232,23 +230,29 @@ exports.getDeliveryStats = async (req, res) => {
       ${scopeClause.join}
       WHERE 1=1 ${whereClause}
     `;
-    const countQuery = statusFilter
-      ? `
-      SELECT COUNT(*) as total
-      FROM (
-        ${mainQuery}
-        ${statusFilter}
-      ) as count_table
-    `
-      : lightweightCountSql;
+    const buildCountQuery = (includePending) => ({
+      sql: statusFilter
+        ? `
+          SELECT COUNT(*) as total
+          FROM (
+            ${buildMainQuery(includePending)}
+            ${statusFilter}
+          ) as count_table
+        `
+        : lightweightCountSql,
+      params,
+    });
 
     // 分页查询
-    const dataQuery = `
-      ${mainQuery}
-      ${statusFilter}
-      ORDER BY so.created_at DESC, so.order_no, m.code
-      LIMIT ${pagination.limit} OFFSET ${pagination.offset}
-    `;
+    const buildDataQuery = (includePending) => ({
+      sql: `
+        ${buildMainQuery(includePending)}
+        ${statusFilter}
+        ORDER BY so.created_at DESC, so.order_no, m.code
+        LIMIT ${pagination.limit} OFFSET ${pagination.offset}
+      `,
+      params,
+    });
 
     // 统计各状态数量（仅依赖 shipped_summary，不需要关联 inv 与 pending_outbound）
     const statsQuery = `
@@ -281,8 +285,8 @@ exports.getDeliveryStats = async (req, res) => {
     `;
 
     const [[countResult], [results], [statsResult]] = await Promise.all([
-      pool.query(countQuery, params),
-      pool.query(dataQuery, params),
+      executeWithOperationalFallback(pool, buildCountQuery, 'query'),
+      executeWithOperationalFallback(pool, buildDataQuery, 'query'),
       pool.query(statsQuery, params),
     ]);
     const total = countResult[0].total;
