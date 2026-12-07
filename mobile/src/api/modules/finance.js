@@ -333,6 +333,31 @@ export const financeApi = {
 
   getSupplementReasons() {
     return api.get('/finance/cost/supplement-reasons')
+  },
+
+  // 费用报销管理
+  getExpenseCategories(params) {
+    return api.get('/finance/expenses/categories', { params })
+  },
+
+  getExpenses(params) {
+    return api.get('/finance/expenses', { params })
+  },
+
+  getExpenseById(id) {
+    return api.get(`/finance/expenses/${id}`)
+  },
+
+  createExpense(data) {
+    return api.post('/finance/expenses', data)
+  },
+
+  submitExpense(id, data = {}) {
+    return api.post(`/finance/expenses/${id}/submit`, { useDingtalk: false, ...data })
+  },
+
+  approveExpense(id, data) {
+    return api.post(`/finance/expenses/${id}/approve`, data)
   }
 }
 

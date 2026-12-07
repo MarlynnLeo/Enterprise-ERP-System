@@ -336,14 +336,238 @@ module.exports = {
         totalOverheadVariance
       );
 
+      // 查询期间信息及当期销售出库占比（用于将差异与制造费用池残余在 1405 库存商品与 6401 主营业务成本间合理分摊）
+      const [periodRows] = await connection.execute(
+        'SELECT id, period_name, start_date, end_date FROM gl_periods WHERE id = ? LIMIT 1',
+        [periodId]
+      );
+      const period = periodRows[0] || {
+        id: periodId,
+        period_name: `P${periodId}`,
+        start_date: null,
+        end_date: null,
+      };
+      const entryDate = period.end_date
+        ? String(period.end_date).slice(0, 10)
+        : new Date().toISOString().slice(0, 10);
+      const startDate = period.start_date ? String(period.start_date).slice(0, 10) : entryDate;
+
+      // 1) 核算出库占比（当期已发运销量 / 当期完工总产量，介于 0~1）
+      let soldRatio = 0;
+      if (totalQuantity > 0 && period.start_date && period.end_date) {
+        const productIds = completedProducts.map((p) => Number(p.product_id)).filter(Boolean);
+        if (productIds.length > 0) {
+          try {
+            const ph = productIds.map(() => '?').join(',');
+            const [soldRows] = await connection.execute(
+              `SELECT COALESCE(SUM(ABS(quantity)), 0) AS sold_qty
+                 FROM inventory_ledger
+                WHERE transaction_type = 'sales_outbound'
+                  AND material_id IN (${ph})
+                  AND created_at >= ?
+                  AND created_at < DATE_ADD(?, INTERVAL 1 DAY)`,
+              [...productIds, startDate, entryDate]
+            );
+            const soldQty = Number(soldRows[0]?.sold_qty || 0);
+            soldRatio = Math.min(1, Math.max(0, Precision.round(soldQty / totalQuantity, 6)));
+          } catch {
+            soldRatio = 0;
+          }
+        }
+      }
+
+      // 2) 归集当期 5101（及旧 4101）制造费用科目池未结平残余（借方实际发生 - 贷方工单已吸收）
+      let overheadResidualItems = [];
+      let totalOverheadPoolResidual = 0;
+      const financeModel = require('../../../models/finance');
+      const { accountingConfig } = require('../../../config/accountingConfig');
+      const LeafAccountResolver = require('../../finance/LeafAccountResolver');
+      await accountingConfig.loadFromDatabase(db).catch(() => {});
+
+      const docNo = `COSTVAR-${period.period_name || periodId}`;
+      try {
+        const [priorVarEntries] = await connection.execute(
+          `SELECT id FROM gl_entries
+            WHERE document_number = ?
+              AND transaction_type = 'COST_VARIANCE_ALLOCATION'
+              AND is_posted = 1
+              AND COALESCE(is_reversed, 0) = 0
+            FOR UPDATE`,
+          [docNo]
+        );
+        for (const prior of priorVarEntries) {
+          await financeModel.reverseEntry(
+            prior.id,
+            {
+              entry_date: entryDate,
+              posting_date: entryDate,
+              period_id: periodId,
+              description: `重算前冲回成本差异与制造费用分摊凭证 #${prior.id}`,
+              created_by: 1,
+            },
+            connection
+          );
+        }
+
+        const mfgPrefix = accountingConfig.getAccountCode('MANUFACTURING_EXPENSE') || '5101';
+        const [mfgBalances] = await connection.execute(
+          `SELECT ei.account_id, a.account_code, a.account_name, ei.department_id,
+                  ROUND(SUM(ei.debit_amount - ei.credit_amount), 2) AS net_debit
+             FROM gl_entry_items ei
+             INNER JOIN gl_entries e ON e.id = ei.entry_id
+             INNER JOIN gl_accounts a ON a.id = ei.account_id
+            WHERE e.period_id = ?
+              AND e.is_posted = 1
+              AND COALESCE(e.is_reversed, 0) = 0
+              AND NOT EXISTS (SELECT 1 FROM gl_entries src WHERE src.reversal_entry_id = e.id)
+              AND (a.account_code LIKE ? OR a.account_code LIKE '5101%' OR a.account_code LIKE '4101%')
+            GROUP BY ei.account_id, a.account_code, a.account_name, ei.department_id
+           HAVING ABS(ROUND(SUM(ei.debit_amount - ei.credit_amount), 2)) >= 0.01`,
+          [periodId, `${mfgPrefix}%`]
+        );
+        overheadResidualItems = mfgBalances || [];
+        totalOverheadPoolResidual = Precision.round2(
+          overheadResidualItems.reduce((sum, row) => sum + Number(row.net_debit || 0), 0)
+        );
+      } catch (poolErr) {
+        logger.warn('[Variance] 制造费用池残余扫描跳过:', poolErr.message);
+      }
+
+      // 3) 生成月度制造费用结平与成本差异分摊总账凭证（清零 5101 制造费用，并结转 5001 成本差异至 1405/6401）
+      let voucherEntryId = null;
+      const voucherLines = [];
+      try {
+        const fgAcc = await LeafAccountResolver.resolveLeafAccount(connection, {
+          accountCode: accountingConfig.getAccountCode('INVENTORY_GOODS') || '1405',
+        });
+        const cogsAcc = await LeafAccountResolver.resolveLeafAccount(connection, {
+          accountCode: accountingConfig.getAccountCode('COST_OF_GOODS_SOLD') || '6401',
+        });
+        const prodCostAcc = await LeafAccountResolver.resolveLeafAccount(connection, {
+          accountCode: accountingConfig.getAccountCode('PRODUCTION_COST') || '5001',
+        });
+
+        let netAbsorptionToInventoryAndCogs = 0;
+
+        // 3a. 结平 5101 制造费用所有末级科目残余（CAS 1 要求制造费用月末结转归零）
+        for (const mfgRow of overheadResidualItems) {
+          const netDebit = Precision.round2(mfgRow.net_debit);
+          if (Math.abs(netDebit) < 0.01) continue;
+          voucherLines.push({
+            account_id: Number(mfgRow.account_id),
+            department_id: mfgRow.department_id || null,
+            debit_amount: netDebit < 0 ? Math.abs(netDebit) : 0,
+            credit_amount: netDebit > 0 ? netDebit : 0,
+            description: `${period.period_name}结平制造费用(${mfgRow.account_code} ${mfgRow.account_name})`,
+          });
+          netAbsorptionToInventoryAndCogs = Precision.round2(
+            netAbsorptionToInventoryAndCogs + netDebit
+          );
+        }
+
+        // 3b. 若存在当期生产成本标准与实际未吸收差异且 5001 有残余，同步结转 5001 差异
+        if (prodCostAcc && Math.abs(totalVarianceAmount) >= 0.01) {
+          const [prodResidualRows] = await connection
+            .execute(
+              `SELECT ROUND(COALESCE(SUM(ei.debit_amount - ei.credit_amount), 0), 2) AS net_debit
+                 FROM gl_entry_items ei
+                 INNER JOIN gl_entries e ON e.id = ei.entry_id
+                 INNER JOIN gl_accounts a ON a.id = ei.account_id
+                WHERE e.period_id = ?
+                  AND e.is_posted = 1
+                  AND COALESCE(e.is_reversed, 0) = 0
+                  AND NOT EXISTS (SELECT 1 FROM gl_entries src WHERE src.reversal_entry_id = e.id)
+                  AND (a.account_code LIKE '5001%' OR a.account_code LIKE '4001%')`,
+              [periodId]
+            )
+            .catch(() => [[{ net_debit: 0 }]]);
+          const prodResidual = Precision.round2(prodResidualRows[0]?.net_debit || 0);
+          if (Math.abs(prodResidual) >= 0.01) {
+            voucherLines.push({
+              account_id: Number(prodCostAcc.id),
+              debit_amount: prodResidual < 0 ? Math.abs(prodResidual) : 0,
+              credit_amount: prodResidual > 0 ? prodResidual : 0,
+              description: `${period.period_name}结转生产成本差异`,
+            });
+            netAbsorptionToInventoryAndCogs = Precision.round2(
+              netAbsorptionToInventoryAndCogs + prodResidual
+            );
+          }
+        }
+
+        // 3c. 按当期已销比例 (soldRatio) 与期末留存比例 (1 - soldRatio) 分摊入 6401 主营业务成本 与 1405 库存商品
+        if (fgAcc && cogsAcc && Math.abs(netAbsorptionToInventoryAndCogs) >= 0.01) {
+          const toCogs = Precision.round2(netAbsorptionToInventoryAndCogs * soldRatio);
+          const toFg = Precision.round2(netAbsorptionToInventoryAndCogs - toCogs);
+          if (Math.abs(toFg) >= 0.01) {
+            voucherLines.push({
+              account_id: Number(fgAcc.id),
+              debit_amount: toFg > 0 ? toFg : 0,
+              credit_amount: toFg < 0 ? Math.abs(toFg) : 0,
+              description: `${period.period_name}完工产成品分摊制造费用及成本差异`,
+            });
+          }
+          if (Math.abs(toCogs) >= 0.01) {
+            voucherLines.push({
+              account_id: Number(cogsAcc.id),
+              debit_amount: toCogs > 0 ? toCogs : 0,
+              credit_amount: toCogs < 0 ? Math.abs(toCogs) : 0,
+              description: `${period.period_name}当期已销产品分摊制造费用及成本差异`,
+            });
+          }
+
+          if (voucherLines.length >= 2) {
+            voucherEntryId = await financeModel.createEntry(
+              {
+                voucher_word: '转',
+                entry_date: entryDate,
+                posting_date: entryDate,
+                period_id: periodId,
+                document_type: '成本结转',
+                document_number: docNo,
+                transaction_type: 'COST_VARIANCE_ALLOCATION',
+                description: `${period.period_name} 制造费用结平及产品成本差异分摊`,
+                created_by: 1,
+                status: 'posted',
+                is_posted: 1,
+              },
+              voucherLines,
+              connection
+            );
+          }
+        }
+
+        await connection
+          .execute(
+            `INSERT INTO operation_logs (module, operation, username, request_data, created_at)
+             VALUES ('finance', 'cost_variance_allocation', 'system', ?, NOW())`,
+            [
+              JSON.stringify({
+                periodId,
+                periodName: period.period_name,
+                voucherEntryId,
+                soldRatio,
+                overheadPoolResidual: totalOverheadPoolResidual,
+                totalVariance: totalVarianceAmount,
+              }),
+            ]
+          )
+          .catch(() => {});
+      } catch (glErr) {
+        logger.warn('[Variance] 生成成本差异结转凭证跳过或回退:', glErr.message);
+      }
+
       await connection.commit();
 
       logger.info(
-        `[Variance] 期间 ${periodId} 差异分摊完成: 产品数=${allocationDetails.length}, 总差异=${totalVarianceAmount}`
+        `[Variance] 期间 ${periodId} 差异分摊完成: 产品数=${allocationDetails.length}, 总差异=${totalVarianceAmount}, 制造费用结平=${totalOverheadPoolResidual}, 凭证=${voucherEntryId || '无'}`
       );
 
       return {
         periodId,
+        voucherEntryId,
+        soldRatio,
+        overheadPoolResidual: totalOverheadPoolResidual,
         productCount: allocationDetails.length,
         totalQuantity,
         summary: {

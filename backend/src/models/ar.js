@@ -179,19 +179,22 @@ const createInvoiceConfirmationEntry = async (connection, invoice, createdBy = n
 
   await accountingConfig.loadFromDatabase(db);
   await financeConfig.loadFromDatabase(db);
+  const { currency_code: voucherCurrency } = resolveVoucherCurrency(invoice);
   const receivableAccountId =
     invoice.gl_entry?.receivable_account_id ||
     (await getAccountIdByCode(
       connection,
       accountingConfig.getAccountCode('ACCOUNTS_RECEIVABLE'),
-      '应收账款'
+      '应收账款',
+      { currencyCode: voucherCurrency }
     ));
   const incomeAccountId =
     invoice.gl_entry?.income_account_id ||
     (await getAccountIdByCode(
       connection,
       accountingConfig.getAccountCode('SALES_REVENUE'),
-      '销售收入'
+      '销售收入',
+      { currencyCode: voucherCurrency }
     ));
   // 价税分离：有税额时贷记销项税，避免收入含税
   const outputTaxAccountId =
@@ -337,16 +340,28 @@ const buildReceiptGlEntry = async (connection, receiptData) => {
   }
 
   await accountingConfig.loadFromDatabase(db);
+  const LeafAccountResolver = require('../services/finance/LeafAccountResolver');
+  const currencyCode = String(receiptData.currency_code || 'CNY')
+    .trim()
+    .toUpperCase();
   const receivableAccountId = await getAccountIdByCode(
     connection,
     accountingConfig.getAccountCode('ACCOUNTS_RECEIVABLE'),
-    '应收账款'
+    '应收账款',
+    { currencyCode }
   );
   const cashOrBankCode =
     receiptData.payment_method === '现金'
       ? accountingConfig.getAccountCode('CASH')
       : accountingConfig.getAccountCode('BANK_DEPOSIT');
-  const bankAccountId = await getAccountIdByCode(connection, cashOrBankCode, '银行/现金');
+  const bankAccountId = receiptData.bank_account_id
+    ? await LeafAccountResolver.resolveBankGlAccountId(connection, {
+        bankAccountId: receiptData.bank_account_id,
+        paymentMethod: receiptData.payment_method,
+        currencyCode,
+        accountingConfig,
+      })
+    : await getAccountIdByCode(connection, cashOrBankCode, '银行/现金', { currencyCode });
   const periodId = await getOpenPeriodIdByDate(connection, receiptData.receipt_date);
 
   return {

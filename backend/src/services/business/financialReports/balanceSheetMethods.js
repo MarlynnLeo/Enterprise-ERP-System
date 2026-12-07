@@ -48,6 +48,64 @@ module.exports = {
           0
         );
       assets.accountCount = assets.accounts.length;
+
+      // CAS 30 报表重分类（应收贷方->预收、应付借方->预付、留抵税额->其他流动资产）
+      const reclassifications =
+        typeof this.calculateStatementReclassifications === 'function'
+          ? await this.calculateStatementReclassifications(
+              reportDate,
+              compareDate,
+              assets,
+              liabilities
+            )
+          : { assetItems: [], liabilityItems: [], summary: null };
+
+      if (reclassifications.assetItems.length > 0) {
+        assets.accounts.push(...reclassifications.assetItems);
+        assets.totalBalance += reclassifications.assetItems.reduce(
+          (sum, item) => sum + (item.currentBalance || 0),
+          0
+        );
+        assets.totalYearBeginningBalance =
+          (assets.totalYearBeginningBalance || 0) +
+          reclassifications.assetItems.reduce(
+            (sum, item) => sum + (item.yearBeginningBalance || 0),
+            0
+          );
+        if (compareDate) {
+          assets.totalCompareBalance =
+            (assets.totalCompareBalance || 0) +
+            reclassifications.assetItems.reduce(
+              (sum, item) => sum + (item.compareBalance || 0),
+              0
+            );
+        }
+        assets.accountCount = assets.accounts.length;
+      }
+
+      if (reclassifications.liabilityItems.length > 0) {
+        liabilities.accounts.push(...reclassifications.liabilityItems);
+        liabilities.totalBalance += reclassifications.liabilityItems.reduce(
+          (sum, item) => sum + (item.currentBalance || 0),
+          0
+        );
+        liabilities.totalYearBeginningBalance =
+          (liabilities.totalYearBeginningBalance || 0) +
+          reclassifications.liabilityItems.reduce(
+            (sum, item) => sum + (item.yearBeginningBalance || 0),
+            0
+          );
+        if (compareDate) {
+          liabilities.totalCompareBalance =
+            (liabilities.totalCompareBalance || 0) +
+            reclassifications.liabilityItems.reduce(
+              (sum, item) => sum + (item.compareBalance || 0),
+              0
+            );
+        }
+        liabilities.accountCount = liabilities.accounts.length;
+      }
+
       const currentYearProfit = adjustments.profit;
       const yearBeginningProfit = adjustments.yearBeginningProfit || 0;
       const compareYearProfit = adjustments.compareProfit;
@@ -100,6 +158,7 @@ module.exports = {
       // 构建标准资产负债表结构
       const balanceSheet = {
         reportInfo: this.formatReportInfo({ reportDate, compareDate, unit }),
+        reclassifications: reclassifications.summary,
         summary: {
           assetsTotal,
           liabilitiesTotal,
@@ -217,6 +276,7 @@ module.exports = {
 
       if (
         asset.isProductionAsset ||
+        asset.isCurrentAsset ||
         this.codeMatchesConfiguredPrefixes(asset.code, accountGroups.currentAssets)
       ) {
         categories.currentAssets.items.push(item);
@@ -267,7 +327,10 @@ module.exports = {
             : null,
       };
 
-      if (this.codeMatchesConfiguredPrefixes(liability.code, accountGroups.currentLiabilities)) {
+      if (
+        liability.isCurrentLiability ||
+        this.codeMatchesConfiguredPrefixes(liability.code, accountGroups.currentLiabilities)
+      ) {
         categories.currentLiabilities.items.push(item);
         categories.currentLiabilities.total = this.roundAmount(
           categories.currentLiabilities.total + amount

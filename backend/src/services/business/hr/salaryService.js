@@ -343,23 +343,52 @@ class SalaryService {
             lateFine
         );
 
-        // 五险一金：优先规则表 / 环境变量，避免写死
+        // 五险一金（个人+单位）与累计预扣个税：优先规则表 / 环境变量，避免写死
         const pensionRate = parseFloat(
           ruleMap.pension_personal_rate?.rate ?? process.env.HR_PENSION_RATE ?? 0.105
         );
         const housingRate = parseFloat(
           ruleMap.housing_fund_personal_rate?.rate ?? process.env.HR_HOUSING_FUND_RATE ?? 0.05
         );
+        const employerSocialRate = parseFloat(
+          ruleMap.pension_employer_rate?.rate ?? process.env.HR_EMPLOYER_SOCIAL_RATE ?? 0.24
+        );
+        const employerHousingRate = parseFloat(
+          ruleMap.housing_fund_employer_rate?.rate ?? process.env.HR_EMPLOYER_HOUSING_RATE ?? 0.05
+        );
+        const taxThreshold = parseFloat(
+          ruleMap.individual_income_tax_threshold?.amount ?? process.env.HR_IIT_THRESHOLD ?? 5000
+        );
         let pension = 0;
         let housingFund = 0;
+        let employerSocial = 0;
+        let employerHousingFund = 0;
         if (att.insurance_type === '有社有公') {
           pension = round2(-(base * pensionRate));
           housingFund = round2(-(base * housingRate));
+          employerSocial = round2(base * employerSocialRate);
+          employerHousingFund = round2(base * employerHousingRate);
         } else if (att.insurance_type === '有社无公') {
           pension = round2(-(base * pensionRate));
+          employerSocial = round2(base * employerSocialRate);
         }
 
-        const netSalary = round2(grossSalary + pension + housingFund);
+        // 中国个人所得税月度七级超额累进预扣率（起征点默认 5000 元）
+        const taxableIncome = Math.max(0, round2(grossSalary + pension + housingFund - taxThreshold));
+        let personalTax = 0;
+        if (taxableIncome > 0) {
+          let rawTax = 0;
+          if (taxableIncome <= 3000) rawTax = taxableIncome * 0.03;
+          else if (taxableIncome <= 12000) rawTax = taxableIncome * 0.1 - 210;
+          else if (taxableIncome <= 25000) rawTax = taxableIncome * 0.2 - 1410;
+          else if (taxableIncome <= 35000) rawTax = taxableIncome * 0.25 - 2660;
+          else if (taxableIncome <= 55000) rawTax = taxableIncome * 0.3 - 4410;
+          else if (taxableIncome <= 80000) rawTax = taxableIncome * 0.35 - 7160;
+          else rawTax = taxableIncome * 0.45 - 15160;
+          personalTax = round2(-Math.max(0, rawTax));
+        }
+
+        const netSalary = round2(grossSalary + pension + housingFund + personalTax);
 
         // --- G. 拆分明细 ---
         const splitBase = parseFloat(att.split_base_salary ?? base / 2);
@@ -377,6 +406,9 @@ class SalaryService {
           '应发工资.1': grossSalary.toFixed(2),
           代扣社保费: pension.toFixed(2),
           代扣住房公积金: housingFund.toFixed(2),
+          代扣个人所得税: personalTax.toFixed(2),
+          单位承担社保费: employerSocial.toFixed(2),
+          单位承担住房公积金: employerHousingFund.toFixed(2),
           '实发工资.1': netSalary.toFixed(2),
         });
 
@@ -399,7 +431,7 @@ class SalaryService {
           round2(leaveDeduction + lateFine),
           pension,
           housingFund,
-          0,
+          personalTax,
           0,
           grossSalary,
           netSalary,
@@ -573,10 +605,43 @@ class SalaryService {
         resolvedPeriodId = null;
       }
 
+      let parsedSplit = {};
+      if (salary.split_details) {
+        try {
+          parsedSplit =
+            typeof salary.split_details === 'string'
+              ? JSON.parse(salary.split_details)
+              : salary.split_details || {};
+        } catch {
+          parsedSplit = {};
+        }
+      }
+      const round2 = (v) => Math.round((Number(v) || 0) * 100) / 100;
+      const employerSocial = round2(
+        Math.max(0, Number(salary.employer_social_insurance ?? parsedSplit['单位承担社保费'] ?? 0))
+      );
+      const employerHousing = round2(
+        Math.max(0, Number(salary.employer_housing_fund ?? parsedSplit['单位承担住房公积金'] ?? 0))
+      );
+      const totalEmployerBenefit = round2(employerSocial + employerHousing);
+
+      let extraBenefitAccounts = {};
+      if (totalEmployerBenefit > 0) {
+        try {
+          extraBenefitAccounts = await FinanceIntegrationService.resolveAccountIds([
+            ...(employerSocial > 0 ? ['SOCIAL_INSURANCE_PAYABLE'] : []),
+            ...(employerHousing > 0 ? ['HOUSING_FUND_PAYABLE'] : []),
+          ]);
+        } catch {
+          extraBenefitAccounts = {};
+        }
+      }
+
       const offsetSuffix =
         laborOffsetInfo.offsetAmount > 0
           ? `（已冲抵工单预提人工 ${laborOffsetInfo.offsetAmount.toFixed(2)}）`
           : '';
+      const totalDebitCost = round2(postingAmount + totalEmployerBenefit);
       const entryData = {
         period_id: resolvedPeriodId,
         entry_date: entryDate,
@@ -585,7 +650,7 @@ class SalaryService {
         document_number: docNumber,
         transaction_type: 'salary',
         transaction_id: salary.id,
-        description: `工资计提(${debitMapping.label}) ${salary.period || ''} ${salary.employee_name || salary.employee_id}${offsetSuffix}`,
+        description: `工资及五险一金计提(${debitMapping.label}) ${salary.period || ''} ${salary.employee_name || salary.employee_id}${offsetSuffix}`,
         created_by: approverId,
         is_posted: 1,
         status: 'posted',
@@ -593,7 +658,7 @@ class SalaryService {
       const entryItems = [
         {
           account_id: debitAccountId,
-          debit_amount: postingAmount,
+          debit_amount: totalDebitCost,
           credit_amount: 0,
           employee_id: salary.employee_id,
           employee_source: 'hr',
@@ -607,9 +672,31 @@ class SalaryService {
           employee_id: salary.employee_id,
           employee_source: 'hr',
           department_id: salary.employee_department_id || null,
-          description: `应付职工薪酬-${salary.employee_name || salary.employee_id}${offsetSuffix}`,
+          description: `应付职工薪酬(工资)-${salary.employee_name || salary.employee_id}${offsetSuffix}`,
         },
       ];
+      if (employerSocial > 0) {
+        entryItems.push({
+          account_id: extraBenefitAccounts.SOCIAL_INSURANCE_PAYABLE || accountIds.EMPLOYEE_PAYABLE,
+          debit_amount: 0,
+          credit_amount: employerSocial,
+          employee_id: salary.employee_id,
+          employee_source: 'hr',
+          department_id: salary.employee_department_id || null,
+          description: `应付社会保险费(单位承担)-${salary.employee_name || salary.employee_id}`,
+        });
+      }
+      if (employerHousing > 0) {
+        entryItems.push({
+          account_id: extraBenefitAccounts.HOUSING_FUND_PAYABLE || accountIds.EMPLOYEE_PAYABLE,
+          debit_amount: 0,
+          credit_amount: employerHousing,
+          employee_id: salary.employee_id,
+          employee_source: 'hr',
+          department_id: salary.employee_department_id || null,
+          description: `应付住房公积金(单位承担)-${salary.employee_name || salary.employee_id}`,
+        });
+      }
 
       const entryId = await financeModel.createEntry(entryData, entryItems, connection);
 
@@ -780,11 +867,22 @@ class SalaryService {
         throw new Error('缺少有效的薪资发放经办人');
       }
 
-      const netPay = Number(salary.net_salary);
+      const round2 = (v) => Math.round((Number(v) || 0) * 100) / 100;
+      const netPay = round2(Number(salary.net_salary));
       if (!Number.isFinite(netPay) || netPay <= 0) {
         throw new Error('实发工资必须大于0，不能生成薪资发放凭证');
       }
+      const grossPay = round2(Math.max(netPay, Number(salary.gross_salary || netPay)));
+      const personalSocialAndHf = round2(
+        Math.abs(Number(salary.pension || 0)) + Math.abs(Number(salary.housing_fund || 0))
+      );
+      const personalTax = round2(Math.abs(Number(salary.tax || 0)));
+      const residualDeduction = round2(
+        Math.max(0, grossPay - netPay - personalSocialAndHf - personalTax)
+      );
+      const totalSocialAndOtherDeductions = round2(personalSocialAndHf + residualDeduction);
 
+      let bankAccountRow = null;
       const bankAccountId =
         options.bankAccountId != null && options.bankAccountId !== ''
           ? Number(options.bankAccountId)
@@ -794,19 +892,44 @@ class SalaryService {
           throw new Error('无效的银行账户ID');
         }
         const [bankRows] = await connection.execute(
-          'SELECT id, account_name, is_active FROM bank_accounts WHERE id = ? LIMIT 1',
+          'SELECT id, account_number, account_name, bank_name, currency_code, current_balance, is_active, gl_account_id FROM bank_accounts WHERE id = ? LIMIT 1 FOR UPDATE',
           [bankAccountId]
+        ).catch(async () =>
+          connection.execute(
+            'SELECT id, account_name, currency_code, current_balance, is_active FROM bank_accounts WHERE id = ? LIMIT 1 FOR UPDATE',
+            [bankAccountId]
+          )
         );
         if (!bankRows.length || Number(bankRows[0].is_active) === 0) {
           throw new Error('所选付款银行账户不存在或已停用');
         }
+        bankAccountRow = bankRows[0];
+        if (
+          bankAccountRow.currency_code &&
+          String(bankAccountRow.currency_code).toUpperCase() !== 'CNY'
+        ) {
+          throw new Error(`发薪银行账户 "${bankAccountRow.account_name}" 必须为人民币(CNY)账户`);
+        }
+        if (
+          bankAccountRow.current_balance !== undefined &&
+          bankAccountRow.current_balance !== null &&
+          round2(bankAccountRow.current_balance) < netPay
+        ) {
+          throw new Error(`发薪银行账户 "${bankAccountRow.account_name}" 可用余额不足`);
+        }
       }
 
       const FinanceIntegrationService = require('../../external/FinanceIntegrationService');
+      const LeafAccountResolver = require('../../finance/LeafAccountResolver');
+      const { accountingConfig } = require('../../../config/accountingConfig');
       const financeModel = require('../../../models/finance');
       const { currentDateString } = require('../../../utils/dateUtils');
 
       const docNumber = `SALPAY-${salary.id}`;
+      const paymentDate =
+        options.paymentDate && /^\d{4}-\d{2}-\d{2}$/.test(String(options.paymentDate).trim())
+          ? String(options.paymentDate).trim()
+          : currentDateString();
       const [existing] = await connection.execute(
         `SELECT id, entry_number FROM gl_entries
           WHERE document_number = ? AND COALESCE(is_reversed, 0) = 0
@@ -816,14 +939,32 @@ class SalaryService {
 
       let paymentGlEntryId = existing[0]?.id || null;
       if (!paymentGlEntryId) {
-        const accountIds = await FinanceIntegrationService.resolveAccountIds([
+        const neededKeys = [
           'EMPLOYEE_PAYABLE',
           'BANK_DEPOSIT',
-        ]);
-        const paymentDate =
-          options.paymentDate && /^\d{4}-\d{2}-\d{2}$/.test(String(options.paymentDate).trim())
-            ? String(options.paymentDate).trim()
-            : currentDateString();
+          ...(totalSocialAndOtherDeductions > 0 ? ['EMPLOYEE_DEDUCTION_PAYABLE'] : []),
+          ...(personalTax > 0 ? ['INDIVIDUAL_INCOME_TAX_PAYABLE'] : []),
+        ];
+        let accountIds;
+        try {
+          accountIds = await FinanceIntegrationService.resolveAccountIds(neededKeys);
+        } catch {
+          accountIds = await FinanceIntegrationService.resolveAccountIds([
+            'EMPLOYEE_PAYABLE',
+            'BANK_DEPOSIT',
+          ]);
+        }
+
+        let bankGlAccountId = accountIds.BANK_DEPOSIT;
+        if (bankAccountRow) {
+          const resolvedBankGl = await LeafAccountResolver.resolveBankGlAccount(connection, {
+            bankAccount: bankAccountRow,
+            bankAccountId,
+            currencyCode: 'CNY',
+            accountingConfig,
+          });
+          if (resolvedBankGl?.id) bankGlAccountId = Number(resolvedBankGl.id);
+        }
 
         const GLService = require('../../finance/GLService');
         let resolvedPeriodId = null;
@@ -853,25 +994,107 @@ class SalaryService {
         const entryItems = [
           {
             account_id: accountIds.EMPLOYEE_PAYABLE,
-            debit_amount: netPay,
+            debit_amount: grossPay,
             credit_amount: 0,
             employee_id: salary.employee_id,
             employee_source: 'hr',
             department_id: salary.employee_department_id || null,
-            description: `发放应付职工薪酬-${salary.employee_name || salary.employee_id}`,
+            description: `冲销应付职工薪酬(应发)-${salary.employee_name || salary.employee_id}`,
           },
           {
-            account_id: accountIds.BANK_DEPOSIT,
+            account_id: bankGlAccountId,
             debit_amount: 0,
             credit_amount: netPay,
             employee_id: salary.employee_id,
             employee_source: 'hr',
             department_id: salary.employee_department_id || null,
-            description: `银行代发工资-${salary.employee_name || salary.employee_id}`,
+            description: `银行实发工资-${salary.employee_name || salary.employee_id}`,
           },
         ];
 
+        if (totalSocialAndOtherDeductions > 0) {
+          const deductionAccId =
+            accountIds.EMPLOYEE_DEDUCTION_PAYABLE ||
+            (await FinanceIntegrationService.getAccountIdByKey('OTHER_PAYABLES')) ||
+            accountIds.EMPLOYEE_PAYABLE;
+          entryItems.push({
+            account_id: deductionAccId,
+            debit_amount: 0,
+            credit_amount: totalSocialAndOtherDeductions,
+            employee_id: salary.employee_id,
+            employee_source: 'hr',
+            department_id: salary.employee_department_id || null,
+            description: `结转个人代扣社保/公积金-${salary.employee_name || salary.employee_id}`,
+          });
+        }
+
+        if (personalTax > 0) {
+          const taxAccId =
+            accountIds.INDIVIDUAL_INCOME_TAX_PAYABLE ||
+            (await FinanceIntegrationService.getAccountIdByKey('TAX_PAYABLE')) ||
+            accountIds.EMPLOYEE_PAYABLE;
+          entryItems.push({
+            account_id: taxAccId,
+            debit_amount: 0,
+            credit_amount: personalTax,
+            employee_id: salary.employee_id,
+            employee_source: 'hr',
+            department_id: salary.employee_department_id || null,
+            description: `代扣代缴个人所得税-${salary.employee_name || salary.employee_id}`,
+          });
+        }
+
         paymentGlEntryId = await financeModel.createEntry(entryData, entryItems, connection);
+      }
+
+      // 同步写入银行支出流水并重算银行账户余额（闭合银账对账断点）
+      let bankTransactionId = null;
+      if (bankAccountId !== null) {
+        const [existingBankTx] = await connection.execute(
+          'SELECT id FROM bank_transactions WHERE transaction_number = ? LIMIT 1 FOR UPDATE',
+          [docNumber]
+        );
+        if (existingBankTx.length > 0) {
+          bankTransactionId = existingBankTx[0].id;
+        } else {
+          const [bankTxRes] = await connection.execute(
+            `INSERT INTO bank_transactions
+               (transaction_number, bank_account_id, transaction_date, transaction_type,
+                amount, reference_number, description, is_reconciled, related_party,
+                category, payment_method, created_by, status, gl_entry_id)
+             VALUES (?, ?, ?, '转出', ?, ?, ?, 0, ?, 'salary_expense', 'bank_transfer', ?, 'approved', ?)`,
+            [
+              docNumber,
+              bankAccountId,
+              paymentDate,
+              netPay,
+              docNumber,
+              `工资代发 ${salary.period || ''} - ${salary.employee_name || salary.employee_id}`,
+              salary.employee_name || String(salary.employee_id),
+              payerId,
+              paymentGlEntryId,
+            ]
+          );
+          bankTransactionId = bankTxRes.insertId;
+          const BankBalanceService = require('../BankBalanceService');
+          await BankBalanceService.syncAccountBalance(connection, bankAccountId);
+          try {
+            const DocumentLinkService = require('../DocumentLinkService');
+            const { DOCUMENT_LINK_TYPES: DocType } = require('../../../constants/documentLinkTypes');
+            await DocumentLinkService.tryAutoLink(
+              DocType.BANK_TRANSACTION,
+              bankTransactionId,
+              docNumber,
+              DocType.FINANCE_VOUCHER,
+              paymentGlEntryId,
+              docNumber,
+              payerId,
+              connection
+            );
+          } catch {
+            // 忽略非阻断单据关联异常
+          }
+        }
       }
 
       await connection.execute(

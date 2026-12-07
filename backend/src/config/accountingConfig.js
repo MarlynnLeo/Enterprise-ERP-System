@@ -48,17 +48,25 @@ const DEFAULT_ACCOUNT_CODES = {
   // ==================== 负债类 ====================
   SHORT_TERM_LOANS: process.env.ACCOUNT_SHORT_TERM_LOANS || '2001', // 短期借款
   ACCOUNTS_PAYABLE: process.env.ACCOUNT_AP || '2202', // 应付账款
+  ACCOUNTS_PAYABLE_CNY: process.env.ACCOUNT_AP_CNY || '220202', // 应付账款-人民币
+  ACCOUNTS_PAYABLE_USD: process.env.ACCOUNT_AP_USD || '220203', // 应付账款-美元
   ADVANCE_RECEIPTS: process.env.ACCOUNT_ADVANCE_RECEIPTS || '2203', // 预收账款
   EMPLOYEE_PAYABLE: process.env.ACCOUNT_EMPLOYEE_PAYABLE || '2211', // 应付职工薪酬
+  EMPLOYEE_WAGES_PAYABLE: process.env.ACCOUNT_EMPLOYEE_WAGES_PAYABLE || '221101', // 应付职工工资
+  SOCIAL_INSURANCE_PAYABLE: process.env.ACCOUNT_SOCIAL_INSURANCE_PAYABLE || '221103', // 应付社会保险费
+  HOUSING_FUND_PAYABLE: process.env.ACCOUNT_HOUSING_FUND_PAYABLE || '221104', // 应付住房公积金
   TAX_PAYABLE: process.env.ACCOUNT_TAX_PAYABLE || '2221', // 应交税费（总类）
   OTHER_PAYABLES: process.env.ACCOUNT_OTHER_PAYABLES || '2241', // 其他经营性应付款
+  EMPLOYEE_DEDUCTION_PAYABLE: process.env.ACCOUNT_EMPLOYEE_DEDUCTION_PAYABLE || '224102', // 其他应付款-个人代扣款
   // 进项/销项必须用明细科目，禁止默认落到 2221 总类（否则辅助核算与税务申报不专业）
   VAT_INPUT_TAX: process.env.ACCOUNT_VAT_INPUT_TAX || '222101001', // 应交增值税-进项税额
   VAT_TRANSFER_OUT_UNPAID: process.env.ACCOUNT_VAT_TRANSFER_OUT_UNPAID || '222101003', // 应交增值税-转出未交增值税
   VAT_OUTPUT_TAX: process.env.ACCOUNT_VAT_OUTPUT_TAX || '222101005', // 应交增值税-销项税额
+  VAT_INPUT_TRANSFER_OUT: process.env.ACCOUNT_VAT_INPUT_TRANSFER_OUT || '222101007', // 应交增值税-进项税额转出
   VAT_PAYABLE: process.env.ACCOUNT_VAT_PAYABLE || '222101', // 应交增值税
   VAT_UNPAID: process.env.ACCOUNT_VAT_UNPAID || '222117', // 未交增值税
   CITY_MAINTENANCE_TAX_PAYABLE: process.env.ACCOUNT_CITY_TAX_PAYABLE || '222107', // 应交城市维护建设税
+  INDIVIDUAL_INCOME_TAX_PAYABLE: process.env.ACCOUNT_IIT_PAYABLE || '222111', // 代扣代缴个人所得税
   EDUCATION_SURCHARGE_PAYABLE: process.env.ACCOUNT_EDU_SURCHARGE_PAYABLE || '222112', // 应交教育费附加
   LOCAL_EDU_SURCHARGE_PAYABLE: process.env.ACCOUNT_LOCAL_EDU_PAYABLE || '222113', // 应交地方教育费附加
   LONG_TERM_LOANS: process.env.ACCOUNT_LONG_TERM_LOANS || '2501', // 长期借款
@@ -70,32 +78,40 @@ const DEFAULT_ACCOUNT_CODES = {
   CURRENT_YEAR_PROFIT: process.env.ACCOUNT_CURRENT_PROFIT || '3103', // 本年利润
   RETAINED_EARNINGS: process.env.ACCOUNT_RETAINED_EARNINGS || '3104', // 利润分配
 
-  // ==================== 成本类 ====================
-  PRODUCTION_COST: process.env.ACCOUNT_PRODUCTION_COST || '4001', // 生产成本
-  MANUFACTURING_EXPENSE: process.env.ACCOUNT_MANUFACTURING || '4101', // 制造费用
+  // ==================== 成本类（企业会计准则 5xxx） ====================
+  PRODUCTION_COST: process.env.ACCOUNT_PRODUCTION_COST || '5001', // 生产成本
+  MANUFACTURING_EXPENSE: process.env.ACCOUNT_MANUFACTURING || '5101', // 制造费用
+  SERVICE_COST: process.env.ACCOUNT_SERVICE_COST || '5201', // 劳务成本
+  RD_EXPENDITURE: process.env.ACCOUNT_RD_EXPENDITURE || '5301', // 研发支出
 
-  // ==================== 收入类 ====================
-  SALES_REVENUE: process.env.ACCOUNT_SALES_REVENUE || '5001', // 主营业务收入
-  OTHER_REVENUE: process.env.ACCOUNT_OTHER_REVENUE || '5051', // 其他业务收入
-  NON_OPERATING_INCOME: process.env.ACCOUNT_NON_OPERATING_INCOME || '5301', // 营业外收入
+  // ==================== 损益-收入类（企业会计准则 6xxx） ====================
+  SALES_REVENUE: process.env.ACCOUNT_SALES_REVENUE || '6001', // 主营业务收入
+  OTHER_REVENUE: process.env.ACCOUNT_OTHER_REVENUE || '6051', // 其他业务收入
+  ASSET_DISPOSAL_GAIN_LOSS: process.env.ACCOUNT_ASSET_DISPOSAL_GAIN_LOSS || '6115', // 资产处置损益
+  NON_OPERATING_INCOME: process.env.ACCOUNT_NON_OPERATING_INCOME || '6301', // 营业外收入
 
-  // ==================== 费用类（成本类） ====================
-  SALES_COST: process.env.ACCOUNT_SALES_COST || '5401', // 主营业务成本
-  COST_OF_GOODS_SOLD: process.env.ACCOUNT_COGS || '5401', // 销售成本（别名）
-  OTHER_COST: process.env.ACCOUNT_OTHER_COST || '5402', // 其他业务成本
-  TAX_AND_SURCHARGES: process.env.ACCOUNT_TAX_AND_SURCHARGES || '5403', // 税金及附加
-  CITY_MAINTENANCE_TAX_EXPENSE: process.env.ACCOUNT_CITY_TAX_EXP || '540302', // 城市维护建设税
-  EDUCATION_SURCHARGE_EXPENSE: process.env.ACCOUNT_EDU_SURCHARGE_EXP || '540306', // 教育费附加
-  LOCAL_EDU_SURCHARGE_EXPENSE: process.env.ACCOUNT_LOCAL_EDU_EXP || '540307', // 地方教育费附加
-  SALES_EXPENSE: process.env.ACCOUNT_SALES_EXPENSE || '5601', // 销售费用
-  ADMIN_EXPENSE: process.env.ACCOUNT_ADMIN_EXPENSE || '5602', // 管理费用
-  FINANCE_EXPENSE: process.env.ACCOUNT_FINANCE_EXPENSE || '5603', // 财务费用
-  EXCHANGE_GAIN_LOSS: process.env.ACCOUNT_EXCHANGE_GAIN_LOSS || '560304', // 财务费用-汇兑损益
-  DEPRECIATION_EXPENSE: process.env.ACCOUNT_DEPRECIATION_EXP || '5602', // 折旧费用
-  NON_OPERATING_EXPENSE: process.env.ACCOUNT_NON_OPERATING_EXPENSE || '5711', // 营业外支出
-  ASSET_IMPAIRMENT_LOSS: process.env.ACCOUNT_ASSET_IMPAIRMENT_LOSS || '6702', // 资产减值损失
+  // ==================== 损益-成本费用类（企业会计准则 6xxx） ====================
+  SALES_COST: process.env.ACCOUNT_SALES_COST || '6401', // 主营业务成本
+  COST_OF_GOODS_SOLD: process.env.ACCOUNT_COGS || '6401', // 销售成本（别名）
+  OTHER_COST: process.env.ACCOUNT_OTHER_COST || '6402', // 其他业务成本
+  TAX_AND_SURCHARGES: process.env.ACCOUNT_TAX_AND_SURCHARGES || '6403', // 税金及附加
+  CITY_MAINTENANCE_TAX_EXPENSE: process.env.ACCOUNT_CITY_TAX_EXP || '640302', // 城市维护建设税
+  EDUCATION_SURCHARGE_EXPENSE: process.env.ACCOUNT_EDU_SURCHARGE_EXP || '640306', // 教育费附加
+  LOCAL_EDU_SURCHARGE_EXPENSE: process.env.ACCOUNT_LOCAL_EDU_EXP || '640307', // 地方教育费附加
+  SALES_EXPENSE: process.env.ACCOUNT_SALES_EXPENSE || '6601', // 销售费用
+  ADMIN_EXPENSE: process.env.ACCOUNT_ADMIN_EXPENSE || '6602', // 管理费用
+  FINANCE_EXPENSE: process.env.ACCOUNT_FINANCE_EXPENSE || '6603', // 财务费用
+  EXCHANGE_GAIN_LOSS: process.env.ACCOUNT_EXCHANGE_GAIN_LOSS || '660304', // 财务费用-汇兑损益
+  DEPRECIATION_EXPENSE: process.env.ACCOUNT_DEPRECIATION_EXP || '660209', // 管理费用-折旧费
+  ASSET_IMPAIRMENT_LOSS: process.env.ACCOUNT_ASSET_IMPAIRMENT_LOSS || '6701', // 资产减值损失
+  CREDIT_IMPAIRMENT_LOSS: process.env.ACCOUNT_CREDIT_IMPAIRMENT_LOSS || '6702', // 信用减值损失
+  NON_OPERATING_EXPENSE: process.env.ACCOUNT_NON_OPERATING_EXPENSE || '6711', // 营业外支出
+  INCOME_TAX_EXPENSE: process.env.ACCOUNT_INCOME_TAX_EXPENSE || '6801', // 所得税费用
 
-  // ==================== 别名映射 ====================
+  // ==================== 别名与待处理损溢映射 ====================
+  ACCOUNTS_RECEIVABLE_CNY: process.env.ACCOUNT_AR_CNY || '112201', // 应收账款-人民币
+  ACCOUNTS_RECEIVABLE_USD: process.env.ACCOUNT_AR_USD || '112202', // 应收账款-美元
+  PENDING_PROPERTY_LOSS: process.env.ACCOUNT_PENDING_PROPERTY_LOSS || '190101', // 待处理流动资产损溢
   INVENTORY: process.env.ACCOUNT_INVENTORY || '1405', // 库存（指向库存商品）
   PURCHASE_COST: process.env.ACCOUNT_PURCHASE_COST || '1401', // 采购成本（指向材料采购）
   GR_IR: process.env.ACCOUNT_GR_IR || '220201', // GR/IR 暂估应付（材料入库未开票）

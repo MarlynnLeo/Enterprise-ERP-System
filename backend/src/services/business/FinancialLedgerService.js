@@ -59,6 +59,14 @@ class FinancialLedgerService {
       );
       filters.organizationName = organization[0]?.value || '';
       filters.currencyLabel = '记账本位币';
+      if (filters.customerId) {
+        const [customers] = await connection.execute(
+          'SELECT id, code, name FROM customers WHERE id = ?',
+          [filters.customerId]
+        );
+        if (!customers.length) throw invalid('所选客户不存在，请重新选择');
+        filters.customerName = `${customers[0].code} ${customers[0].name}`;
+      }
       if (filters.supplierId) {
         const [suppliers] = await connection.execute(
           'SELECT id, code, name FROM suppliers WHERE id = ?',
@@ -113,14 +121,26 @@ class FinancialLedgerService {
           code: account.account_code,
           name: account.account_name,
         }));
-      const options = { accountOptions, supplierOptions: [], materialOptions: [] };
-      if (type === 'payable' || type === 'quantity') {
-        const table = type === 'payable' ? 'suppliers' : 'materials';
+      const options = {
+        accountOptions,
+        customerOptions: [],
+        supplierOptions: [],
+        materialOptions: [],
+      };
+      if (type === 'receivable' || type === 'payable' || type === 'quantity') {
+        const table =
+          type === 'receivable' ? 'customers' : type === 'payable' ? 'suppliers' : 'materials';
+        const optionKey =
+          type === 'receivable'
+            ? 'customerOptions'
+            : type === 'payable'
+              ? 'supplierOptions'
+              : 'materialOptions';
         const [rows] = await connection.execute(
           `SELECT id, code, name FROM ${table} WHERE code LIKE ? OR name LIKE ? ORDER BY code, id LIMIT 100`,
           [`%${keyword}%`, `%${keyword}%`]
         );
-        options[type === 'payable' ? 'supplierOptions' : 'materialOptions'] = rows;
+        options[optionKey] = rows;
       }
       return options;
     } finally {

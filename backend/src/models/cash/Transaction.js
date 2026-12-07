@@ -260,18 +260,30 @@ async function createApprovedBankTransactionGlEntry(connection, transaction, ope
 
   await accountingConfig.loadFromDatabase(db);
   const periodId = await getOpenAccountingPeriodId(connection, transactionDate);
-  const bankGlAccountId = await getActiveGlAccountId(
-    connection,
-    accountingConfig.getAccountCode('BANK_DEPOSIT'),
-    '银行存款'
-  );
+  const LeafAccountResolver = require('../../services/finance/LeafAccountResolver');
+  const resolvedBankGl = transaction.bank_account_id
+    ? await LeafAccountResolver.resolveBankGlAccount(connection, {
+        bankAccountId: transaction.bank_account_id,
+        paymentMethod: transaction.payment_method,
+        accountingConfig,
+      })
+    : null;
+  const bankGlAccountId = resolvedBankGl
+    ? Number(resolvedBankGl.id)
+    : await getActiveGlAccountId(
+        connection,
+        accountingConfig.getAccountCode('BANK_DEPOSIT'),
+        '银行存款'
+      );
 
   const contraAccountKey = getManualBankContraAccountKey(transaction);
-  const contraAccountId = await getActiveGlAccountId(
-    connection,
-    accountingConfig.getAccountCode(contraAccountKey),
-    contraAccountKey
-  );
+  const rawContraCode = accountingConfig.getAccountCode(contraAccountKey);
+  const resolvedContra = await LeafAccountResolver.resolveLeafAccount(connection, {
+    accountCode: rawContraCode,
+  });
+  const contraAccountId = resolvedContra
+    ? Number(resolvedContra.id)
+    : await getActiveGlAccountId(connection, rawContraCode, contraAccountKey);
   const departmentId = await resolveRequiredBankDepartment(
     connection,
     transaction,

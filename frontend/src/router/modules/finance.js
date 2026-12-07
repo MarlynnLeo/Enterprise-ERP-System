@@ -352,6 +352,7 @@ export default {
       { type: 'quantity', title: '数量金额明细账', titleKey: 'menu.quantityLedger' },
       { type: 'general', title: '总分类账', titleKey: 'menu.generalLedger' },
       { type: 'cash', title: '库存现金日记账', titleKey: 'menu.cashLedger' },
+      { type: 'receivable', title: '应收账款明细分类账', titleKey: 'menu.receivableLedger' },
       { type: 'payable', title: '应付账款明细分类账', titleKey: 'menu.payableLedger' },
     ].map(({ type, title, titleKey }) => ({
       path: `reports/ledgers/${type}`,

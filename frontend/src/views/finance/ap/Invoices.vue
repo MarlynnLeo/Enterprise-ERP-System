@@ -21,6 +21,13 @@
     >
       <template #actions>
         <el-button
+          v-permission="['finance:ap:view', 'finance:reports:view']"
+          plain
+          @click="statementDialogVisible = true"
+        >
+          供应商对账单
+        </el-button>
+        <el-button
           type="info"
           plain
           :icon="Plus"
@@ -399,7 +406,7 @@
             class="w-full"
           ></el-input-number>
         </el-form-item>
-        <SettlementCurrencyInfo :form="paymentForm" :retry-notice="settlementRetryNotice" />
+        <SettlementCurrencyInfo v-model:exchange-rate="paymentForm.exchangeRate" :form="paymentForm" :retry-notice="settlementRetryNotice" />
         <PaymentApprovalField
           v-if="paymentDialogEverOpened"
           v-model="paymentForm.approvalId"
@@ -525,10 +532,12 @@
       :order="relatedOrderDetail"
       @jump="jumpToRelatedPurchaseOrder"
     />
+    <PartnerStatementDialog v-model="statementDialogVisible" kind="ap" />
   </div>
 </template>
 
 <script setup>
+import PartnerStatementDialog from '../components/PartnerStatementDialog.vue'
 import TableInteractionHelp from '@/components/common/TableInteractionHelp.vue'
 import BatchActionBar from '@/components/common/BatchActionBar.vue'
 import TableSkeleton from '@/components/common/TableSkeleton.vue'
@@ -553,6 +562,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus/es/components/message/index';
 import { ElMessageBox } from 'element-plus/es/components/message-box/index';
 import { Plus, View, Refresh } from '@element-plus/icons-vue';
+const statementDialogVisible = ref(false);
 import { purchaseApi } from '@/api';
 import { financeApi } from '@/api/finance';
 import { useFinanceStore } from '@/stores/finance';

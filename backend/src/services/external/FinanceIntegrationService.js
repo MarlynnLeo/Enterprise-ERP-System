@@ -198,8 +198,12 @@ class FinanceIntegrationService {
    * @returns {Object} key → accountId 的映射，例如 { ACCOUNTS_RECEIVABLE: 12, SALES_REVENUE: 15 }
    * @throws {Error} 如果任何科目缺少配置或不存在
    */
-  static async resolveAccountIds(keys) {
+  static async resolveAccountIds(keys, options = {}) {
     const { accountingConfig } = require('../../config/accountingConfig');
+    const LeafAccountResolver = require('../finance/LeafAccountResolver');
+    const currencyCode = String(options.currencyCode || 'CNY')
+      .trim()
+      .toUpperCase();
     // 0. 确保从数据库加载最新科目配置
     try {
       await accountingConfig.loadFromDatabase(db);
@@ -220,16 +224,37 @@ class FinanceIntegrationService {
     // 2. 批量查询所有科目ID（优先匹配启用状态 is_active = 1）
     const uniqueCodes = [...new Set(Object.values(keyToCode))];
     const placeholders = uniqueCodes.map(() => '?').join(',');
-    const [rows] = await db.pool.execute(
-      `SELECT id, account_code, is_active FROM gl_accounts WHERE account_code IN (${placeholders}) ORDER BY is_active DESC, id ASC`,
-      uniqueCodes
-    );
+    let rows;
+    try {
+      [rows] = await db.pool.execute(
+        `SELECT a.id, a.account_code, a.is_active,
+                (SELECT COUNT(*) FROM gl_accounts c WHERE c.parent_id = a.id AND c.is_active = 1) AS active_children
+           FROM gl_accounts a
+          WHERE a.account_code IN (${placeholders})
+          ORDER BY a.is_active DESC, a.id ASC`,
+        uniqueCodes
+      );
+    } catch {
+      [rows] = await db.pool.execute(
+        `SELECT id, account_code, is_active FROM gl_accounts WHERE account_code IN (${placeholders}) ORDER BY is_active DESC, id ASC`,
+        uniqueCodes
+      );
+    }
 
-    // 3. 构建编码→ID映射（优先选用激活科目）
+    // 3. 构建编码→ID映射（优先选用激活科目；若命中父科目则自动下钻最末级明细科目）
     const codeToId = {};
     for (const row of rows) {
       if (row.is_active || !codeToId[row.account_code]) {
-        codeToId[row.account_code] = row.id;
+        if (Number(row.active_children) > 0 && options.allowParent !== true) {
+          const leaf = await LeafAccountResolver.resolveLeafAccount(db.pool, {
+            accountId: row.id,
+            currencyCode,
+            excludeCodes: String(row.account_code).trim() === '2202' ? ['220201'] : [],
+          });
+          codeToId[row.account_code] = leaf ? leaf.id : row.id;
+        } else {
+          codeToId[row.account_code] = row.id;
+        }
       }
     }
 
@@ -1758,6 +1783,13 @@ class FinanceIntegrationService {
         }
       }
 
+      const sourceCurrency = await this.resolvePurchaseCurrencySafe(
+        connection,
+        'purchase_orders',
+        purchaseReceipt.order_id,
+        purchaseReceipt
+      );
+
       const invoiceData = {
         invoice_number: invoiceNumber,
         supplier_id: purchaseReceipt.supplier_id || null,
@@ -1768,8 +1800,7 @@ class FinanceIntegrationService {
         subtotal: subtotalAmount,
         tax_amount: taxAmount,
         tax_rate: taxRate,
-        currency_code: 'CNY',
-        exchange_rate: 1.0,
+        ...sourceCurrency,
         status: '已确认',
         terms: this.formatPaymentTermsText(paymentTermDays),
         notes:
@@ -2059,6 +2090,13 @@ class FinanceIntegrationService {
         inputTaxAccountId = null;
       }
 
+      const poCurrency = await this.resolvePurchaseCurrencySafe(
+        connection,
+        'purchase_orders',
+        purchaseOrder.id,
+        purchaseOrder
+      );
+
       const invoiceData = {
         invoice_number: invoiceNumber,
         supplier_id: purchaseOrder.supplier_id || null,
@@ -2069,8 +2107,7 @@ class FinanceIntegrationService {
         subtotal: subtotalAmount,
         tax_amount: taxAmount,
         tax_rate: taxRate,
-        currency_code: 'CNY',
-        exchange_rate: 1.0,
+        ...poCurrency,
         status: '已确认',
         terms: this.formatPaymentTermsText(paymentTermDays),
         notes: options.force
@@ -2215,7 +2252,9 @@ class FinanceIntegrationService {
                   NULLIF(${sqlUnitPriceExpr('poi', 'purchase_order_items')}, 0),
                   NULLIF(m.cost_price, 0),
                   0
-                ) AS unit_price
+                ) AS unit_price,
+                COALESCE(poi.tax_rate, po.tax_rate, 0) AS tax_rate,
+                prec.order_id AS source_order_id
          FROM purchase_return_items pri
          LEFT JOIN purchase_returns pr ON pri.return_id = pr.id
          LEFT JOIN purchase_receipts prec ON pr.receipt_id = prec.id
@@ -2256,6 +2295,23 @@ class FinanceIntegrationService {
         financeConfig.get('system.defaultCreator', null)
       );
 
+      const returnOrderId = returnItems[0]?.source_order_id || purchaseReturn.order_id || null;
+      const returnCurrency = await this.resolvePurchaseCurrencySafe(
+        connection,
+        'purchase_orders',
+        returnOrderId,
+        purchaseReturn
+      );
+      let returnInputTaxAccountId = null;
+      if (Math.abs(amounts.taxAmount) > 0.0001) {
+        try {
+          const taxIds = await this.resolveAccountIds(['VAT_INPUT_TAX']);
+          returnInputTaxAccountId = taxIds.VAT_INPUT_TAX;
+        } catch {
+          returnInputTaxAccountId = null;
+        }
+      }
+
       const invoiceData = {
         invoice_number: invoiceNumber,
         supplier_id: purchaseReturn.supplier_id || null,
@@ -2264,9 +2320,8 @@ class FinanceIntegrationService {
         total_amount: creditNoteAmount,
         amount_excluding_tax: -amounts.subtotal,
         tax_amount: -amounts.taxAmount,
-        tax_rate: amounts.subtotal ? amounts.taxAmount / amounts.subtotal : 0,
-        currency_code: 'CNY',
-        exchange_rate: 1.0,
+        tax_rate: amounts.subtotal ? normalizeTaxRate(amounts.taxAmount / amounts.subtotal) : 0,
+        ...returnCurrency,
         status: '已确认',
         notes: `【红字发票】采购退货单 ${purchaseReturn.return_no} 冲减`,
         source_type: DocType.PURCHASE_RETURN,
@@ -2277,6 +2332,7 @@ class FinanceIntegrationService {
           period_id: currentPeriod?.id ?? null,
           payable_account_id: payableAccountId,
           purchase_cost_account_id: purchaseCostAccountId,
+          input_tax_account_id: returnInputTaxAccountId,
           created_by: createdBy,
         },
         items: returnItems.map((item) => {
@@ -3585,18 +3641,41 @@ class FinanceIntegrationService {
         })
         .filter((item) => item.amount > 0);
 
+      const outsourcedMeta = await this.resolveOutsourcedMetaSafe(
+        connection,
+        receipt.processing_id,
+        receipt,
+        options
+      );
+      const outsourcedTaxRate = outsourcedMeta.taxRate;
+      const outsourcedTaxAmount = this.resolveTaxAmount(
+        subtotalAmount,
+        options.taxAmount,
+        outsourcedTaxRate
+      );
+      const outsourcedTotalAmount = roundMoney(subtotalAmount + outsourcedTaxAmount);
+      let outsourcedInputTaxAccountId = null;
+      if (outsourcedTaxAmount > 0.0001) {
+        try {
+          const taxIds = await this.resolveAccountIds(['VAT_INPUT_TAX']);
+          outsourcedInputTaxAccountId = taxIds.VAT_INPUT_TAX;
+        } catch {
+          outsourcedInputTaxAccountId = null;
+        }
+      }
+
       const invoiceData = {
         invoice_number: invoiceNumber,
         supplier_id: receipt.supplier_id,
         invoice_date: invoiceDateStr,
         due_date: dueDateStr,
-        total_amount: subtotalAmount,
+        total_amount: outsourcedTotalAmount,
         amount_excluding_tax: subtotalAmount,
         subtotal: subtotalAmount,
-        tax_amount: 0,
-        tax_rate: 0,
-        currency_code: 'CNY',
-        exchange_rate: 1.0,
+        tax_amount: outsourcedTaxAmount,
+        tax_rate: outsourcedTaxRate,
+        currency_code: outsourcedMeta.currency_code,
+        exchange_rate: outsourcedMeta.exchange_rate,
         status: '已确认',
         terms: this.formatPaymentTermsText(paymentTermDays),
         notes: `由委外入库单 ${receipt.receipt_no} 生成委外加工费应付发票`,
@@ -3609,6 +3688,7 @@ class FinanceIntegrationService {
           period_id: currentPeriod?.id ?? null,
           payable_account_id: accountIds.ACCOUNTS_PAYABLE,
           purchase_cost_account_id: accountIds.GR_IR,
+          input_tax_account_id: outsourcedInputTaxAccountId,
           created_by: createdBy,
         },
         items:
@@ -3650,9 +3730,9 @@ class FinanceIntegrationService {
       return {
         invoiceId,
         invoiceNumber,
-        amount: subtotalAmount,
-        currencyCode: 'CNY',
-        exchangeRate: 1,
+        amount: outsourcedTotalAmount,
+        currencyCode: outsourcedMeta.currency_code,
+        exchangeRate: outsourcedMeta.exchange_rate,
       };
     } catch (error) {
       if (!isExternalConn) await connection.rollback();
@@ -3660,6 +3740,59 @@ class FinanceIntegrationService {
     } finally {
       if (!isExternalConn) connection.release();
     }
+  }
+
+  static async resolvePurchaseCurrencySafe(connection, tableName, orderId, fallbackDoc = null) {
+    if (fallbackDoc?.currency_code && String(fallbackDoc.currency_code).trim()) {
+      return resolveVoucherCurrency(fallbackDoc);
+    }
+    if (connection && Number.isInteger(Number(orderId)) && Number(orderId) > 0) {
+      try {
+        const [rows] = await connection.execute(
+          `SELECT currency_code, exchange_rate FROM ${tableName} WHERE id = ? LIMIT 1`,
+          [Number(orderId)]
+        );
+        if (Array.isArray(rows) && rows[0]?.currency_code) {
+          return resolveVoucherCurrency(rows[0]);
+        }
+      } catch {
+        // 兼容未迁移或精简测试表
+      }
+    }
+    return { currency_code: 'CNY', exchange_rate: 1.0 };
+  }
+
+  static async resolveOutsourcedMetaSafe(connection, processingId, receipt = {}, options = {}) {
+    let rawTaxRate = options.taxRate ?? receipt.tax_rate ?? null;
+    let currencyObj =
+      receipt?.currency_code && String(receipt.currency_code).trim()
+        ? resolveVoucherCurrency(receipt)
+        : null;
+
+    if (connection && Number.isInteger(Number(processingId)) && Number(processingId) > 0) {
+      try {
+        const [rows] = await connection.execute(
+          'SELECT currency_code, exchange_rate, tax_rate FROM outsourced_processings WHERE id = ? LIMIT 1',
+          [Number(processingId)]
+        );
+        const row = Array.isArray(rows) ? rows[0] : null;
+        if (row) {
+          if (!currencyObj && row.currency_code) {
+            currencyObj = resolveVoucherCurrency(row);
+          }
+          if (rawTaxRate == null && row.tax_rate != null) {
+            rawTaxRate = row.tax_rate;
+          }
+        }
+      } catch {
+        // 兼容未迁移或精简测试表
+      }
+    }
+
+    return {
+      ...(currencyObj || { currency_code: 'CNY', exchange_rate: 1.0 }),
+      taxRate: rawTaxRate != null ? normalizeTaxRate(rawTaxRate, 0) : 0,
+    };
   }
 }
 

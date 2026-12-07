@@ -239,10 +239,15 @@
             <el-table :data="previewData.checks" border class="journal-table w-full">
               <el-table-column type="selection" width="45" fixed="left" />
               <el-table-column label="检查项" prop="name" width="220" />
-              <el-table-column label="状态" width="100">
+              <el-table-column label="状态" width="110">
                 <template #default="{ row }">
-                  <el-tag :type="row.passed ? 'success' : 'danger'" size="small">
-                    {{ row.passed ? '通过' : '未通过' }}
+                  <el-tag
+                    :type="
+                      !row.passed ? 'danger' : row.severity === 'warning' ? 'warning' : 'success'
+                    "
+                    size="small"
+                  >
+                    {{ !row.passed ? '未通过' : row.severity === 'warning' ? '提示' : '通过' }}
                   </el-tag>
                 </template>
               </el-table-column>
@@ -271,7 +276,10 @@
                       查看并过账
                     </el-button>
                     <el-button
-                      v-if="row.key === 'bank_reconciliation_closed' && !row.passed"
+                      v-if="
+                        row.key === 'bank_reconciliation_closed' &&
+                        (!row.passed || Number(row.warningCount || 0) > 0)
+                      "
                       v-permission="'finance:cash:reconcile'"
                       size="small"
                       type="primary"
@@ -280,6 +288,49 @@
                       查看并对账
                     </el-button>
                   </div>
+                </template>
+              </el-table-column>
+            </el-table>
+          </div>
+
+          <div
+            v-if="previewData.subledgerReconciliation?.items?.length"
+            class="step-block"
+          >
+            <div class="section-title">总账与业务子账五维核对</div>
+            <el-table
+              :data="previewData.subledgerReconciliation.items"
+              border
+              class="journal-table w-full"
+            >
+              <el-table-column type="selection" width="45" fixed="left" />
+              <el-table-column prop="label" label="核对维度" min-width="190" />
+              <el-table-column prop="accountScope" label="总账科目范围" width="160" />
+              <el-table-column label="总账期末余额" width="140" align="right">
+                <template #default="{ row }">
+                  {{ formatMoney(row.glBalance) }}
+                </template>
+              </el-table-column>
+              <el-table-column label="业务子账余额" width="140" align="right">
+                <template #default="{ row }">
+                  {{ formatMoney(row.subledgerBalance) }}
+                </template>
+              </el-table-column>
+              <el-table-column label="总分差额" width="140" align="right">
+                <template #default="{ row }">
+                  <span :class="row.matched ? 'text-success' : 'text-danger'">
+                    {{ formatMoney(row.difference) }}
+                  </span>
+                </template>
+              </el-table-column>
+              <el-table-column label="结论" width="140">
+                <template #default="{ row }">
+                  <el-tag
+                    :type="row.matched ? 'success' : row.openingOnlyGap ? 'info' : 'warning'"
+                    size="small"
+                  >
+                    {{ row.matched ? '账实相符' : row.openingOnlyGap ? '期初基数差' : '存在差异' }}
+                  </el-tag>
                 </template>
               </el-table-column>
             </el-table>

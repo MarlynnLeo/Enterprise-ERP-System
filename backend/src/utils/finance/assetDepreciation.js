@@ -15,6 +15,19 @@ function monthIndex(date) {
   return year * 12 + month - 1;
 }
 
+/**
+ * CAS 4 第十八条：当月增加的固定资产，当月不计提折旧，从下月起计提折旧
+ */
+function nextMonthFirstDay(date) {
+  if (!date) return null;
+  const str = toLocalDateString(date);
+  const [year, month] = str.split('-').map(Number);
+  if (!Number.isFinite(year) || !Number.isFinite(month)) return null;
+  const nextYear = month === 12 ? year + 1 : year;
+  const nextMonth = month === 12 ? 1 : month + 1;
+  return `${nextYear}-${String(nextMonth).padStart(2, '0')}-01`;
+}
+
 function sumOfYearsMonthlyAmount(base, lifeMonths, usedMonths) {
   // 每个使用年度的权重依次递减；不足一年的尾期按实际月数分配。
   const years = Math.ceil(lifeMonths / 12);
@@ -90,4 +103,4 @@ function calculateDepreciationSnapshot(asset, depreciationMonthStart, alreadySub
   };
 }
 
-module.exports = { calculateDepreciationSnapshot };
+module.exports = { calculateDepreciationSnapshot, nextMonthFirstDay };

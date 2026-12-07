@@ -430,6 +430,36 @@ router.post(
   requirePermission('finance:ap:pay'),
   require('../controllers/business/finance/creditNoteController').refundAP
 );
+router.get(
+  '/ap/credit-note-offset/targets',
+  requirePermission(['finance:ap:view', 'finance:ap:approve', 'finance:ap:update', 'finance:ap:pay']),
+  require('../controllers/business/finance/creditNoteController').offsetTargetsAP
+);
+router.post(
+  '/ap/credit-note-offset',
+  requirePermission(['finance:ap:approve', 'finance:ap:update', 'finance:ap:pay']),
+  require('../controllers/business/finance/creditNoteController').offsetCreditNoteAP
+);
+router.get(
+  '/ap/advances',
+  requirePermission(['finance:ap:view', 'finance:ap:pay', 'finance:ap:approve']),
+  require('../controllers/business/finance/creditNoteController').listAdvancesAP
+);
+router.post(
+  '/ap/advances',
+  requirePermission('finance:ap:pay'),
+  require('../controllers/business/finance/creditNoteController').createAdvanceAP
+);
+router.post(
+  '/ap/advances/:id/apply',
+  requirePermission(['finance:ap:approve', 'finance:ap:update', 'finance:ap:pay']),
+  require('../controllers/business/finance/creditNoteController').applyAdvanceAP
+);
+router.get(
+  '/ap/reconciliation-statement',
+  requirePermission(['finance:ap:view', 'finance:reports:view']),
+  require('../controllers/business/finance/creditNoteController').statementAP
+);
 router.post('/ap/payments/:id/void', requirePermission('finance:ap:pay'), apController.voidPayment); // 作废付款与付款同级权限
 // 批量付款
 router.post(
@@ -522,6 +552,36 @@ router.post(
   '/ar/refunds',
   requirePermission('finance:ar:receive'),
   require('../controllers/business/finance/creditNoteController').refundAR
+);
+router.get(
+  '/ar/credit-note-offset/targets',
+  requirePermission(['finance:ar:view', 'finance:ar:approve', 'finance:ar:update', 'finance:ar:receive']),
+  require('../controllers/business/finance/creditNoteController').offsetTargetsAR
+);
+router.post(
+  '/ar/credit-note-offset',
+  requirePermission(['finance:ar:approve', 'finance:ar:update', 'finance:ar:receive']),
+  require('../controllers/business/finance/creditNoteController').offsetCreditNoteAR
+);
+router.get(
+  '/ar/advances',
+  requirePermission(['finance:ar:view', 'finance:ar:receive', 'finance:ar:approve']),
+  require('../controllers/business/finance/creditNoteController').listAdvancesAR
+);
+router.post(
+  '/ar/advances',
+  requirePermission('finance:ar:receive'),
+  require('../controllers/business/finance/creditNoteController').createAdvanceAR
+);
+router.post(
+  '/ar/advances/:id/apply',
+  requirePermission(['finance:ar:approve', 'finance:ar:update', 'finance:ar:receive']),
+  require('../controllers/business/finance/creditNoteController').applyAdvanceAR
+);
+router.get(
+  '/ar/reconciliation-statement',
+  requirePermission(['finance:ar:view', 'finance:reports:view']),
+  require('../controllers/business/finance/creditNoteController').statementAR
 );
 router.post(
   '/ar/receipts/:id/void',

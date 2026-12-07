@@ -21,11 +21,11 @@
         <Field v-if="!approvalMode" v-model="form.paymentDate" label="付款日期" type="date" :rules="[{ required: true, message: '请选择付款日期' }]" />
         <Field :model-value="form.currencyCode" label="结算币种" readonly />
         <Field v-model="form.amount" :label="approvalMode ? '申请金额' : '付款金额'" type="number" placeholder="请输入金额" :rules="[{ required: true, message: '请输入金额' }]" />
-        <Field v-if="form.currencyCode === 'USD'" :model-value="invoiceRateText" label="发票确认汇率" readonly />
-        <Field v-if="form.currencyCode === 'USD'" :model-value="baseAmountText" label="本位币参考金额" readonly />
+        <Field v-if="form.currencyCode === 'USD'" v-model="form.exchangeRate" label="结算即期汇率" type="number" placeholder="1 USD 折合人民币汇率" />
+        <Field v-if="form.currencyCode === 'USD'" :model-value="baseAmountText" label="本位币折算金额" readonly />
         <div v-if="form.currencyCode === 'USD'" class="rate-confirmation">
-          <Checkbox v-model="form.rateConfirmed">已核对并确认按此发票汇率付款</Checkbox>
-          <p>{{ approvalMode ? '金额按美元填写，审批使用服务端核定的人民币金额。' : '金额按美元填写，须选择美元银行账户；仅支持发票确认汇率。' }}</p>
+          <Checkbox v-model="form.rateConfirmed">已核对并确认本次美元结算汇率</Checkbox>
+          <p>{{ approvalMode ? '金额按美元填写，审批使用服务端核定的人民币金额。' : '金额按美元填写，须选择美元银行账户；汇率差额自动计入汇兑损益。' }}</p>
         </div>
         <Field v-if="!approvalMode" :model-value="paymentMethodText" label="支付方式" readonly is-link @click="showMethodSheet = true" />
         <Field v-if="!approvalMode && form.paymentMethod !== 'cash'" :model-value="selectedAccountText" label="付款账户"
@@ -191,7 +191,6 @@
 
   const paymentMethodText = computed(() => paymentMethods.find((item) => item.value === form.paymentMethod)?.name || '现金')
   const availableAccounts = computed(() => accounts.value.filter(account => settlementAccountMatches(account, form.currencyCode)))
-  const invoiceRateText = computed(() => validInvoiceRate(selectedInvoice.value) == null ? '汇率缺失，请先核对发票' : `1 USD = ${form.exchangeRate} CNY`)
   const baseAmountText = computed(() => form.exchangeRate && validSettlementAmount(form.amount) ? formatFinanceMoney(Number(form.amount) * Number(form.exchangeRate)) : '—')
 
   const selectedInvoiceText = computed(() => {
@@ -265,7 +264,7 @@
     const balance = Number(selectedInvoice.value?.balanceAmount)
     if (!Number.isFinite(balance) || balance <= 0) return showToast('发票余额无效，请重新选择发票')
     if (Number(form.amount) > balance) return showToast('付款金额不能超过发票未付余额')
-    if (form.currencyCode === 'USD' && (!form.exchangeRate || Number(form.exchangeRate) !== validInvoiceRate(selectedInvoice.value))) return showToast('发票确认汇率无效，请先核对发票')
+    if (form.currencyCode === 'USD' && (!form.exchangeRate || !Number.isFinite(Number(form.exchangeRate)) || Number(form.exchangeRate) <= 0)) return showToast('请填写大于0的有效美元结算汇率')
     if (form.currencyCode === 'USD' && !form.rateConfirmed) return showToast('请核对并确认发票汇率')
     if (!approvalMode.value && form.currencyCode === 'USD' && form.paymentMethod === 'cash') return showToast('美元付款须使用美元银行账户')
     if (!approvalMode.value && form.paymentMethod !== 'cash' && !form.bankAccountId) return showToast('请选择付款账户')

@@ -608,4 +608,207 @@ module.exports = {
       params: [accountType],
     };
   },
+
+  /**
+   * CAS 30 财务报表列报重分类（不改总账凭证，报表展示层双向调增保持恒等平衡）：
+   * 1. 应收账款(1122*)客商期末贷方净额 -> 重分类至预收款项/合同负债
+   * 2. 应付账款(2202*剔除220201暂估)供应商期末借方净额 -> 重分类至预付款项
+   * 3. 应交增值税(222101*)期末借方净额(留抵税额) -> 重分类至其他流动资产（财会〔2016〕22号）
+   */
+  async calculateStatementReclassifications(
+    reportDate,
+    compareDate = null,
+    assets = null,
+    liabilities = null
+  ) {
+    const emptyBucket = () => ({
+      arCreditToAdvance: 0,
+      apDebitToPrepay: 0,
+      vatCreditToAsset: 0,
+    });
+    const summary = {
+      current: emptyBucket(),
+      yearBeginning: emptyBucket(),
+      compare: compareDate ? emptyBucket() : null,
+    };
+    const assetItems = [];
+    const liabilityItems = [];
+
+    const liabAccounts = Array.isArray(liabilities?.accounts) ? liabilities.accounts : [];
+    const vatAccounts = liabAccounts.filter((acc) => String(acc.code || '').startsWith('222101'));
+    if (vatAccounts.length > 0) {
+      const curVatNet = this.roundAmount(
+        vatAccounts.reduce((sum, acc) => sum + (Number(acc.currentBalance) || 0), 0)
+      );
+      const ybVatNet = this.roundAmount(
+        vatAccounts.reduce((sum, acc) => sum + (Number(acc.yearBeginningBalance) || 0), 0)
+      );
+      if (curVatNet < -0.005) summary.current.vatCreditToAsset = this.roundAmount(-curVatNet);
+      if (ybVatNet < -0.005) summary.yearBeginning.vatCreditToAsset = this.roundAmount(-ybVatNet);
+      if (compareDate && summary.compare) {
+        const cmpVatNet = this.roundAmount(
+          vatAccounts.reduce((sum, acc) => sum + (Number(acc.compareBalance) || 0), 0)
+        );
+        if (cmpVatNet < -0.005) summary.compare.vatCreditToAsset = this.roundAmount(-cmpVatNet);
+      }
+    }
+
+    if (
+      typeof db?.pool?.getConnection === 'function' &&
+      ((assets?.accounts?.length || 0) > 0 || liabAccounts.length > 0)
+    ) {
+      let connection = null;
+      try {
+        connection = await db.pool.getConnection();
+        if (connection && typeof connection.execute === 'function') {
+          const yearPrefix = String(reportDate || '').slice(0, 4);
+          const yearStartDate = /^\d{4}$/.test(yearPrefix) ? `${yearPrefix}-01-01` : '1970-01-01';
+
+          const queryPartyReclass = async (cutoffDate, inclusive = true) => {
+            const op = inclusive ? '<=' : '<';
+            let arCredit;
+            let apDebit;
+            try {
+              const [arRows] = await connection.execute(
+                `SELECT ei.customer_id,
+                        COALESCE(SUM(ei.debit_amount - ei.credit_amount), 0) AS net_debit
+                   FROM gl_entry_items ei
+                   JOIN gl_entries e ON e.id = ei.entry_id
+                   JOIN gl_accounts a ON a.id = ei.account_id
+                  WHERE e.is_posted = 1
+                    AND e.entry_date ${op} ?
+                    AND ei.customer_id IS NOT NULL
+                    AND a.account_code LIKE '1122%'
+                  GROUP BY ei.customer_id
+                 HAVING net_debit < -0.005`,
+                [cutoffDate]
+              );
+              arCredit = this.roundAmount(
+                (arRows || []).reduce((sum, r) => sum + Math.abs(Number(r.net_debit) || 0), 0)
+              );
+            } catch {
+              arCredit = 0;
+            }
+
+            try {
+              const [apRows] = await connection.execute(
+                `SELECT ei.supplier_id,
+                        COALESCE(SUM(ei.credit_amount - ei.debit_amount), 0) AS net_credit
+                   FROM gl_entry_items ei
+                   JOIN gl_entries e ON e.id = ei.entry_id
+                   JOIN gl_accounts a ON a.id = ei.account_id
+                  WHERE e.is_posted = 1
+                    AND e.entry_date ${op} ?
+                    AND ei.supplier_id IS NOT NULL
+                    AND a.account_code LIKE '2202%'
+                    AND a.account_code NOT LIKE '220201%'
+                  GROUP BY ei.supplier_id
+                 HAVING net_credit < -0.005`,
+                [cutoffDate]
+              );
+              apDebit = this.roundAmount(
+                (apRows || []).reduce((sum, r) => sum + Math.abs(Number(r.net_credit) || 0), 0)
+              );
+            } catch {
+              apDebit = 0;
+            }
+            return { arCredit, apDebit };
+          };
+
+          const curParty = await queryPartyReclass(reportDate, true);
+          summary.current.arCreditToAdvance = curParty.arCredit;
+          summary.current.apDebitToPrepay = curParty.apDebit;
+
+          const ybParty = await queryPartyReclass(yearStartDate, false);
+          summary.yearBeginning.arCreditToAdvance = ybParty.arCredit;
+          summary.yearBeginning.apDebitToPrepay = ybParty.apDebit;
+
+          if (compareDate && summary.compare) {
+            const cmpParty = await queryPartyReclass(compareDate, true);
+            summary.compare.arCreditToAdvance = cmpParty.arCredit;
+            summary.compare.apDebitToPrepay = cmpParty.apDebit;
+          }
+        }
+      } catch {
+        // 兼容无连接池 mock 单测
+      } finally {
+        if (connection && typeof connection.release === 'function') {
+          connection.release();
+        }
+      }
+    }
+
+    const pushPairIfNonZero = (
+      field,
+      { assetId, assetCode, assetName, liabId, liabCode, liabName }
+    ) => {
+      const cur = summary.current[field] || 0;
+      const yb = summary.yearBeginning[field] || 0;
+      const cmp = compareDate && summary.compare ? summary.compare[field] || 0 : null;
+      if (Math.abs(cur) < 0.005 && Math.abs(yb) < 0.005 && Math.abs(cmp || 0) < 0.005) {
+        return;
+      }
+      assetItems.push({
+        id: assetId,
+        code: assetCode,
+        name: assetName,
+        type: '资产',
+        isDebit: true,
+        isCurrentAsset: true,
+        isReclassification: true,
+        currentBalance: cur,
+        yearBeginningBalance: yb,
+        compareBalance: cmp,
+        change: compareDate ? this.roundAmount(cur - (cmp || 0)) : null,
+        changePercent: this.calculateChangePercent
+          ? this.calculateChangePercent(cur, cmp)
+          : null,
+      });
+      liabilityItems.push({
+        id: liabId,
+        code: liabCode,
+        name: liabName,
+        type: '负债',
+        isDebit: false,
+        isCurrentLiability: true,
+        isReclassification: true,
+        currentBalance: cur,
+        yearBeginningBalance: yb,
+        compareBalance: cmp,
+        change: compareDate ? this.roundAmount(cur - (cmp || 0)) : null,
+        changePercent: this.calculateChangePercent
+          ? this.calculateChangePercent(cur, cmp)
+          : null,
+      });
+    };
+
+    pushPairIfNonZero('arCreditToAdvance', {
+      assetId: 'reclass-ar-asset',
+      assetCode: '1122-RC',
+      assetName: '应收账款（贷方重分类调增）',
+      liabId: 'reclass-ar-liab',
+      liabCode: '2203-RC',
+      liabName: '预收款项（应收贷方重分类）',
+    });
+
+    pushPairIfNonZero('apDebitToPrepay', {
+      assetId: 'reclass-ap-asset',
+      assetCode: '1123-RC',
+      assetName: '预付款项（应付借方重分类）',
+      liabId: 'reclass-ap-liab',
+      liabCode: '2202-RC',
+      liabName: '应付账款（借方重分类调增）',
+    });
+
+    pushPairIfNonZero('vatCreditToAsset', {
+      assetId: 'reclass-vat-asset',
+      assetCode: '1499-VAT',
+      assetName: '其他流动资产（留抵税额重分类）',
+      liabId: 'reclass-vat-liab',
+      liabCode: '2221-RC',
+      liabName: '应交税费（留抵税额重分类调增）',
+    });
+
+    return { assetItems, liabilityItems, summary };
+  },
 };

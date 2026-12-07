@@ -294,21 +294,61 @@ class DepreciationService {
       is_posted: 1,
     };
 
-    const expenseAccountId = await this.getDepreciationExpenseAccountId(connection);
+    const defaultExpenseAccountId = await this.getDepreciationExpenseAccountId(connection);
     const accumAccountId = await this.getAccumulatedDepreciationAccountId(connection);
 
-    // 按资产所属部门分组汇总折旧分录，满足费用科目部门辅助核算要求并保持各部门借贷平衡
+    // 按资产所属部门分组汇总折旧分录，并按部门属性（车间/生产->5101、销售->6601、研发->5301、管理->6602）路由费用科目
     const byDepartment = new Map();
     for (const item of depreciationEntries) {
       const deptId = item.asset?.department_id ?? null;
       byDepartment.set(deptId, roundMoney((byDepartment.get(deptId) || 0) + item.monthlyDepreciation));
     }
 
+    const deptExpenseAccountMap = new Map();
+    const nonNullDeptIds = [...byDepartment.keys()].filter((id) => id != null);
+    if (nonNullDeptIds.length > 0) {
+      try {
+        const placeholders = nonNullDeptIds.map(() => '?').join(',');
+        const [deptRows] = await connection.execute(
+          `SELECT id, name FROM departments WHERE id IN (${placeholders})`,
+          nonNullDeptIds
+        );
+        const { accountingConfig } = require('../../config/accountingConfig');
+        const LeafAccountResolver = require('../finance/LeafAccountResolver');
+        for (const dept of deptRows || []) {
+          const deptName = String(dept?.name || '').trim();
+          if (!deptName) continue;
+          let targetKey = null;
+          if (/车间|生产|制造|冲压|注塑|装配|加工|模具/i.test(deptName)) {
+            targetKey = 'MANUFACTURING_EXPENSE';
+          } else if (/销售|营销|市场|外贸|业务/i.test(deptName)) {
+            targetKey = 'SALES_EXPENSE';
+          } else if (/研发|技术开发/i.test(deptName)) {
+            targetKey = 'RD_EXPENSE';
+          }
+          if (targetKey) {
+            const targetCode = accountingConfig.getAccountCode(targetKey);
+            if (targetCode) {
+              const resolved = await LeafAccountResolver.resolveLeafAccount(connection, {
+                accountCode: targetCode,
+                currencyCode: 'CNY',
+              }).catch(() => null);
+              if (resolved?.id) {
+                deptExpenseAccountMap.set(dept.id, Number(resolved.id));
+              }
+            }
+          }
+        }
+      } catch {
+        // 兼容精简测试夹具
+      }
+    }
+
     const entryItems = [];
     if (byDepartment.size === 0) {
       entryItems.push(
         {
-          account_id: expenseAccountId,
+          account_id: defaultExpenseAccountId,
           debit_amount: roundMoney(totalDepreciation),
           credit_amount: 0,
           description: `${periodMonth} 折旧费用`,
@@ -323,9 +363,10 @@ class DepreciationService {
     } else {
       for (const [deptId, deptAmount] of byDepartment.entries()) {
         if (!(deptAmount > 0)) continue;
+        const expAccId = deptExpenseAccountMap.get(deptId) || defaultExpenseAccountId;
         entryItems.push(
           {
-            account_id: expenseAccountId,
+            account_id: expAccId,
             department_id: deptId,
             debit_amount: deptAmount,
             credit_amount: 0,

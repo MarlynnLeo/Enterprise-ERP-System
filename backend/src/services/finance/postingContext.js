@@ -33,14 +33,35 @@ async function getOpenPeriodIdByDate(connection, entryDate) {
   return period.id;
 }
 
-async function getAccountIdByCode(connection, accountCode, accountLabel) {
+async function getAccountIdByCode(connection, accountCode, accountLabel, options = {}) {
   if (!accountCode) throw new BusinessError(`${accountLabel}科目编码未配置`);
-  const [accounts] = await connection.execute(
-    'SELECT id FROM gl_accounts WHERE account_code = ? AND is_active = 1 LIMIT 1 LOCK IN SHARE MODE',
-    [accountCode]
-  );
+  let accounts;
+  try {
+    [accounts] = await connection.execute(
+      `SELECT id,
+              (SELECT COUNT(*) FROM gl_accounts child WHERE child.parent_id = gl_accounts.id AND child.is_active = 1) AS active_children
+         FROM gl_accounts
+        WHERE account_code = ? AND is_active = 1 LIMIT 1 LOCK IN SHARE MODE`,
+      [accountCode]
+    );
+  } catch {
+    [accounts] = await connection.execute(
+      'SELECT id FROM gl_accounts WHERE account_code = ? AND is_active = 1 LIMIT 1 LOCK IN SHARE MODE',
+      [accountCode]
+    );
+  }
   if (!accounts.length) {
     throw new BusinessError(`${accountLabel}科目 ${accountCode} 不存在或未启用`);
+  }
+  if (Number(accounts[0].active_children) > 0 && options.allowParent !== true) {
+    const LeafAccountResolver = require('./LeafAccountResolver');
+    const defaultExcludes = String(accountCode).trim() === '2202' ? ['220201'] : [];
+    return await LeafAccountResolver.resolveLeafAccountId(connection, {
+      accountId: accounts[0].id,
+      currencyCode: options.currencyCode || 'CNY',
+      excludeCodes: options.excludeCodes || defaultExcludes,
+      label: accountLabel,
+    });
   }
   return accounts[0].id;
 }

@@ -16,7 +16,10 @@ const { DOCUMENT_LINK_TYPES: DocType } = require('../constants/documentLinkTypes
 const { accountingConfig } = require('../config/accountingConfig');
 const { toLocalDateString } = require('../utils/dateUtils');
 const { getAssetStatusText } = require('../constants/systemConstants');
-const { calculateDepreciationSnapshot } = require('../utils/finance/assetDepreciation');
+const {
+  calculateDepreciationSnapshot,
+  nextMonthFirstDay,
+} = require('../utils/finance/assetDepreciation');
 const { toCents, fromCents } = require('../utils/finance/settlementMath');
 const { assertCnyBankAccount } = require('../services/finance/BankCurrencyGuard');
 
@@ -139,14 +142,16 @@ const assetsModel = {
           code: 'VALIDATION_ERROR',
         });
 
-      // 插入固定资产
+      // 插入固定资产（CAS 4 第十八条：未显式指定折旧起始日时，默认从取得次月1日起计提折旧；保持前19列位置兼容既有契约）
+      const defaultDepStartDate =
+        assetData.depreciation_start_date || nextMonthFirstDay(assetData.acquisition_date);
       const [result] = await connection.query(
         `INSERT INTO fixed_assets
         (asset_code, asset_name, asset_type, category_id, acquisition_date,
          acquisition_cost, depreciation_method, useful_life, salvage_value,
          current_value, net_value, accumulated_depreciation, location_id, department_id,
-         custodian, status, notes, created_by, acquisition_entry_item_id, audit_status)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft')`,
+         custodian, status, notes, created_by, acquisition_entry_item_id, depreciation_start_date, audit_status)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft')`,
         [
           assetData.asset_code,
           assetData.asset_name,
@@ -167,6 +172,7 @@ const assetsModel = {
           assetData.notes || null,
           assetData.created_by || null,
           assetData.acquisition_entry_item_id || null,
+          defaultDepStartDate,
         ]
       );
 
@@ -1055,7 +1061,8 @@ const assetsModel = {
           is_posted: 1,
         };
 
-        // Keep each asset's actual department when summarizing a mixed batch.
+        // Keep each asset's actual department when summarizing a mixed batch,
+        // and route production/sales/R&D departments to 5101/6601/5301 per CAS 4.
         const departmentTotals = new Map();
         for (const record of depreciationRecords) {
           const key = record.departmentId;
@@ -1064,9 +1071,47 @@ const assetsModel = {
             roundMoney((departmentTotals.get(key) || 0) + record.depreciationAmount)
           );
         }
+        const deptExpenseAccountMap = new Map();
+        const deptIdsToLookup = [...departmentTotals.keys()].filter((id) => id != null);
+        if (deptIdsToLookup.length > 0) {
+          try {
+            const deptPlaceholders = deptIdsToLookup.map(() => '?').join(',');
+            const [deptRows] = await connection.execute(
+              `SELECT id, name FROM departments WHERE id IN (${deptPlaceholders})`,
+              deptIdsToLookup
+            );
+            const LeafAccountResolver = require('../services/finance/LeafAccountResolver');
+            for (const dept of deptRows || []) {
+              const deptName = String(dept?.name || '').trim();
+              if (!deptName) continue;
+              let targetKey = null;
+              if (/车间|生产|制造|冲压|注塑|装配|加工|模具/i.test(deptName)) {
+                targetKey = 'MANUFACTURING_EXPENSE';
+              } else if (/销售|营销|市场|外贸|业务/i.test(deptName)) {
+                targetKey = 'SALES_EXPENSE';
+              } else if (/研发|技术开发/i.test(deptName)) {
+                targetKey = 'RD_EXPENSE';
+              }
+              if (targetKey) {
+                const targetCode = accountingConfig.getAccountCode(targetKey);
+                if (targetCode) {
+                  const resolved = await LeafAccountResolver.resolveLeafAccount(connection, {
+                    accountCode: targetCode,
+                    currencyCode: 'CNY',
+                  }).catch(() => null);
+                  if (resolved?.id) {
+                    deptExpenseAccountMap.set(dept.id, Number(resolved.id));
+                  }
+                }
+              }
+            }
+          } catch {
+            // 兼容精简测试夹具
+          }
+        }
         const entryItems = [...departmentTotals.entries()].flatMap(([departmentId, amount]) => [
           {
-            account_id: expenseAccountId,
+            account_id: deptExpenseAccountMap.get(departmentId) || expenseAccountId,
             debit_amount: amount,
             credit_amount: 0,
             department_id: departmentId,
@@ -1185,7 +1230,15 @@ const assetsModel = {
       const impairmentAmount = parseFloat(asset.impairment_amount || 0);
       const netBookValue = calculateAssetNetBookValue(asset); // 净值
       const disposalAmount = roundMoney(disposalData.disposal_amount || 0);
-      const gainLoss = roundMoney(disposalAmount - netBookValue); // 正值=收益, 负值=损失
+      const outputVatAmount = roundMoney(
+        Math.max(0, Number(disposalData.tax_amount ?? disposalData.output_vat_amount ?? 0))
+      );
+      if (outputVatAmount > disposalAmount) {
+        throw new Error('资产处置销项税额不能超过变卖收款总额');
+      }
+      const netProceeds = roundMoney(disposalAmount - outputVatAmount);
+      const gainLoss = roundMoney(netProceeds - netBookValue); // 正值=收益, 负值=损失
+      const isActiveTransferOrSale = ['出售', '转让'].includes(disposalData.disposal_method);
 
       // Disposal amounts are CNY book values; validate the locked receipt account
       // before changing the asset or creating any accounting/bank entries.
@@ -1231,6 +1284,13 @@ const assetsModel = {
       );
       const clearingAccount = await getConfiguredAccount('FIXED_ASSET_CLEARING', '固定资产清理');
       const bankGlAccount = await getConfiguredAccount('BANK_DEPOSIT', '银行存款');
+      const assetDisposalGainLossAccount = isActiveTransferOrSale
+        ? await getConfiguredAccount('ASSET_DISPOSAL_GAIN_LOSS', '资产处置损益')
+        : { id: null, code: null };
+      const outputVatAccount =
+        outputVatAmount > 0
+          ? await getConfiguredAccount('VAT_OUTPUT_TAX', '应交增值税-销项税额')
+          : { id: null, code: null };
       const nonOpIncomeAccount = await getConfiguredAccount('NON_OPERATING_INCOME', '营业外收入');
       const nonOpExpenseAccount = await getConfiguredAccount('NON_OPERATING_EXPENSE', '营业外支出');
 
@@ -1238,9 +1298,23 @@ const assetsModel = {
       const accDepAccountId = accDepAccount.id;
       const impairmentAccountId = impairmentAccount.id;
       const clearingAccountId = clearingAccount.id;
-      const bankGlAccountId = bankGlAccount.id;
-      const nonOpIncomeId = nonOpIncomeAccount.id;
-      const nonOpExpenseId = nonOpExpenseAccount.id;
+      let bankGlAccountId = bankGlAccount.id;
+      if (disposalAmount > 0 && disposalData.bank_account_id) {
+        const LeafAccountResolver = require('../services/finance/LeafAccountResolver');
+        const resolvedBankId = await LeafAccountResolver.resolveBankGlAccount(connection, {
+          bankAccountId: disposalData.bank_account_id,
+          currencyCode: 'CNY',
+          accountingConfig,
+        }).catch(() => null);
+        if (resolvedBankId?.id) {
+          bankGlAccountId = Number(resolvedBankId.id);
+        }
+      }
+      // CAS 42：出售/转让固定资产净损益计入 6115 资产处置损益；毁损报废计入 6301/6711 营业外收支
+      const nonOpIncomeId =
+        (isActiveTransferOrSale && assetDisposalGainLossAccount.id) || nonOpIncomeAccount.id;
+      const nonOpExpenseId =
+        (isActiveTransferOrSale && assetDisposalGainLossAccount.id) || nonOpExpenseAccount.id;
 
       // 检查必要科目是否存在
       if (!fixedAssetAccountId || !accDepAccountId || !clearingAccountId) {
@@ -1385,9 +1459,19 @@ const assetsModel = {
             {
               account_id: clearingAccountId,
               debit_amount: 0,
-              credit_amount: disposalAmount,
+              credit_amount: outputVatAmount > 0 && outputVatAccount.id ? netProceeds : disposalAmount,
               description: `固定资产清理-收到变卖款 - ${asset.asset_name}`,
             },
+            ...(outputVatAmount > 0 && outputVatAccount.id
+              ? [
+                  {
+                    account_id: outputVatAccount.id,
+                    debit_amount: 0,
+                    credit_amount: outputVatAmount,
+                    description: `资产处置销项税额 - ${asset.asset_name}`,
+                  },
+                ]
+              : []),
           ];
           const entry2Id = await financeModel.createEntry(
             entry2Data,

@@ -3,6 +3,7 @@ import { escapeHtml } from '@/utils/htmlSecurity'
 export const LEDGER_TITLES = {
   general: '总分类账',
   cash: '库存现金日记账',
+  receivable: '应收账款明细分类账',
   payable: '应付账款明细分类账',
   vat: '增值税多栏账',
   quantity: '数量金额明细账'
@@ -26,7 +27,7 @@ export function formatLedgerCell(row, column) {
 }
 
 export function ledgerFilterCaption(filters = {}) {
-  return [filters.accountName, filters.supplierName, filters.materialName].filter(Boolean).join(' / ')
+  return [filters.accountName, filters.customerName, filters.supplierName, filters.materialName].filter(Boolean).join(' / ')
 }
 
 // Screen, Excel and print all use the same server-supplied column definitions.

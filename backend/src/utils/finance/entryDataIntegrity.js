@@ -1,6 +1,6 @@
 const Decimal = require('decimal.js');
 const BusinessError = require('../BusinessError');
-const { requirePositiveInteger, normalizeOpeningAmount } = require('../../models/finance/helpers');
+const { requirePositiveInteger } = require('../../models/finance/helpers');
 
 const optional = (value) => value === undefined || value === null || value === '';
 
@@ -19,6 +19,54 @@ function optionalText(value, label, maxLength) {
     throw new BusinessError(`${label}必须为不超过${maxLength}个字符的文本`);
   }
   return value.trim() || null;
+}
+
+function parseSignedVoucherMoney(value, label, precision = 15, scale = 2) {
+  if (optional(value)) return new Decimal(0);
+  if (
+    !['string', 'number'].includes(typeof value) ||
+    (typeof value === 'string' && !value.trim())
+  ) {
+    throw new BusinessError(`${label}必须为有效数值`);
+  }
+  let raw;
+  try {
+    raw = new Decimal(value);
+  } catch {
+    throw new BusinessError(`${label}必须为有效数值`);
+  }
+  if (!raw.isFinite()) {
+    throw new BusinessError(`${label}必须为有效数值`);
+  }
+  const rounded = raw.toDecimalPlaces(scale, Decimal.ROUND_HALF_UP);
+  if (rounded.abs().gte(new Decimal(10).pow(precision - scale))) {
+    throw new BusinessError(`${label}超出允许金额范围`);
+  }
+  return rounded;
+}
+
+function optionalSignedDecimal(value, label, precision, scale) {
+  if (optional(value)) return null;
+  if (
+    !['string', 'number'].includes(typeof value) ||
+    (typeof value === 'string' && !value.trim())
+  ) {
+    throw new BusinessError(`${label}必须为有效数值`);
+  }
+  let amount;
+  try {
+    amount = new Decimal(value);
+  } catch {
+    throw new BusinessError(`${label}必须为有效数值`);
+  }
+  if (
+    !amount.isFinite() ||
+    amount.decimalPlaces() > scale ||
+    amount.abs().gte(new Decimal(10).pow(precision - scale))
+  ) {
+    throw new BusinessError(`${label}最多${scale}位小数，且不能超出范围`);
+  }
+  return amount;
 }
 
 function optionalDecimal(value, label, precision, scale) {
@@ -83,12 +131,12 @@ function normalizeEntryItems(
     let credit;
     try {
       accountId = requirePositiveInteger(item.account_id, `${label}分录科目`);
-      debit = new Decimal(normalizeOpeningAmount(item.debit_amount, `${label}借方金额`));
-      credit = new Decimal(normalizeOpeningAmount(item.credit_amount, `${label}贷方金额`));
+      debit = parseSignedVoucherMoney(item.debit_amount, `${label}借方金额`);
+      credit = parseSignedVoucherMoney(item.credit_amount, `${label}贷方金额`);
     } catch (error) {
       throw new BusinessError(error.message);
     }
-    if (debit.gt(0) && credit.gt(0)) {
+    if (!debit.isZero() && !credit.isZero()) {
       throw new BusinessError(`${label}不能同时填写借方和贷方金额`);
     }
     if (debit.isZero() && credit.isZero()) {
@@ -114,9 +162,9 @@ function normalizeEntryItems(
     if (currencyCode === 'CNY' && !exchangeRate.eq(1)) {
       throw new BusinessError(`${label}人民币汇率必须为1`);
     }
-    const foreignAmount = optionalDecimal(item.foreign_amount, `${label}原币金额`, 15, 2);
-    if (currencyCode === 'USD' && (!foreignAmount || foreignAmount.lte(0))) {
-      throw new BusinessError(`${label}美元分录必须明确填写大于0的原币金额`);
+    const foreignAmount = optionalSignedDecimal(item.foreign_amount, `${label}原币金额`, 15, 2);
+    if (currencyCode === 'USD' && (!foreignAmount || foreignAmount.isZero())) {
+      throw new BusinessError(`${label}美元分录必须明确填写非0的原币金额`);
     }
     let roundingAdjustment;
     try {
@@ -182,8 +230,8 @@ function normalizeEntryItems(
   const debit = normalized.reduce((sum, item) => sum.plus(item.debit_amount), new Decimal(0));
   const credit = normalized.reduce((sum, item) => sum.plus(item.credit_amount), new Decimal(0));
   if (
-    debit.times(100).gt(Number.MAX_SAFE_INTEGER) ||
-    credit.times(100).gt(Number.MAX_SAFE_INTEGER)
+    debit.abs().times(100).gt(Number.MAX_SAFE_INTEGER) ||
+    credit.abs().times(100).gt(Number.MAX_SAFE_INTEGER)
   ) {
     throw new BusinessError('凭证合计超出金额范围');
   }

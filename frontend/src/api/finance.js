@@ -258,6 +258,14 @@ export const financeApi = {
   getReceipt: (id) => api.get(`/finance/ar/receipts/${id}`),
   createReceipt: (data, config) => api.post('/finance/ar/receipts', data, config),
   createCreditNoteRefund: (kind, data) => api.post(`/finance/${kind}/refunds`, data),
+  getCreditNoteOffsetTargets: (kind, params) =>
+    api.get(`/finance/${kind}/credit-note-offset/targets`, { params }),
+  offsetCreditNote: (kind, data) => api.post(`/finance/${kind}/credit-note-offset`, data),
+  getAdvances: (kind, params) => api.get(`/finance/${kind}/advances`, { params }),
+  createAdvance: (kind, data) => api.post(`/finance/${kind}/advances`, data),
+  applyAdvance: (kind, id, data) => api.post(`/finance/${kind}/advances/${id}/apply`, data),
+  getReconciliationStatement: (kind, params) =>
+    api.get(`/finance/${kind}/reconciliation-statement`, { params }),
   voidReceipt: (id, data) => api.post(`/finance/ar/receipts/${id}/void`, data),
   generateReceiptNumber: () => api.get('/finance/ar/receipts/generate-number'),
   getUnpaidReceiptInvoices: () => api.get('/finance/ar/receipts/unpaid-invoices'),

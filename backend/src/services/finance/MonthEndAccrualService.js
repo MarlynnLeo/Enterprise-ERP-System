@@ -561,7 +561,7 @@ class MonthEndAccrualService {
       }
     }
 
-    // 读取历史已入账的往来调汇累计本位币调整额（按科目+客商归集，避免跨月重复调汇）
+    // 读取历史已入账的往来调汇净累计本位币调整额（含次月初自动红冲 FX_REVALUATION_PARTY_REVERSAL，按科目+客商归集，避免跨月重复或漏算调汇）
     const [priorPartyRevals] = await connection.execute(
       `SELECT ei.account_id, ei.customer_id, ei.supplier_id,
               COALESCE(SUM(ei.debit_amount - ei.credit_amount), 0) AS net_debit_cny
@@ -569,8 +569,9 @@ class MonthEndAccrualService {
          JOIN gl_entries e ON e.id = ei.entry_id
         WHERE e.is_posted = 1
           AND COALESCE(e.is_reversed, 0) = 0
+          AND e.reversal_entry_id IS NULL
           AND e.entry_date <= ?
-          AND e.transaction_type = 'FX_REVALUATION_PARTY'
+          AND e.transaction_type IN ('FX_REVALUATION_PARTY', 'FX_REVALUATION_PARTY_REVERSAL')
         GROUP BY ei.account_id, ei.customer_id, ei.supplier_id`,
       [endDate]
     );
@@ -707,12 +708,12 @@ class MonthEndAccrualService {
       const fxAccount =
         (await this.resolveOrEnsureLeafAccount(connection, chart, {
           configKey: 'EXCHANGE_GAIN_LOSS',
-          candidateCodes: ['560304', '660304', '5603', '6603'],
+          candidateCodes: ['660304', '560304', '6603', '5603'],
           nameRegex: /汇兑损益/,
           autoCreate: null,
         })) || {
           id: null,
-          account_code: '560304',
+          account_code: '660304',
           account_name: '汇兑损益',
         };
       const computed = await this.computeFxExposureItems(
@@ -771,13 +772,13 @@ class MonthEndAccrualService {
       const chart = await this.loadChartIndex(connection);
       const fxAccount = await this.resolveOrEnsureLeafAccount(connection, chart, {
         configKey: 'EXCHANGE_GAIN_LOSS',
-        candidateCodes: ['560304', '660304', '5603', '6603'],
+        candidateCodes: ['660304', '560304', '6603', '5603'],
         nameRegex: /汇兑损益/,
         autoCreate: {
-          code: '560304',
+          code: '660304',
           name: '汇兑损益',
           accountType: '费用',
-          parentCode: '5603',
+          parentCode: '6603',
           isDebit: true,
         },
       });
@@ -937,6 +938,17 @@ class MonthEndAccrualService {
           connection
         );
         createdEntryIds.push(partyEntryId);
+
+        // CAS 19 次月初自动生成未实现往来调汇回冲凭证（避免跨月按即期汇率结算后残留往来本位币差额）
+        const nextPeriodReversalId = await this.createNextPeriodPartyFxReversal(
+          connection,
+          period,
+          lines,
+          actorId
+        );
+        if (nextPeriodReversalId) {
+          createdEntryIds.push(nextPeriodReversalId);
+        }
       }
 
       await connection.execute(
@@ -967,6 +979,154 @@ class MonthEndAccrualService {
       throw error;
     } finally {
       connection.release();
+    }
+  }
+
+  static async createNextPeriodPartyFxReversal(connection, period, partyLines, actorId) {
+    if (!Array.isArray(partyLines) || partyLines.length === 0) return null;
+    let nextPeriods;
+    try {
+      const [rows] = await connection.execute(
+        `SELECT id, period_name, start_date, is_closed, is_locked
+           FROM gl_periods
+          WHERE start_date > ?
+          ORDER BY start_date ASC
+          LIMIT 1
+          LOCK IN SHARE MODE`,
+        [period.endDate]
+      );
+      nextPeriods = rows || [];
+    } catch {
+      return null;
+    }
+    const nextPeriod = nextPeriods[0];
+    if (!nextPeriod || Number(nextPeriod.is_closed) || Number(nextPeriod.is_locked)) {
+      return null;
+    }
+
+    const docNo = `FXRPR-${period.periodName}`;
+    const [existing] = await connection.execute(
+      `SELECT id FROM gl_entries
+        WHERE transaction_type = 'FX_REVALUATION_PARTY_REVERSAL'
+          AND document_number = ?
+          AND COALESCE(is_reversed, 0) = 0
+        LIMIT 1`,
+      [docNo]
+    );
+    if (existing.length > 0) return existing[0].id;
+
+    const nextStartDate = String(nextPeriod.start_date).slice(0, 10);
+    const reversedLines = partyLines.map((line) => ({
+      ...line,
+      debit_amount: line.credit_amount || 0,
+      credit_amount: line.debit_amount || 0,
+      description: `月初自动回冲上期往来调汇: ${line.description || ''}`.slice(0, 200),
+    }));
+
+    return await financeModel.createEntry(
+      {
+        voucher_word: '转',
+        entry_date: nextStartDate,
+        posting_date: nextStartDate,
+        period_id: nextPeriod.id,
+        document_type: DOCUMENT_TYPES.ADJUSTMENT,
+        document_number: docNo,
+        transaction_type: 'FX_REVALUATION_PARTY_REVERSAL',
+        description: `${nextPeriod.period_name || nextStartDate} 月初自动回冲 ${period.periodName} 未实现往来汇兑损益`,
+        created_by: actorId,
+        posted_by: actorId,
+        status: 'posted',
+        is_posted: 1,
+      },
+      reversedLines,
+      connection
+    );
+  }
+
+  static async ensurePriorPeriodPartyFxReversal(connection, currentPeriod, actorId = null) {
+    if (!connection || !currentPeriod?.id || !currentPeriod?.start_date) return null;
+    if (Number(currentPeriod.is_closed) || Number(currentPeriod.is_locked)) return null;
+    try {
+      const [prevPeriods] = await connection.execute(
+        `SELECT id, period_name, end_date
+           FROM gl_periods
+          WHERE end_date < ?
+          ORDER BY end_date DESC, id DESC
+          LIMIT 1`,
+        [currentPeriod.start_date]
+      );
+      const prevPeriod = prevPeriods?.[0];
+      if (!prevPeriod?.id || !prevPeriod?.period_name) return null;
+
+      const [partyEntries] = await connection.execute(
+        `SELECT id
+           FROM gl_entries
+          WHERE period_id = ?
+            AND transaction_type = 'FX_REVALUATION_PARTY'
+            AND COALESCE(is_posted, 0) = 1
+            AND COALESCE(is_reversed, 0) = 0
+            AND NOT EXISTS (
+              SELECT 1 FROM gl_entries src WHERE src.reversal_entry_id = gl_entries.id
+            )
+          ORDER BY id DESC
+          LIMIT 1`,
+        [prevPeriod.id]
+      );
+      const sourceEntry = partyEntries?.[0];
+      if (!sourceEntry?.id) return null;
+
+      const docNo = `FXRPR-${prevPeriod.period_name}`;
+      const [existing] = await connection.execute(
+        `SELECT id FROM gl_entries
+          WHERE transaction_type = 'FX_REVALUATION_PARTY_REVERSAL'
+            AND document_number = ?
+            AND COALESCE(is_reversed, 0) = 0
+          LIMIT 1`,
+        [docNo]
+      );
+      if (existing?.length > 0) return existing[0].id;
+
+      const [sourceLines] = await connection.execute(
+        `SELECT account_id, debit_amount, credit_amount, description,
+                department_id, cost_center_id, customer_id, supplier_id,
+                employee_id, employee_source, project_id, project_name,
+                invoice_number, settlement_method, currency_code, exchange_rate, foreign_amount
+           FROM gl_entry_items
+          WHERE entry_id = ?
+          ORDER BY id ASC`,
+        [sourceEntry.id]
+      );
+      if (!sourceLines?.length) return null;
+
+      const startDate = String(currentPeriod.start_date).slice(0, 10);
+      const resolvedActor = await resolveActorUserId(connection, actorId);
+      const reversedLines = sourceLines.map((line) => ({
+        ...line,
+        debit_amount: Number(line.credit_amount || 0),
+        credit_amount: Number(line.debit_amount || 0),
+        description: `月初自动回冲上期往来调汇: ${line.description || ''}`.slice(0, 200),
+      }));
+
+      return await financeModel.createEntry(
+        {
+          voucher_word: '转',
+          entry_date: startDate,
+          posting_date: startDate,
+          period_id: currentPeriod.id,
+          document_type: DOCUMENT_TYPES.ADJUSTMENT,
+          document_number: docNo,
+          transaction_type: 'FX_REVALUATION_PARTY_REVERSAL',
+          description: `${currentPeriod.period_name || startDate} 月初自动回冲 ${prevPeriod.period_name} 未实现往来汇兑损益`,
+          created_by: resolvedActor,
+          posted_by: resolvedActor,
+          status: 'posted',
+          is_posted: 1,
+        },
+        reversedLines,
+        connection
+      );
+    } catch {
+      return null;
     }
   }
 
@@ -1233,8 +1393,8 @@ class MonthEndAccrualService {
             amount: computed.surcharges.cityTaxAmount,
             label: '城市维护建设税',
             expKey: 'CITY_MAINTENANCE_TAX_EXPENSE',
-            expCodes: ['540302', '640302', '5403'],
-            expCreate: { code: '540302', name: '城市维护建设税', accountType: '成本', parentCode: '5403', isDebit: true },
+            expCodes: ['640302', '540302', '6403'],
+            expCreate: { code: '640302', name: '城市维护建设税', accountType: '费用', parentCode: '6403', isDebit: true },
             payKey: 'CITY_MAINTENANCE_TAX_PAYABLE',
             payCodes: ['222107'],
             payCreate: { code: '222107', name: '应交城市维护建设税', accountType: '负债', parentCode: '2221', isDebit: false },
@@ -1243,8 +1403,8 @@ class MonthEndAccrualService {
             amount: computed.surcharges.eduSurchargeAmount,
             label: '教育费附加',
             expKey: 'EDUCATION_SURCHARGE_EXPENSE',
-            expCodes: ['540306', '640306', '5403'],
-            expCreate: { code: '540306', name: '教育费附加', accountType: '成本', parentCode: '5403', isDebit: true },
+            expCodes: ['640306', '540306', '6403'],
+            expCreate: { code: '640306', name: '教育费附加', accountType: '费用', parentCode: '6403', isDebit: true },
             payKey: 'EDUCATION_SURCHARGE_PAYABLE',
             payCodes: ['222112'],
             payCreate: { code: '222112', name: '应交教育费附加', accountType: '负债', parentCode: '2221', isDebit: false },
@@ -1253,8 +1413,8 @@ class MonthEndAccrualService {
             amount: computed.surcharges.localEduAmount,
             label: '地方教育费附加',
             expKey: 'LOCAL_EDU_SURCHARGE_EXPENSE',
-            expCodes: ['540307', '640307', '5403'],
-            expCreate: { code: '540307', name: '地方教育费附加', accountType: '成本', parentCode: '5403', isDebit: true },
+            expCodes: ['640307', '540307', '6403'],
+            expCreate: { code: '640307', name: '地方教育费附加', accountType: '费用', parentCode: '6403', isDebit: true },
             payKey: 'LOCAL_EDU_SURCHARGE_PAYABLE',
             payCodes: ['222113'],
             payCreate: { code: '222113', name: '应交地方教育费附加', accountType: '负债', parentCode: '2221', isDebit: false },
@@ -1670,6 +1830,38 @@ class MonthEndAccrualService {
           connection
         );
         reversedEntries.push({ originalId: entry.id, reversalId });
+      }
+
+      if (wizardKey === 'fx') {
+        const [autoNextReversals] = await connection.execute(
+          `SELECT e.id, e.entry_date, e.period_id, e.entry_number, p.is_closed, p.is_locked
+             FROM gl_entries e
+             LEFT JOIN gl_periods p ON p.id = e.period_id
+            WHERE e.transaction_type = 'FX_REVALUATION_PARTY_REVERSAL'
+              AND e.document_number = ?
+              AND e.is_posted = 1
+              AND COALESCE(e.is_reversed, 0) = 0
+              AND NOT EXISTS (SELECT 1 FROM gl_entries r WHERE r.reversal_entry_id = e.id)
+            FOR UPDATE`,
+          [`FXRPR-${period.periodName}`]
+        );
+        for (const nextRev of autoNextReversals) {
+          if (!Number(nextRev.is_closed) && !Number(nextRev.is_locked)) {
+            const revDate = String(nextRev.entry_date).slice(0, 10);
+            const revId = await financeModel.reverseEntry(
+              nextRev.id,
+              {
+                entry_date: revDate,
+                posting_date: revDate,
+                period_id: nextRev.period_id,
+                description: `联动冲回次月初往来调汇回冲凭证 ${nextRev.entry_number}（${cleanReason}）`,
+                created_by: actorId,
+              },
+              connection
+            );
+            reversedEntries.push({ originalId: nextRev.id, reversalId: revId });
+          }
+        }
       }
 
       await connection.execute(

@@ -4,6 +4,7 @@ const BusinessError = require('../../../utils/BusinessError');
 const REPORT_TITLES = Object.freeze({
   general: '总分类账',
   cash: '库存现金日记账',
+  receivable: '应收账款明细分类账',
   payable: '应付账款明细分类账',
   vat: '增值税多栏账',
   quantity: '数量金额明细账',
@@ -73,8 +74,10 @@ function normalizeFilters(type, query = {}) {
     throw invalid('导出参数无效');
   }
   const accountId = integer(query.accountId, '科目', null);
+  const customerId = integer(query.customerId, '客户', null);
   const supplierId = integer(query.supplierId, '供应商', null);
   const materialId = integer(query.materialId, '物料', null);
+  if (customerId && type !== 'receivable') throw invalid('只有应收账款明细分类账支持客户筛选');
   if (supplierId && type !== 'payable') throw invalid('只有应付账款明细分类账支持供应商筛选');
   if (materialId && type !== 'quantity') throw invalid('只有数量金额明细账支持物料筛选');
   return {
@@ -84,6 +87,7 @@ function normalizeFilters(type, query = {}) {
     endDate,
     yearStartDate: `${startMonth.slice(0, 4)}-01-01`,
     accountId,
+    customerId,
     supplierId,
     materialId,
     page: integer(query.page, '页码', 1, 100000),
@@ -111,7 +115,12 @@ function accountTree(accounts, root) {
 function availableAccounts(type, accounts, codes) {
   if (type === 'general') return accounts;
   if (type === 'quantity') return [];
-  const key = { cash: 'CASH', payable: 'ACCOUNTS_PAYABLE', vat: 'VAT_PAYABLE' }[type];
+  const key = {
+    cash: 'CASH',
+    receivable: 'ACCOUNTS_RECEIVABLE',
+    payable: 'ACCOUNTS_PAYABLE',
+    vat: 'VAT_PAYABLE',
+  }[type];
   const root = accounts.find((account) => account.account_code === codes[key]);
   const selected = accountTree(accounts, root);
   if (type === 'vat') {
@@ -234,6 +243,7 @@ function columnsFor(type) {
     ];
   return [
     ...base,
+    ...(type === 'receivable' ? [text('customerName', '客户', 180)] : []),
     ...(type === 'payable' ? [text('supplierName', '供应商', 180)] : []),
     text('accountCode', '科目代码'),
     text('accountName', '科目名称', 150),

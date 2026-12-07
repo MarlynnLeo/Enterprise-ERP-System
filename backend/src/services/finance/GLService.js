@@ -9,10 +9,7 @@ const db = require('../../config/db');
 const { logger } = require('../../utils/logger');
 const crypto = require('crypto');
 const BusinessError = require('../../utils/BusinessError');
-const {
-  assertManualAccountCurrency,
-  isManualVoucherSource,
-} = require('../../utils/finance/manualAccountCurrency');
+const { assertManualAccountCurrency } = require('../../utils/finance/manualAccountCurrency');
 const {
   currentDateString,
   normalizeDateInput,
@@ -281,9 +278,7 @@ class GLService {
 
       const accountsById = new Map(activeAccounts.map((acc) => [Number(acc.id), acc]));
       const requireLeafAccount =
-        options.requireManualAccountCurrency === true ||
-        options.requireLeafAccount === true ||
-        (isManualVoucherSource(entryData) && !options.allowHistoricalAuxiliaries);
+        !options.allowHistoricalAuxiliaries && !options.allowParentAccount;
       if (requireLeafAccount) {
         normalizedItems.forEach((item, index) => {
           const acc = accountsById.get(Number(item.account_id));

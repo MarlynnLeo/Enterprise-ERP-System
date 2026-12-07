@@ -42,13 +42,14 @@ function allocateBaseSettlement({ invoice, originalBase, previous = [], cashAmou
   let previousForeign = new Decimal(0),
     previousBase = new Decimal(0);
   for (const row of previous) {
+    const prevRate = amount(row.exchange_rate, '历史结算汇率');
     if (
       row.base_settlement_amount == null ||
       row.currency_code !== 'USD' ||
-      !amount(row.exchange_rate, '历史确认汇率').eq(rate) ||
+      prevRate.lte(0) ||
       Number(row.discount_amount || 0) !== 0
     ) {
-      throw new BusinessError('历史美元核销缺少本位币分配记录或汇率不一致，不能继续核销');
+      throw new BusinessError('历史美元核销缺少本位币分配记录或汇率无效，不能继续核销');
     }
     const foreign = amount(row.amount, '历史原币金额');
     const base = amount(row.base_settlement_amount, '历史本位核销金额');
@@ -80,7 +81,7 @@ function allocateBaseSettlement({ invoice, originalBase, previous = [], cashAmou
 
 async function originalInvoiceControl(connection, kind, invoice) {
   const [entries] = await connection.execute(
-    `SELECT e.id FROM gl_entries e WHERE e.document_type = 'invoice' AND e.is_posted = 1
+    `SELECT e.id FROM gl_entries e WHERE e.document_type IN ('invoice', 'sales_invoice', 'purchase_invoice', '销售发票', '采购发票') AND e.is_posted = 1
        AND COALESCE(e.is_reversed, 0) = 0 AND e.reversal_entry_id IS NULL
        AND NOT EXISTS (SELECT 1 FROM gl_entries original WHERE original.reversal_entry_id = e.id)
        AND (EXISTS (SELECT 1 FROM document_links dl WHERE dl.source_type = ? AND dl.source_id = ?
@@ -162,26 +163,41 @@ async function prepareSettlementCurrency(
     ) {
       throw new BusinessError('收付款仅支持有效人民币或美元确认汇率');
     }
-    if (currencyCode && (currencyCode !== currentCurrency || !rate.eq(currentRate)))
-      throw new BusinessError('不同币种或不同确认汇率的发票必须分别收付款');
+    if (currencyCode && currencyCode !== currentCurrency)
+      throw new BusinessError('不同币种的发票必须分别收付款');
     currencyCode = currentCurrency;
     rate = currentRate;
     invoices.set(invoiceId, invoice);
   }
   if (data.currency_code && String(data.currency_code).toUpperCase() !== currencyCode)
     throw new BusinessError('收付款币种必须与发票币种一致');
-  if (data.exchange_rate != null && !amount(data.exchange_rate, '收付款汇率').eq(rate))
-    throw new BusinessError('收付款须使用发票确认汇率；不同汇率结算暂不支持');
+  if (currencyCode === 'CNY') {
+    if (data.exchange_rate != null && !amount(data.exchange_rate, '收付款汇率').eq(1)) {
+      throw new BusinessError('人民币收付款汇率必须为 1');
+    }
+    return {
+      currencyCode,
+      exchangeRate: rate.toFixed(8),
+      baseAmount: round(data.total_amount).toFixed(2),
+      invoices,
+      allocations: new Map(),
+    };
+  }
+  if (data.exchange_rate == null || data.exchange_rate === '')
+    throw new BusinessError('美元收付款必须明确填写结算汇率');
+  const settlementRate = amount(data.exchange_rate, '收付款结算汇率');
+  if (settlementRate.lte(0) || settlementRate.decimalPlaces() > 8) {
+    throw new BusinessError('美元收付款结算汇率必须大于0且最多保留8位小数');
+  }
   const result = {
     currencyCode,
-    exchangeRate: rate.toFixed(8),
-    baseAmount: round(data.total_amount).toFixed(2),
+    exchangeRate: settlementRate.toFixed(8),
+    baseAmount: round(amount(data.total_amount, '收付款总额').times(settlementRate)).toFixed(2),
+    controlBaseAmount: '0.00',
+    fxGainLossAccountId: null,
     invoices,
     allocations: new Map(),
   };
-  if (currencyCode === 'CNY') return result;
-  if (data.exchange_rate == null || data.exchange_rate === '')
-    throw new BusinessError('美元收付款必须明确确认发票汇率');
   if (data.is_refund) throw new BusinessError('美元退货退款暂不支持，请使用已支持的结算业务');
   if (
     requireBankAccount &&
@@ -190,8 +206,10 @@ async function prepareSettlementCurrency(
     throw new BusinessError('美元收付款必须选择美元银行账户，暂不支持美元现金');
   const party = kind === 'ar' ? 'customer_id' : 'supplier_id';
   const settlement = kind === 'ar' ? 'receipt' : 'payment';
-  let totalBase = new Decimal(0),
-    totalForeign = new Decimal(0);
+  let totalControlBase = new Decimal(0),
+    totalBankBase = new Decimal(0),
+    totalForeign = new Decimal(0),
+    hasFxDifference = false;
   for (const item of rawItems) {
     const invoice = invoices.get(Number(item.invoice_id));
     if (Number(invoice[party]) !== Number(data[party]))
@@ -214,25 +232,75 @@ async function prepareSettlementCurrency(
       previous,
       cashAmount: item.amount,
     });
+    const invoiceRate = amount(invoice.exchange_rate, '发票确认汇率');
+    const foreignDecimal = amount(item.amount, '原币金额');
+    const isSameRate = settlementRate.eq(invoiceRate);
+    const bankBaseDecimal = isSameRate
+      ? new Decimal(allocation.baseAmount)
+      : round(foreignDecimal.times(settlementRate));
+    // AR: 实收银行本位币 - 冲销应收账面本位币 (>0 为汇兑收益，<0 为汇兑损失)
+    // AP: 冲销应付账面本位币 - 实付银行本位币 (>0 为汇兑收益，<0 为汇兑损失)
+    const fxGainDecimal =
+      kind === 'ar'
+        ? bankBaseDecimal.minus(allocation.baseAmount)
+        : new Decimal(allocation.baseAmount).minus(bankBaseDecimal);
+    if (!fxGainDecimal.eq(0)) hasFxDifference = true;
+
     result.allocations.set(Number(item.invoice_id), {
       ...allocation,
-      foreignAmount: amount(item.amount, '原币金额').toFixed(2),
+      invoiceRate: invoiceRate.toFixed(8),
+      bankBaseAmount: bankBaseDecimal.toFixed(2),
+      bankRoundingAdjustment: isSameRate ? allocation.roundingAdjustment : '0.00',
+      fxGainAmount: fxGainDecimal.toFixed(2),
+      foreignAmount: foreignDecimal.toFixed(2),
       control: original.control,
       invoice,
     });
-    totalBase = totalBase.plus(allocation.baseAmount);
+    totalControlBase = totalControlBase.plus(allocation.baseAmount);
+    totalBankBase = totalBankBase.plus(bankBaseDecimal);
     totalForeign = totalForeign.plus(item.amount);
   }
   if (!totalForeign.eq(amount(data.total_amount, '收付款总额')))
     throw new BusinessError('美元收付款总额必须等于原币明细合计');
-  result.baseAmount = totalBase.toFixed(2);
+  if (hasFxDifference && requireBankAccount) {
+    const { accountingConfig } = require('../../config/accountingConfig');
+    const LeafAccountResolver = require('./LeafAccountResolver');
+    const fxCode = accountingConfig.getAccountCode('EXCHANGE_GAIN_LOSS') || '660304';
+    const resolvedFx =
+      (await LeafAccountResolver.resolveLeafAccount(connection, { accountCode: fxCode })) ||
+      (await LeafAccountResolver.resolveLeafAccount(connection, { accountCode: '660304' })) ||
+      (await LeafAccountResolver.resolveLeafAccount(connection, { accountCode: '560304' })) ||
+      (await LeafAccountResolver.resolveLeafAccount(connection, {
+        accountCode: accountingConfig.getAccountCode('FINANCE_EXPENSE') || '6603',
+      }));
+    if (!resolvedFx) {
+      throw new BusinessError('未找到启用的财务费用-汇兑损益科目(660304)，无法核算即期汇率结算汇兑损益');
+    }
+    result.fxGainLossAccountId = Number(resolvedFx.id);
+  }
+  result.controlBaseAmount = totalControlBase.toFixed(2);
+  result.baseAmount = totalBankBase.toFixed(2);
   return result;
 }
 
-function buildUsdSettlementLines(fx, { kind, bankAccountId, paymentMethod }) {
+function buildUsdSettlementLines(fx, { kind, bankAccountId, paymentMethod, fxGainLossAccountId = null }) {
   const rows = [];
+  const resolvedFxAccountId = fxGainLossAccountId || fx.fxGainLossAccountId || null;
   for (const allocation of fx.allocations.values()) {
-    const { invoice, control, baseAmount, foreignAmount, roundingAdjustment } = allocation;
+    const {
+      invoice,
+      control,
+      baseAmount,
+      bankBaseAmount,
+      bankRoundingAdjustment,
+      invoiceRate,
+      fxGainAmount,
+      foreignAmount,
+      roundingAdjustment,
+    } = allocation;
+    const effectiveBankBase = bankBaseAmount ?? baseAmount;
+    const effectiveInvoiceRate = invoiceRate ?? fx.exchangeRate;
+    const fxGain = new Decimal(fxGainAmount || 0);
     const dimensions = Object.fromEntries(
       [
         'department_id',
@@ -245,31 +313,55 @@ function buildUsdSettlementLines(fx, { kind, bankAccountId, paymentMethod }) {
         'project_name',
       ].map((field) => [field, control[field] ?? null])
     );
-    const common = {
+    const bankLine = {
       ...dimensions,
       currency_code: 'USD',
       exchange_rate: fx.exchangeRate,
       foreign_amount: foreignAmount,
+      base_rounding_adjustment: bankRoundingAdjustment ?? roundingAdjustment,
+      invoice_number: invoice.invoice_number,
+      settlement_method: paymentMethod,
+      account_id: bankAccountId,
+      debit_amount: kind === 'ar' ? effectiveBankBase : 0,
+      credit_amount: kind === 'ap' ? effectiveBankBase : 0,
+      description: `美元${kind === 'ar' ? '收款' : '付款'} - ${invoice.invoice_number}`,
+    };
+    const controlLine = {
+      ...dimensions,
+      currency_code: 'USD',
+      exchange_rate: effectiveInvoiceRate,
+      foreign_amount: foreignAmount,
       base_rounding_adjustment: roundingAdjustment,
       invoice_number: invoice.invoice_number,
       settlement_method: paymentMethod,
-    };
-    // Both sides use the same documented cumulative allocation at the invoice
-    // rate. Actual bank movement and invoice balances remain original USD.
-    rows.push({
-      ...common,
-      account_id: bankAccountId,
-      debit_amount: kind === 'ar' ? baseAmount : 0,
-      credit_amount: kind === 'ap' ? baseAmount : 0,
-      description: `美元${kind === 'ar' ? '收款' : '付款'} - ${invoice.invoice_number}`,
-    });
-    rows.push({
-      ...common,
       account_id: control.account_id,
       debit_amount: kind === 'ap' ? baseAmount : 0,
       credit_amount: kind === 'ar' ? baseAmount : 0,
       description: `${kind === 'ar' ? '应收' : '应付'}核销 - ${invoice.invoice_number}`,
-    });
+    };
+    rows.push(bankLine, controlLine);
+
+    if (!fxGain.eq(0)) {
+      if (!resolvedFxAccountId) {
+        throw new BusinessError('缺少汇兑损益科目，无法生成外币汇率差额分录');
+      }
+      const absFx = fxGain.abs().toFixed(2);
+      rows.push({
+        department_id: dimensions.department_id,
+        cost_center_id: dimensions.cost_center_id,
+        project_id: dimensions.project_id,
+        project_name: dimensions.project_name,
+        currency_code: 'CNY',
+        exchange_rate: 1,
+        invoice_number: invoice.invoice_number,
+        settlement_method: paymentMethod,
+        account_id: resolvedFxAccountId,
+        // fxGain > 0 表示汇兑收益（贷记财务费用-汇兑损益）；fxGain < 0 表示汇兑损失（借记财务费用-汇兑损益）
+        debit_amount: fxGain.lt(0) ? absFx : 0,
+        credit_amount: fxGain.gt(0) ? absFx : 0,
+        description: `已实现汇兑${fxGain.gt(0) ? '收益' : '损失'} - ${invoice.invoice_number}`,
+      });
+    }
   }
   return rows;
 }

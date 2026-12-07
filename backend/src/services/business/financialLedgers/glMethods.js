@@ -31,7 +31,15 @@ function selectScopes(type, filters, accounts, codes) {
       .map((account) => ({ account, accounts: accountTree(accounts, account) }));
   }
   if (!allowed.length) return [];
-  const rootCode = codes[{ cash: 'CASH', payable: 'ACCOUNTS_PAYABLE', vat: 'VAT_PAYABLE' }[type]];
+  const rootCode =
+    codes[
+      {
+        cash: 'CASH',
+        receivable: 'ACCOUNTS_RECEIVABLE',
+        payable: 'ACCOUNTS_PAYABLE',
+        vat: 'VAT_PAYABLE',
+      }[type]
+    ];
   return [
     {
       account: allowed.find((account) => account.account_code === rootCode) || allowed[0],
@@ -43,15 +51,23 @@ function selectScopes(type, filters, accounts, codes) {
 async function loadGlData(connection, accountIds, filters) {
   if (!accountIds.length) return { beforeYear: [], beforePeriod: [], entries: [] };
   const placeholders = accountIds.map(() => '?').join(',');
-  const supplierFilter = filters.supplierId ? ' AND i.supplier_id = ?' : '';
-  const supplierParams = filters.supplierId ? [filters.supplierId] : [];
+  const partyFilter = filters.customerId
+    ? ' AND i.customer_id = ?'
+    : filters.supplierId
+      ? ' AND i.supplier_id = ?'
+      : '';
+  const partyParams = filters.customerId
+    ? [filters.customerId]
+    : filters.supplierId
+      ? [filters.supplierId]
+      : [];
   const [beforeYear] = await connection.execute(
     `SELECT i.account_id, COALESCE(SUM(i.debit_amount), 0) AS debit,
             COALESCE(SUM(i.credit_amount), 0) AS credit
        FROM gl_entry_items i JOIN gl_entries e ON e.id = i.entry_id
-      WHERE e.is_posted = 1 AND e.entry_date < ? AND i.account_id IN (${placeholders})${supplierFilter}
+      WHERE e.is_posted = 1 AND e.entry_date < ? AND i.account_id IN (${placeholders})${partyFilter}
       GROUP BY i.account_id`,
-    [filters.yearStartDate, ...accountIds, ...supplierParams]
+    [filters.yearStartDate, ...accountIds, ...partyParams]
   );
   // Earlier months only contribute to opening/YTD. Do not load their individual
   // vouchers or let them consume the selected period's detail limit.
@@ -60,21 +76,23 @@ async function loadGlData(connection, accountIds, filters) {
             COALESCE(SUM(i.credit_amount), 0) AS credit
        FROM gl_entry_items i JOIN gl_entries e ON e.id = i.entry_id
       WHERE e.is_posted = 1 AND e.entry_date >= ? AND e.entry_date < ?
-        AND i.account_id IN (${placeholders})${supplierFilter}
+        AND i.account_id IN (${placeholders})${partyFilter}
       GROUP BY i.account_id`,
-    [filters.yearStartDate, filters.startDate, ...accountIds, ...supplierParams]
+    [filters.yearStartDate, filters.startDate, ...accountIds, ...partyParams]
   );
   const [entries] = await connection.execute(
-    `SELECT i.id, i.account_id, i.supplier_id, i.debit_amount AS debit,
+    `SELECT i.id, i.account_id, i.customer_id, i.supplier_id, i.debit_amount AS debit,
             i.credit_amount AS credit, COALESCE(NULLIF(i.description, ''), e.description, '') AS description,
             e.id AS entry_id, DATE_FORMAT(e.entry_date, '%Y-%m-%d') AS date,
-            e.entry_number, e.voucher_word, e.voucher_number, s.name AS supplier_name
+            e.entry_number, e.voucher_word, e.voucher_number,
+            c.name AS customer_name, s.name AS supplier_name
        FROM gl_entry_items i JOIN gl_entries e ON e.id = i.entry_id
+       LEFT JOIN customers c ON c.id = i.customer_id
        LEFT JOIN suppliers s ON s.id = i.supplier_id
       WHERE e.is_posted = 1 AND e.entry_date >= ? AND e.entry_date <= ?
-        AND i.account_id IN (${placeholders})${supplierFilter}
+        AND i.account_id IN (${placeholders})${partyFilter}
       ORDER BY e.entry_date, e.id, i.line_number, i.id LIMIT ${MAX_SOURCE_ROWS + 1}`,
-    [filters.startDate, filters.endDate, ...accountIds, ...supplierParams]
+    [filters.startDate, filters.endDate, ...accountIds, ...partyParams]
   );
   if (entries.length > MAX_SOURCE_ROWS) {
     throw invalid(`查询涉及超过 ${MAX_SOURCE_ROWS} 条凭证明细，请缩小科目或期间范围后重试`);
@@ -127,10 +145,14 @@ function buildGlReport(type, filters, scopes, data, codes) {
           dateString(account.opening_balance_date) <= filters.endDate) &&
         (Number(account.opening_debit) || Number(account.opening_credit))
     );
-    const missingSupplierOpening = Boolean(filters.supplierId && openingAccounts.length);
-    if (missingSupplierOpening) {
+    const missingPartyOpening = Boolean(
+      (filters.supplierId || filters.customerId) && openingAccounts.length
+    );
+    if (missingPartyOpening) {
       warnings.push(
-        '科目期初余额未保存供应商分项，当前供应商的期初和结存余额无法核实；余额留空，借贷发生额仍按已过账凭证列示。'
+        filters.customerId
+          ? '科目期初余额未保存客户分项，当前客户的期初和结存余额无法核实；余额留空，借贷发生额仍按已过账凭证列示。'
+          : '科目期初余额未保存供应商分项，当前供应商的期初和结存余额无法核实；余额留空，借贷发生额仍按已过账凭证列示。'
       );
     }
     const seedNet = (list) =>
@@ -160,6 +182,8 @@ function buildGlReport(type, filters, scopes, data, codes) {
         credit: Number(entry.credit || 0),
         accountCode: account.account_code,
         accountName: account.account_name,
+        customerName:
+          entry.customer_name || (entry.customer_id ? '客户资料已移除' : '未指定客户'),
         supplierName:
           entry.supplier_name || (entry.supplier_id ? '供应商资料已移除' : '未指定供应商'),
         entryId: Number(entry.entry_id),
@@ -187,7 +211,7 @@ function buildGlReport(type, filters, scopes, data, codes) {
     });
     const prior = sourcesByScope[scopeIndex].beforeYear;
     const beforeStart = scopeEntries.filter((entry) => entry.date < filters.startDate);
-    let balance = missingSupplierOpening
+    let balance = missingPartyOpening
       ? null
       : Precision.add(
           seedNet(initialSeeds),
@@ -202,6 +226,7 @@ function buildGlReport(type, filters, scopes, data, codes) {
     const common = {
       accountCode: scope.account.account_code,
       accountName: scope.account.account_name,
+      customerName: filters.customerName || '',
       supplierName: filters.supplierName || '',
     };
     const makeRow = (row) => ({

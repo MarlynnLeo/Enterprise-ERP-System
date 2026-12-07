@@ -105,6 +105,7 @@ describe('Full audit closure regression fixes', () => {
     jest.spyOn(FinanceIntegrationService, 'resolveAccountIds').mockResolvedValue({
       EMPLOYEE_PAYABLE: 2211,
       BANK_DEPOSIT: 1002,
+      EMPLOYEE_DEDUCTION_PAYABLE: 224102,
     });
     jest.spyOn(GLService, 'getPeriodIdByDate').mockResolvedValue(11);
     const createEntrySpy = jest.spyOn(financeModel, 'createEntry').mockResolvedValue(901);
@@ -124,8 +125,9 @@ describe('Full audit closure regression fixes', () => {
         transaction_id: 88,
       }),
       expect.arrayContaining([
-        expect.objectContaining({ account_id: 2211, debit_amount: 6800, credit_amount: 0 }),
+        expect.objectContaining({ account_id: 2211, debit_amount: 8000, credit_amount: 0 }),
         expect.objectContaining({ account_id: 1002, debit_amount: 0, credit_amount: 6800 }),
+        expect.objectContaining({ account_id: 224102, debit_amount: 0, credit_amount: 1200 }),
       ]),
       conn
     );

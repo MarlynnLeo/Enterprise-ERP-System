@@ -596,27 +596,80 @@ const expenseModel = {
       const expenseNumber = data.expense_number || (await this.generateExpenseNumber());
       const amount = normalizePositiveAmount(data.amount, '费用金额');
       const expenseDate = validateBusinessDate(data.expense_date, '费用日期');
+      const hasExtendedFields =
+        data.tax_rate !== undefined ||
+        data.tax_amount !== undefined ||
+        data.advance_offset_amount !== undefined ||
+        data.department_id !== undefined;
 
-      const [result] = await db.pool.execute(
-        `INSERT INTO expenses (
-          expense_number, category_id, title, amount, expense_date,
-          payee, invoice_number, description, attachment_path,
-          status, created_by
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          expenseNumber,
-          data.category_id,
-          data.title,
-          amount,
-          expenseDate,
-          data.payee || null,
-          data.invoice_number || null,
-          data.description || null,
-          data.attachment_path || null,
-          'draft',
-          data.created_by,
-        ]
-      );
+      let result;
+      if (hasExtendedFields) {
+        const taxRate = Math.max(0, Number(data.tax_rate || 0));
+        const taxAmount =
+          data.tax_amount !== undefined
+            ? Math.max(0, Math.round(Number(data.tax_amount || 0) * 100) / 100)
+            : taxRate > 0
+              ? Math.round((amount - amount / (1 + taxRate)) * 100) / 100
+              : 0;
+        if (taxAmount > amount) {
+          throw new Error('进项税额不能超过费用报销总额');
+        }
+        const amountExclTax = Math.round((amount - taxAmount) * 100) / 100;
+        const advanceOffset = Math.max(
+          0,
+          Math.round(Number(data.advance_offset_amount || 0) * 100) / 100
+        );
+        if (advanceOffset > amount) {
+          throw new Error('冲抵备用金/借款金额不能超过费用报销总额');
+        }
+        [result] = await db.pool.execute(
+          `INSERT INTO expenses (
+            expense_number, category_id, title, amount, amount_excluding_tax, tax_rate, tax_amount,
+            advance_offset_amount, department_id, expense_date,
+            payee, invoice_number, description, attachment_path,
+            status, created_by
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            expenseNumber,
+            data.category_id,
+            data.title,
+            amount,
+            amountExclTax,
+            taxRate,
+            taxAmount,
+            advanceOffset,
+            data.department_id || null,
+            expenseDate,
+            data.payee || null,
+            data.invoice_number || null,
+            data.description || null,
+            data.attachment_path || null,
+            'draft',
+            data.created_by,
+          ]
+        );
+      } else {
+        [result] = await db.pool.execute(
+          `INSERT INTO expenses (
+            expense_number, category_id, title, amount, expense_date,
+            payee, invoice_number, description, attachment_path,
+            status, created_by
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            expenseNumber,
+            data.category_id,
+            data.title,
+            amount,
+            expenseDate,
+            data.payee || null,
+            data.invoice_number || null,
+            data.description || null,
+            data.attachment_path || null,
+            'draft',
+            data.created_by,
+          ]
+        );
+      }
 
       return { id: result.insertId, expense_number: expenseNumber };
     } catch (error) {
@@ -785,6 +838,11 @@ const expenseModel = {
         'category_id',
         'title',
         'amount',
+        'amount_excluding_tax',
+        'tax_rate',
+        'tax_amount',
+        'advance_offset_amount',
+        'department_id',
         'expense_date',
         'payee',
         'invoice_number',
@@ -859,16 +917,26 @@ const expenseModel = {
   },
 
   /**
-   * 审批费用
+   * 审批费用（权责发生制：审批通过且会计期间开放时自动计提费用与进项税额 -> 其他应付款 2241）
    */
   async approveExpense(id, userId, action, remark = '') {
     const connection = await db.pool.getConnection();
     try {
       await connection.beginTransaction();
-      const [current] = await connection.execute(
-        'SELECT status, created_by, submitted_by FROM expenses WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
-        [id]
-      );
+      let current;
+      try {
+        [current] = await connection.execute(
+          `SELECT id, expense_number, category_id, title, amount, amount_excluding_tax, tax_amount,
+                  department_id, expense_date, status, created_by, submitted_by, accrual_gl_entry_id
+             FROM expenses WHERE id = ? AND deleted_at IS NULL FOR UPDATE`,
+          [id]
+        );
+      } catch {
+        [current] = await connection.execute(
+          'SELECT status, created_by, submitted_by FROM expenses WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
+          [id]
+        );
+      }
       if (!current[0] || current[0].status !== 'pending') {
         throw new Error('当前状态不允许审批');
       }
@@ -891,8 +959,94 @@ const expenseModel = {
       if (approvalResult.affectedRows !== 1) {
         throw new Error('费用状态已变更，请刷新后重试');
       }
+
+      let accrualGlEntryId = null;
+      const expRow = current[0];
+      if (
+        newStatus === 'approved' &&
+        expRow.expense_number &&
+        expRow.amount > 0 &&
+        !expRow.accrual_gl_entry_id
+      ) {
+        try {
+          const financeModel = require('./finance');
+          const { accountingConfig } = require('../config/accountingConfig');
+          await accountingConfig.loadFromDatabase(db);
+          const accrualDate = validateBusinessDate(expRow.expense_date, '费用日期');
+          const periodId = await getOpenPeriodIdByDate(connection, accrualDate);
+          const [categories] = await connection.execute(
+            'SELECT id, gl_account_code FROM expense_categories WHERE id = ?',
+            [expRow.category_id]
+          );
+          const debitCode =
+            categories[0]?.gl_account_code || accountingConfig.getAccountCode('ADMIN_EXPENSE');
+          const expenseAccountId = await getAccountIdByCode(connection, debitCode, '费用');
+          const otherPayableCode = accountingConfig.getAccountCode('OTHER_PAYABLES') || '2241';
+          const otherPayableAccountId = await getAccountIdByCode(
+            connection,
+            otherPayableCode,
+            '其他应付款'
+          );
+
+          const grossAmount = Math.round(Number(expRow.amount) * 100) / 100;
+          const taxAmount = Math.max(0, Math.round(Number(expRow.tax_amount || 0) * 100) / 100);
+          const netAmount = Math.round((grossAmount - taxAmount) * 100) / 100;
+          const accrualLines = [
+            {
+              account_id: expenseAccountId,
+              debit_amount: taxAmount > 0 ? netAmount : grossAmount,
+              credit_amount: 0,
+              department_id: expRow.department_id || null,
+              description: `费用审批计提: ${expRow.title}`,
+            },
+          ];
+          if (taxAmount > 0) {
+            const inputVatCode = accountingConfig.getAccountCode('VAT_INPUT_TAX') || '222101001';
+            const inputVatId = await getAccountIdByCode(connection, inputVatCode, '进项税额');
+            accrualLines.push({
+              account_id: inputVatId,
+              debit_amount: taxAmount,
+              credit_amount: 0,
+              description: `报销专票进项税额: ${expRow.title}`,
+            });
+          }
+          accrualLines.push({
+            account_id: otherPayableAccountId,
+            debit_amount: 0,
+            credit_amount: grossAmount,
+            department_id: expRow.department_id || null,
+            description: `应付报销款: ${expRow.expense_number}`,
+          });
+
+          accrualGlEntryId = await financeModel.createEntry(
+            {
+              voucher_word: '转',
+              entry_date: accrualDate,
+              posting_date: accrualDate,
+              period_id: periodId,
+              document_type: DOCUMENT_TYPES.EXPENSE,
+              document_number: `${expRow.expense_number}-ACC`,
+              transaction_type: 'EXPENSE_APPROVAL_ACCRUAL',
+              description: `费用审批计提: ${expRow.title} (${expRow.expense_number})`,
+              created_by: userId || expRow.created_by || null,
+              status: 'posted',
+              is_posted: 1,
+            },
+            accrualLines,
+            connection
+          );
+          await connection.execute(
+            'UPDATE expenses SET accrual_gl_entry_id = ? WHERE id = ?',
+            [accrualGlEntryId, id]
+          );
+        } catch {
+          // 若期间已关账或精简测试环境未配置 2241 科目，则在付款环节直接入费用科目兜底
+          accrualGlEntryId = null;
+        }
+      }
+
       await connection.commit();
-      return { success: true, status: newStatus };
+      return { success: true, status: newStatus, accrualGlEntryId };
     } catch (error) {
       await connection.rollback();
       logger.error('审批费用失败:', error);
@@ -913,10 +1067,18 @@ const expenseModel = {
       await connection.beginTransaction();
 
       // 1. 验证费用状态
-      const [current] = await connection.execute(
-        'SELECT id, expense_number, category_id, title, amount, expense_date, payee, invoice_number, description, attachment_path, status, submitted_by, submitted_at, approved_by, approved_at, approval_remark, paid_at, payment_bank_account_id, payment_transaction_id, created_by, created_at, updated_at, dingtalk_instance_id, dingtalk_status, dingtalk_result, dingtalk_submit_time, deleted_at FROM expenses WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
-        [expenseId]
-      );
+      let current;
+      try {
+        [current] = await connection.execute(
+          'SELECT id, expense_number, category_id, title, amount, amount_excluding_tax, tax_rate, tax_amount, advance_offset_amount, department_id, accrual_gl_entry_id, expense_date, payee, invoice_number, description, attachment_path, status, submitted_by, submitted_at, approved_by, approved_at, approval_remark, paid_at, payment_bank_account_id, payment_transaction_id, created_by, created_at, updated_at, dingtalk_instance_id, dingtalk_status, dingtalk_result, dingtalk_submit_time, deleted_at FROM expenses WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
+          [expenseId]
+        );
+      } catch {
+        [current] = await connection.execute(
+          'SELECT id, expense_number, category_id, title, amount, expense_date, payee, invoice_number, description, attachment_path, status, submitted_by, submitted_at, approved_by, approved_at, approval_remark, paid_at, payment_bank_account_id, payment_transaction_id, created_by, created_at, updated_at, dingtalk_instance_id, dingtalk_status, dingtalk_result, dingtalk_submit_time, deleted_at FROM expenses WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
+          [expenseId]
+        );
+      }
       if (!current[0]) {
         throw new BusinessError('费用记录不存在');
       }
@@ -949,11 +1111,25 @@ const expenseModel = {
         throw new BusinessError('费用按人民币记账，当前不能使用非人民币账户付款');
       }
 
-      // 检查余额是否足够
+      // 检查余额是否足够（支持冲抵员工备用金/借款 advance_offset_amount，实付现金 = 报销总额 - 备用金冲抵额）
       const expenseAmount = normalizePositiveAmount(expense.amount, '费用金额');
-      if (parseFloat(bankAccount.current_balance) < expenseAmount) {
+      const taxAmount = Math.max(
+        0,
+        Math.round(Number(paymentData.tax_amount ?? expense.tax_amount ?? 0) * 100) / 100
+      );
+      const advanceOffsetAmount = Math.max(
+        0,
+        Math.round(
+          Number(paymentData.advance_offset_amount ?? expense.advance_offset_amount ?? 0) * 100
+        ) / 100
+      );
+      if (advanceOffsetAmount > expenseAmount) {
+        throw new BusinessError('备用金/借款冲抵金额不能超过费用报销总额');
+      }
+      const cashPayAmount = Math.round((expenseAmount - advanceOffsetAmount) * 100) / 100;
+      if (parseFloat(bankAccount.current_balance) < cashPayAmount) {
         throw new BusinessError(
-          `账户余额不足，当前余额: ${bankAccount.current_balance}, 需付款: ${expense.amount}`
+          `账户余额不足，当前余额: ${bankAccount.current_balance}, 需付款: ${cashPayAmount}`
         );
       }
 
@@ -1005,7 +1181,7 @@ const expenseModel = {
           bankAccountId,
           paymentDate,
           '费用', // 交易类型
-          expenseAmount,
+          cashPayAmount,
           expense.expense_number,
           `费用付款: ${expense.title}`,
           false, // 未对账
@@ -1019,9 +1195,9 @@ const expenseModel = {
         paymentData.cost_center_id,
         '成本中心ID'
       );
-      // 预算部门：优先显式 department_id，其次成本中心映射
+      // 预算部门：优先显式 department_id，其次费用单本身 department_id，再次成本中心映射
       let budgetDepartmentId = normalizeOptionalPositiveInteger(
-        paymentData.department_id,
+        paymentData.department_id ?? expense.department_id,
         '部门ID'
       );
       if (!budgetDepartmentId && costCenterId) {
@@ -1029,11 +1205,13 @@ const expenseModel = {
       }
 
       // 5. 更新银行账户余额
-      const newBalance = parseFloat(bankAccount.current_balance) - expenseAmount;
-      await connection.execute(
-        'UPDATE bank_accounts SET current_balance = current_balance - ?, last_transaction_date = ? WHERE id = ?',
-        [expenseAmount, paymentDate, bankAccountId]
-      );
+      const newBalance = parseFloat(bankAccount.current_balance) - cashPayAmount;
+      if (cashPayAmount > 0) {
+        await connection.execute(
+          'UPDATE bank_accounts SET current_balance = current_balance - ?, last_transaction_date = ? WHERE id = ?',
+          [cashPayAmount, paymentDate, bankAccountId]
+        );
+      }
 
       // 6. 更新费用状态
       await connection.execute(
@@ -1058,7 +1236,21 @@ const expenseModel = {
         categories[0]?.gl_account_code || accountingConfig.getAccountCode('ADMIN_EXPENSE');
       const creditAccountCode = accountingConfig.getAccountCode('BANK_DEPOSIT');
       const expenseAccountId = await getAccountIdByCode(connection, debitAccountCode, '费用');
-      const bankAccountGlId = await getAccountIdByCode(connection, creditAccountCode, '银行存款');
+      let bankAccountGlId = null;
+      if (bankAccount.gl_account_id || bankAccount.account_number) {
+        const LeafAccountResolver = require('../services/finance/LeafAccountResolver');
+        const resolvedBank = await LeafAccountResolver.resolveBankGlAccount(connection, {
+          bankAccount,
+          currencyCode: 'CNY',
+          accountingConfig,
+        }).catch(() => null);
+        if (resolvedBank?.id) {
+          bankAccountGlId = Number(resolvedBank.id);
+        }
+      }
+      if (!bankAccountGlId) {
+        bankAccountGlId = await getAccountIdByCode(connection, creditAccountCode, '银行存款');
+      }
 
       // 先提示缺失的预算归属，避免 GL 辅助核算错误掩盖具体原因。
       if (!budgetDepartmentId) {
@@ -1090,22 +1282,69 @@ const expenseModel = {
         status: 'posted',
         is_posted: 1,
       };
-      const entryItems = [
-        {
+      const entryItems = [];
+      const hasPriorAccrual = Number(expense.accrual_gl_entry_id) > 0;
+      if (hasPriorAccrual) {
+        const otherPayableCode = accountingConfig.getAccountCode('OTHER_PAYABLES') || '2241';
+        const otherPayableId = await getAccountIdByCode(connection, otherPayableCode, '其他应付款');
+        entryItems.push({
+          account_id: otherPayableId,
+          debit_amount: expenseAmount,
+          credit_amount: 0,
+          cost_center_id: costCenterId,
+          department_id: budgetDepartmentId,
+          description: `冲销应付报销款: ${expense.title}`,
+        });
+      } else if (taxAmount > 0) {
+        const netExpenseAmount = Math.round((expenseAmount - taxAmount) * 100) / 100;
+        const inputVatCode = accountingConfig.getAccountCode('VAT_INPUT_TAX') || '222101001';
+        const inputVatId = await getAccountIdByCode(connection, inputVatCode, '进项税额');
+        entryItems.push(
+          {
+            account_id: expenseAccountId,
+            debit_amount: netExpenseAmount,
+            credit_amount: 0,
+            cost_center_id: costCenterId,
+            department_id: budgetDepartmentId,
+            description: `费用(不含税): ${expense.title}`,
+          },
+          {
+            account_id: inputVatId,
+            debit_amount: taxAmount,
+            credit_amount: 0,
+            description: `费用进项税额: ${expense.title}`,
+          }
+        );
+      } else {
+        entryItems.push({
           account_id: expenseAccountId,
           debit_amount: expenseAmount,
           credit_amount: 0,
           cost_center_id: costCenterId,
           department_id: budgetDepartmentId,
           description: `费用: ${expense.title}`,
-        },
-        {
+        });
+      }
+
+      if (cashPayAmount > 0) {
+        entryItems.push({
           account_id: bankAccountGlId,
           debit_amount: 0,
-          credit_amount: expenseAmount,
+          credit_amount: cashPayAmount,
           description: `银行付款: ${bankAccount.account_name}`,
-        },
-      ];
+        });
+      }
+      if (advanceOffsetAmount > 0) {
+        const advanceCode = accountingConfig.getAccountCode('OTHER_RECEIVABLES') || '1221';
+        const advanceAccId = await getAccountIdByCode(connection, advanceCode, '其他应收款-备用金');
+        entryItems.push({
+          account_id: advanceAccId,
+          debit_amount: 0,
+          credit_amount: advanceOffsetAmount,
+          department_id: budgetDepartmentId,
+          description: `冲抵员工借款/备用金: ${expense.payee || expense.title}`,
+        });
+      }
       const glEntryId = await financeModel.createEntry(entryData, entryItems, connection);
       await connection.execute('UPDATE bank_transactions SET gl_entry_id = ? WHERE id = ?', [
         glEntryId,

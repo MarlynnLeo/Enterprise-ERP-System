@@ -541,14 +541,14 @@ module.exports = {
         id: item.account_id,
         currency_code: item.account_currency_code,
       }));
+      storedItems.forEach((item, index) => {
+        if (normalizeMysqlFlag(item.has_children)) {
+          throw new BusinessError(
+            `第${index + 1}行科目 ${item.account_code || item.account_id} 存在下级明细科目，请选择最末级科目`
+          );
+        }
+      });
       if (isManualVoucherSource(entry)) {
-        storedItems.forEach((item, index) => {
-          if (normalizeMysqlFlag(item.has_children)) {
-            throw new BusinessError(
-              `第${index + 1}行科目 ${item.account_code || item.account_id} 存在下级明细科目，请选择最末级科目`
-            );
-          }
-        });
         assertManualAccountCurrency(normalizedItems, accounts);
       }
       await assertEntryAuxiliaries(connection, normalizedItems, accounts);

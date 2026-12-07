@@ -129,9 +129,11 @@ function buildResultItem(id, docNo, result, fallbackSkipMessage) {
   };
 }
 
-/** 解析科目元信息；required=false 时缺科目返回 null */
+/** 解析科目元信息；required=false 时缺科目返回 null；若配置指向父科目则自动解析末级科目 */
 async function resolveAccountMeta(keys, options = {}) {
   const required = options.required !== false;
+  const currencyCode = options.currencyCode || 'CNY';
+  const LeafAccountResolver = require('./LeafAccountResolver');
   const keyToCode = {};
   for (const key of keys) {
     const code = accountingConfig.getAccountCode(key);
@@ -149,13 +151,35 @@ async function resolveAccountMeta(keys, options = {}) {
   const codeToRow = {};
   if (uniqueCodes.length) {
     const placeholders = uniqueCodes.map(() => '?').join(',');
-    const [rows] = await db.pool.execute(
-      `SELECT id, account_code, account_name
-       FROM gl_accounts
-       WHERE account_code IN (${placeholders})`,
-      uniqueCodes
-    );
-    for (const row of rows) codeToRow[row.account_code] = row;
+    let rows;
+    try {
+      [rows] = await db.pool.execute(
+        `SELECT a.id, a.account_code, a.account_name,
+                (SELECT COUNT(*) FROM gl_accounts c WHERE c.parent_id = a.id AND c.is_active = 1) AS active_children
+           FROM gl_accounts a
+          WHERE a.account_code IN (${placeholders})`,
+        uniqueCodes
+      );
+    } catch {
+      [rows] = await db.pool.execute(
+        `SELECT id, account_code, account_name
+           FROM gl_accounts
+          WHERE account_code IN (${placeholders})`,
+        uniqueCodes
+      );
+    }
+    for (const row of rows) {
+      if (Number(row.active_children) > 0) {
+        const leaf = await LeafAccountResolver.resolveLeafAccount(db.pool, {
+          accountId: row.id,
+          currencyCode,
+          excludeCodes: String(row.account_code).trim() === '2202' ? ['220201'] : [],
+        });
+        codeToRow[row.account_code] = leaf || row;
+      } else {
+        codeToRow[row.account_code] = row;
+      }
+    }
   }
 
   const result = {};

@@ -301,12 +301,27 @@ const budgetController = {
         return ResponseHandler.error(res, '只有待审批状态的预算才能审批', 'VALIDATION_ERROR', 400);
       }
 
+      const approverId = getAuthenticatedUserId(req);
+      if (
+        approverId &&
+        budget.created_by &&
+        Number(approverId) === Number(budget.created_by) &&
+        !Number(req.user?.is_super_admin)
+      ) {
+        return ResponseHandler.error(
+          res,
+          '职责分离限制：不能审批自己编制的预算方案',
+          'SEPARATION_OF_DUTIES',
+          403
+        );
+      }
+
       const status = approved ? BUDGET_STATUS_CODE.APPROVED : BUDGET_STATUS_CODE.DRAFT;
       const approvalStatus = approved ? '已通过' : '已驳回';
 
       const success = await budgetModel.updateBudgetStatus(id, status, {
         approval_status: approvalStatus,
-        approved_by: getAuthenticatedUserId(req),
+        approved_by: approverId,
       });
 
       if (success) {

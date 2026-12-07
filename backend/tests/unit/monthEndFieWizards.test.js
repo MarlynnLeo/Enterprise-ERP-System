@@ -449,8 +449,9 @@ describe('Foreign-Invested Enterprise Month-End Wizards (FX Revaluation, VAT & E
       ['540302', '城市维护建设税', '成本', 24, 1, 'CNY', 0, 0],
       ['540306', '教育费附加', '成本', 24, 1, 'CNY', 0, 0],
       ['540307', '地方教育费附加', '成本', 24, 1, 'CNY', 0, 0],
+      ['5602', '管理费用', '费用', null, 1, 'CNY', 0, 0],
       ['5603', '财务费用', '费用', null, 1, 'CNY', 0, 0],
-      ['560304', '汇兑损益', '费用', 28, 1, 'CNY', 0, 0],
+      ['560304', '汇兑损益', '费用', 29, 1, 'CNY', 0, 0],
       ['6702', '资产减值损失', '费用', null, 1, 'CNY', 0, 0],
     ];
     const insertAcc = database.prepare(`
@@ -471,7 +472,7 @@ describe('Foreign-Invested Enterprise Month-End Wizards (FX Revaluation, VAT & E
     const usdApId = getAccountId('220203');
     const capitalId = getAccountId('3001');
     const revenueId = getAccountId('5001');
-    const expenseId = getAccountId('5603');
+    const expenseId = getAccountId('5602');
 
     // 1) Foreign capital injection: $10,000 @ 7.00 = ¥70,000
     await financeModel.createEntry(
@@ -602,7 +603,7 @@ describe('Foreign-Invested Enterprise Month-End Wizards (FX Revaluation, VAT & E
     expect(preview1.summary.totalNetGainLoss).toBe(2600);
 
     const exec1 = await MonthEndAccrualService.executeFxRevaluation({ periodId: 1, userId: 1 });
-    expect(exec1.entryIds).toHaveLength(2);
+    expect(exec1.entryIds).toHaveLength(3); // cash reval + party reval + next-month-start party reversal
 
     // Duplicate execution in same period is blocked
     await expect(
@@ -624,14 +625,23 @@ describe('Foreign-Invested Enterprise Month-End Wizards (FX Revaluation, VAT & E
     expect(cf1.summary.endingCash).toBe(72000);
     expect(cf1.summary.isReconciled).toBe(true);
 
-    // Month 2: USD drops from 7.20 -> 7.10; only incremental delta (-1000 cash, -300 party = -1300) should post
+    // Month 2: Next-month start auto-reversal (FXRPR-2026-01) reversed Month 1 party +600 back to 7.00 book rate;
+    // at 2026-02-28 (7.10), cash delta is -1000 (7.20->7.10) and party closing revaluation is +300 (7.00->7.10: AR +500, AP -200),
+    // yielding net Month 2 P&L impact = -1000 - 600 + 300 = -1300.
+    const nextRevRow = database
+      .prepare(
+        `SELECT id FROM gl_entries WHERE transaction_type = 'FX_REVALUATION_PARTY_REVERSAL' AND document_number = 'FXRPR-2026-01'`
+      )
+      .get();
+    expect(nextRevRow).toBeTruthy();
+
     const preview2 = await MonthEndAccrualService.previewFxRevaluation({
       periodId: 2,
       rates: { USD: 7.1 },
     });
     expect(preview2.summary.cashGainLoss).toBe(-1000);
-    expect(preview2.summary.partyGainLoss).toBe(-300); // AR -500, AP +200
-    expect(preview2.summary.totalNetGainLoss).toBe(-1300);
+    expect(preview2.summary.partyGainLoss).toBe(300); // Post-reversal 7.00 -> 7.10: AR +500, AP -200 (net Month 2 party P&L = -600 + 300 = -300)
+    expect(preview2.summary.totalNetGainLoss).toBe(-700);
 
     await MonthEndAccrualService.executeFxRevaluation({
       periodId: 2,

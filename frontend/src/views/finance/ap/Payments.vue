@@ -16,6 +16,14 @@
     />
     <PageHeader title="付款管理" subtitle="从应付发票发起付款，手工录入仅用于例外付款">
       <template #actions>
+        <el-button
+          v-permission="['finance:ap:view', 'finance:ap:pay', 'finance:ap:approve']"
+          type="primary"
+          plain
+          @click="advanceDialogVisible = true"
+        >
+          预付款管理
+        </el-button>
         <el-button v-if="canReadPaymentApprovals" :disabled="saveLoading" @click="approvalCenterVisible = true">付款审批</el-button>
         <el-button
           v-permission="'finance:ap:pay'"
@@ -342,7 +350,7 @@
             class="w-full"
           ></el-input-number>
         </el-form-item>
-        <SettlementCurrencyInfo :form="paymentForm" :retry-notice="settlementRetryNotice" />
+        <SettlementCurrencyInfo v-model:exchange-rate="paymentForm.exchangeRate" :form="paymentForm" :retry-notice="settlementRetryNotice" />
         <PaymentApprovalField v-model="paymentForm.approvalId" :invoice-id="paymentForm.invoiceId"
           :amount="paymentForm.amount" :currency-code="paymentForm.currencyCode" :exchange-rate="paymentForm.exchangeRate"
           :active="dialogVisible" :disabled="saveLoading" />
@@ -599,10 +607,16 @@
       module="finance"
       :data="printData"
     />
+    <AdvanceSettlementDialog
+      v-model="advanceDialogVisible"
+      kind="ap"
+      @changed="loadPayments"
+    />
   </div>
 </template>
 
 <script setup>
+import AdvanceSettlementDialog from '../components/AdvanceSettlementDialog.vue'
 import TableInteractionHelp from '@/components/common/TableInteractionHelp.vue'
 import BatchActionBar from '@/components/common/BatchActionBar.vue'
 import { useFinanceBatchSelection } from '@/views/finance/composables/useFinanceBatchSelection'
@@ -623,6 +637,8 @@ import { getApiErrorMessage } from '@/utils/errorHandler';
 import { getCommonStatusText, getCommonStatusColor } from '@/constants/systemConstants';
 import { formatCurrency, formatLocalDate } from '@/utils/format';
 import PrintDialog from '@/components/common/PrintDialog.vue';
+import { ref as vueRef } from 'vue';
+const advanceDialogVisible = vueRef(false);
 import { ref, reactive, computed, onMounted, onActivated, nextTick, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus/es/components/message/index';

@@ -218,12 +218,14 @@ const resolvePurchaseInvoiceAccounts = async (connection, invoice) => {
       '采购成本'
     );
   }
+  const { currency_code: voucherCurrency } = resolveVoucherCurrency(invoice);
   return {
     purchaseCostAccountId: debitAccountId,
     payableAccountId: await getAccountIdByCode(
       connection,
       accountingConfig.getAccountCode('ACCOUNTS_PAYABLE'),
-      '应付账款'
+      '应付账款',
+      { currencyCode: voucherCurrency, excludeCodes: ['220201'] }
     ),
   };
 };
@@ -294,55 +296,157 @@ const createInvoiceConfirmationEntry = async (connection, invoice, createdBy = n
   const isCn = amountPolicy.isCreditNote;
 
   const supplierId = invoice.supplier_id ? Number(invoice.supplier_id) : null;
-  let items = splitTax
-    ? [
-        {
-          account_id: purchaseCostAccountId,
-          debit_amount: isCn ? 0 : netAbs,
-          credit_amount: isCn ? netAbs : 0,
-          currency_code: currency,
-          exchange_rate: rate,
-          supplier_id: supplierId,
-          description: `采购/GR-IR(未税) - 发票号: ${invoice.invoice_number}`,
-        },
-        {
-          account_id: inputTaxAccountId,
-          debit_amount: isCn ? 0 : taxAbs,
-          credit_amount: isCn ? taxAbs : 0,
-          currency_code: currency,
-          exchange_rate: rate,
-          description: `进项税额 - 发票号: ${invoice.invoice_number}`,
-        },
-        {
-          account_id: payableAccountId,
-          debit_amount: isCn ? totalAbs : 0,
-          credit_amount: isCn ? 0 : totalAbs,
-          currency_code: currency,
-          exchange_rate: rate,
-          supplier_id: supplierId,
-          description: `应付账款(价税合计) - 发票号: ${invoice.invoice_number}`,
-        },
-      ]
-    : [
-        {
-          account_id: purchaseCostAccountId,
-          debit_amount: isCn ? 0 : totalAbs,
-          credit_amount: isCn ? totalAbs : 0,
-          currency_code: currency,
-          exchange_rate: rate,
-          supplier_id: supplierId,
-          description: `采购/GR-IR - 发票号: ${invoice.invoice_number}`,
-        },
-        {
-          account_id: payableAccountId,
-          debit_amount: isCn ? totalAbs : 0,
-          credit_amount: isCn ? 0 : totalAbs,
-          currency_code: currency,
-          exchange_rate: rate,
-          supplier_id: supplierId,
-          description: `应付账款 - 发票号: ${invoice.invoice_number}`,
-        },
-      ];
+  const normalizedSourceType = String(invoice.source_type || '').trim();
+  const isReceiptBacked = [
+    'purchase_receipt',
+    'inbound',
+    'outsourced_processing_receipt',
+    'outsourced_receipt',
+  ].includes(normalizedSourceType);
+
+  // GR/IR (220201) 采购价差自动清零：若入库暂估金额与发票不含税金额存在价差，精确冲平 220201 并将差额计入存货/销售成本
+  let grIrAccruedCny = null;
+  let ppvAccountId = null;
+  const costBasisAmount = splitTax ? netAbs : totalAbs;
+  if (isReceiptBacked && !isCn && Number(invoice.source_id) > 0 && currency === 'CNY') {
+    try {
+      const grIrCode = accountingConfig.getAccountCode('GR_IR') || '220201';
+      const [grIrAccRows] = await connection.execute(
+        'SELECT id FROM gl_accounts WHERE account_code = ? LIMIT 1',
+        [grIrCode]
+      );
+      if (grIrAccRows?.[0]?.id && Number(grIrAccRows[0].id) === Number(purchaseCostAccountId)) {
+        const docTypes = ['purchase_receipt', 'inbound'].includes(normalizedSourceType)
+          ? ['purchase_receipt', 'purchase_inbound']
+          : ['outsourced_processing_receipt', 'outsourced_receipt'];
+        const placeholders = docTypes.map(() => '?').join(', ');
+        const [ipdRows] = await connection.execute(
+          `SELECT total_value
+             FROM inventory_posting_documents
+            WHERE source_type IN (${placeholders})
+              AND source_id = ?
+              AND finance_status = 'approved'
+              AND reversed_at IS NULL
+            ORDER BY id DESC
+            LIMIT 1`,
+          [...docTypes, Number(invoice.source_id)]
+        );
+        if (ipdRows?.[0] && Number(ipdRows[0].total_value) > 0) {
+          grIrAccruedCny = Math.round(Number(ipdRows[0].total_value) * 100) / 100;
+        }
+        if (grIrAccruedCny !== null && Math.abs(costBasisAmount - grIrAccruedCny) >= 0.01) {
+          const ppvKey = ['purchase_receipt', 'inbound'].includes(normalizedSourceType)
+            ? 'RAW_MATERIALS'
+            : 'INVENTORY';
+          ppvAccountId = await getAccountIdByCode(
+            connection,
+            accountingConfig.getAccountCode(ppvKey) || '1403',
+            '存货价差科目'
+          ).catch(() => null);
+        }
+      }
+    } catch {
+      grIrAccruedCny = null;
+      ppvAccountId = null;
+    }
+  }
+
+  let items;
+  if (
+    grIrAccruedCny !== null &&
+    ppvAccountId &&
+    Math.abs(costBasisAmount - grIrAccruedCny) >= 0.01
+  ) {
+    const ppvDiff = Math.round((costBasisAmount - grIrAccruedCny) * 100) / 100;
+    items = [
+      {
+        account_id: purchaseCostAccountId,
+        debit_amount: grIrAccruedCny,
+        credit_amount: 0,
+        currency_code: currency,
+        exchange_rate: rate,
+        supplier_id: supplierId,
+        description: `冲销入库暂估(GR/IR) - 发票号: ${invoice.invoice_number}`,
+      },
+      {
+        account_id: ppvAccountId,
+        debit_amount: ppvDiff > 0 ? ppvDiff : 0,
+        credit_amount: ppvDiff < 0 ? Math.abs(ppvDiff) : 0,
+        currency_code: currency,
+        exchange_rate: rate,
+        description: `采购发票与入库暂估价差调整 - 发票号: ${invoice.invoice_number}`,
+      },
+    ];
+    if (splitTax) {
+      items.push({
+        account_id: inputTaxAccountId,
+        debit_amount: taxAbs,
+        credit_amount: 0,
+        currency_code: currency,
+        exchange_rate: rate,
+        description: `进项税额 - 发票号: ${invoice.invoice_number}`,
+      });
+    }
+    items.push({
+      account_id: payableAccountId,
+      debit_amount: 0,
+      credit_amount: totalAbs,
+      currency_code: currency,
+      exchange_rate: rate,
+      supplier_id: supplierId,
+      description: `应付账款(价税合计) - 发票号: ${invoice.invoice_number}`,
+    });
+  } else {
+    items = splitTax
+      ? [
+          {
+            account_id: purchaseCostAccountId,
+            debit_amount: isCn ? 0 : netAbs,
+            credit_amount: isCn ? netAbs : 0,
+            currency_code: currency,
+            exchange_rate: rate,
+            supplier_id: supplierId,
+            description: `采购/GR-IR(未税) - 发票号: ${invoice.invoice_number}`,
+          },
+          {
+            account_id: inputTaxAccountId,
+            debit_amount: isCn ? 0 : taxAbs,
+            credit_amount: isCn ? taxAbs : 0,
+            currency_code: currency,
+            exchange_rate: rate,
+            description: `进项税额 - 发票号: ${invoice.invoice_number}`,
+          },
+          {
+            account_id: payableAccountId,
+            debit_amount: isCn ? totalAbs : 0,
+            credit_amount: isCn ? 0 : totalAbs,
+            currency_code: currency,
+            exchange_rate: rate,
+            supplier_id: supplierId,
+            description: `应付账款(价税合计) - 发票号: ${invoice.invoice_number}`,
+          },
+        ]
+      : [
+          {
+            account_id: purchaseCostAccountId,
+            debit_amount: isCn ? 0 : totalAbs,
+            credit_amount: isCn ? totalAbs : 0,
+            currency_code: currency,
+            exchange_rate: rate,
+            supplier_id: supplierId,
+            description: `采购/GR-IR - 发票号: ${invoice.invoice_number}`,
+          },
+          {
+            account_id: payableAccountId,
+            debit_amount: isCn ? totalAbs : 0,
+            credit_amount: isCn ? 0 : totalAbs,
+            currency_code: currency,
+            exchange_rate: rate,
+            supplier_id: supplierId,
+            description: `应付账款 - 发票号: ${invoice.invoice_number}`,
+          },
+        ];
+  }
 
   const {
     prepareInvoiceVoucherLines,
@@ -394,16 +498,28 @@ const buildPaymentGlEntry = async (connection, paymentData) => {
 
   await accountingConfig.loadFromDatabase(db);
   await financeConfig.loadFromDatabase(db);
+  const LeafAccountResolver = require('../services/finance/LeafAccountResolver');
+  const currencyCode = String(paymentData.currency_code || 'CNY')
+    .trim()
+    .toUpperCase();
   const payableAccountId = await getAccountIdByCode(
     connection,
     accountingConfig.getAccountCode('ACCOUNTS_PAYABLE'),
-    '应付账款'
+    '应付账款',
+    { currencyCode, excludeCodes: ['220201'] }
   );
   const cashOrBankCode =
     paymentData.payment_method === '现金'
       ? accountingConfig.getAccountCode('CASH')
       : accountingConfig.getAccountCode('BANK_DEPOSIT');
-  const bankAccountId = await getAccountIdByCode(connection, cashOrBankCode, '银行/现金');
+  const bankAccountId = paymentData.bank_account_id
+    ? await LeafAccountResolver.resolveBankGlAccountId(connection, {
+        bankAccountId: paymentData.bank_account_id,
+        paymentMethod: paymentData.payment_method,
+        currencyCode,
+        accountingConfig,
+      })
+    : await getAccountIdByCode(connection, cashOrBankCode, '银行/现金', { currencyCode });
   const periodId = await getOpenPeriodIdByDate(connection, paymentData.payment_date);
 
   return {

@@ -7,13 +7,21 @@
   </el-form-item>
   <el-alert v-if="retryNotice" :title="retryNotice" type="warning" :closable="false" class="mb-md" />
   <template v-if="currency !== 'CNY'">
-    <el-form-item label="确认汇率">
-      <span>{{ validRate ? `1 ${currency} = ${form.exchangeRate} CNY` : '发票尚无有效的确认汇率' }}</span>
+    <el-form-item label="结算即期汇率" prop="exchangeRate">
+      <el-input
+        :model-value="exchangeRateValue"
+        inputmode="decimal"
+        placeholder="输入收付汇当日即期汇率（默认带出发票确认汇率）"
+        @update:model-value="emit('update:exchangeRate', $event)"
+      >
+        <template #prepend>1 {{ currency }} =</template>
+        <template #append>CNY</template>
+      </el-input>
     </el-form-item>
     <el-form-item label="预计本位金额">
       <div>
-        <div>{{ validRate ? formatSettlementAmount(Number(form.amount || 0) * Number(form.exchangeRate)) : '-' }} CNY</div>
-        <div class="currency-hint">收付款金额按发票原币录入，沿用确认汇率。最后一次核销会吸收舍入尾差，实际人民币本位金额以保存后的记录为准。</div>
+        <div>{{ validRate ? formatSettlementAmount(Number(form.amount || 0) * Number(exchangeRateValue)) : '-' }} CNY</div>
+        <div class="currency-hint">支持按当日即期汇率结算，与原发票确认汇率的差额将自动计入「财务费用-汇兑损益（660304）」。</div>
       </div>
     </el-form-item>
   </template>
@@ -23,9 +31,17 @@
 import { computed } from 'vue'
 import { formatSettlementAmount, settlementCurrency } from './settlementCurrency'
 
-const props = defineProps({ form: { type: Object, required: true }, retryNotice: String })
+const props = defineProps({
+  form: { type: Object, required: true },
+  exchangeRate: { type: [String, Number], default: undefined },
+  retryNotice: String,
+})
+const emit = defineEmits(['update:exchangeRate'])
+const exchangeRateValue = computed(() =>
+  props.exchangeRate !== undefined ? props.exchangeRate : props.form?.exchangeRate
+)
 const currency = computed(() => settlementCurrency(props.form))
-const validRate = computed(() => Number.isFinite(Number(props.form.exchangeRate)) && Number(props.form.exchangeRate) > 0)
+const validRate = computed(() => Number.isFinite(Number(exchangeRateValue.value)) && Number(exchangeRateValue.value) > 0)
 </script>
 
 <style scoped>

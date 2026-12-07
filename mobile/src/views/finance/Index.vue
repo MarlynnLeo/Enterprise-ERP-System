@@ -100,6 +100,7 @@
   const quickActions = ref([
     { label: '新建收款', path: '/finance/ar/receipts/create', icon: 'cash', permission: 'finance:ar:receive' },
     { label: '新建付款', path: '/finance/ap/payments/create', icon: 'credit-card', permission: 'finance:ap:pay' },
+    { label: '费用报销', path: '/finance/expenses/create', icon: 'notes', permission: 'finance:expenses:create' },
     { label: '付款审批', path: '/finance/ap/payment-approvals', icon: 'receipt', permission: apApprovalReadPermissions },
     { label: '现金登记', path: '/finance/cash/cash-transactions/create', icon: 'coin', permission: 'finance:cash:create' }
   ])
@@ -235,6 +236,7 @@
     { title: '应收管理', icon: 'coin', color: 'text-green-400', items: arModules.value },
     { title: '应付管理', icon: 'credit-card', color: 'text-orange-400', items: apModules.value },
     { title: '出纳管理', icon: 'bank', color: 'text-purple-400', items: cashModules.value },
+    { title: '费用报销', icon: 'notes', color: 'text-orange-400', items: [{ title: '费用报销', desc: '报销填报、进项税拆分与审批', path: '/finance/expenses', icon: 'notes', permission: 'finance:expenses:view' }] },
     { title: '固定资产', icon: 'briefcase', color: 'text-blue-400', items: [{ title: '固定资产', desc: '资产价值与折旧查询', path: '/finance/assets/list', icon: 'briefcase', permission: 'finance:assets:view' }] },
     { title: '财务报表', icon: 'chart-pie', color: 'text-pink-400', items: reportModules.value }
   ])

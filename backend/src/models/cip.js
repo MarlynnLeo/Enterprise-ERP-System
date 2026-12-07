@@ -449,12 +449,14 @@ const cipModel = {
 
       // 2. 插入新固定资产 (复用 assetsModel 的构建逻辑，或者直接执行 INSERT)
       // 为保持独立性，自己执行INSERT
+      const { nextMonthFirstDay } = require('../utils/finance/assetDepreciation');
+      const depStartDate = assetData.depreciation_start_date || nextMonthFirstDay(acquisitionDate);
       const [assetResult] = await connection.query(
         `INSERT INTO fixed_assets
          (asset_code, asset_name, category_id, asset_type, acquisition_date, acquisition_cost,
            salvage_value, current_value, net_value, useful_life, depreciation_method, status,
-           location_id, department_id, custodian, notes, created_by, audit_status)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '在用', ?, ?, ?, ?, ?, 'draft')`,
+           location_id, department_id, custodian, notes, created_by, depreciation_start_date, audit_status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '在用', ?, ?, ?, ?, ?, ?, 'draft')`,
         [
           assetData.asset_code,
           assetData.asset_name,
@@ -472,6 +474,7 @@ const cipModel = {
           assetData.custodian || null,
           `由在建工程 [${project.project_code}] ${project.project_name} 结转生成。${assetData.notes || ''}`,
           operatorName,
+          depStartDate,
         ]
       );
 

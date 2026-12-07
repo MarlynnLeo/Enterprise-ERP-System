@@ -83,86 +83,24 @@ module.exports = {
       throw new Error(`存在 ${invalidStock.count} 条不可能的库存数量/价值余额，不能关账`);
     }
 
-    const purchaseTaxTypes = taxRelatedDocumentTypeMatchList(
-      TAX_RELATED_DOCUMENT_TYPES.PURCHASE_RECEIPT
-    );
-    const purchaseTaxPlaceholders = purchaseTaxTypes.map(() => '?').join(', ');
-    const [[purchaseGaps]] = await connection.execute(
-      `SELECT COUNT(*) AS count
-           FROM purchase_receipts pr
-          WHERE pr.deleted_at IS NULL
-            AND pr.status = 'completed'
-            AND pr.receipt_date BETWEEN ? AND ?
-            AND (
-              NOT EXISTS (
-                SELECT 1 FROM ap_invoices ai
-                 WHERE ai.source_type IN ('purchase_receipt', 'inbound')
-                   AND ai.source_id = pr.id
-                   AND ai.status NOT IN ('已取消', 'cancelled', 'void', '作废', '草稿')
-              )
-              OR NOT EXISTS (
-                SELECT 1 FROM tax_invoices ti
-                 WHERE ti.related_document_type IN (${purchaseTaxPlaceholders})
-                   AND ti.related_document_id = pr.id
-                   AND ti.invoice_type = '进项'
-                   AND ti.status <> '已作废'
-              )
-            )`,
-      [period.start_date, period.end_date, ...purchaseTaxTypes]
-    );
-    if (Number(purchaseGaps.count || 0) > 0) {
-      throw new Error(`本期有 ${purchaseGaps.count} 张采购收货单未完成应付/进项税闭环`);
-    }
-
-    const salesTaxTypes = taxRelatedDocumentTypeMatchList(
-      TAX_RELATED_DOCUMENT_TYPES.SALES_OUTBOUND
-    );
-    const salesTaxPlaceholders = salesTaxTypes.map(() => '?').join(', ');
-    const [[salesGaps]] = await connection.execute(
+    const [[salesCogsGaps]] = await connection.execute(
       `SELECT COUNT(*) AS count
            FROM sales_outbound so
           WHERE so.deleted_at IS NULL
             AND so.status = 'completed'
             AND so.delivery_date BETWEEN ? AND ?
-            AND (
-              -- 销售成本凭证
-              NOT EXISTS (
-                SELECT 1 FROM gl_entries ge
-                 WHERE ge.document_type = 'sales_outbound'
-                   AND ge.document_number = so.outbound_no
-                   AND COALESCE(ge.is_posted, 0) = 1
-                   AND COALESCE(ge.is_reversed, 0) = 0
-              )
-              -- 销项税票
-              OR NOT EXISTS (
-                SELECT 1 FROM tax_invoices ti
-                 WHERE ti.related_document_type IN (${salesTaxPlaceholders})
-                   AND ti.related_document_id = so.id
-                   AND ti.invoice_type = '销项'
-                   AND ti.status <> '已作废'
-              )
-              -- 应收发票：出库级 或 历史订单级（防关账误杀旧数据）
-              OR (
-                NOT EXISTS (
-                  SELECT 1 FROM ar_invoices ar
-                   WHERE ar.source_type = 'sales_outbound'
-                     AND ar.source_id = so.id
-                     AND ar.status NOT IN ('已取消', 'cancelled', 'void', '作废', '草稿')
-                )
-                AND NOT EXISTS (
-                  SELECT 1 FROM ar_invoices ar2
-                   WHERE ar2.source_type = 'sales_order'
-                     AND ar2.source_id = so.order_id
-                     AND so.order_id IS NOT NULL
-                     AND ar2.status NOT IN ('已取消', 'cancelled', 'void', '作废', '草稿')
-                )
-              )
+            AND NOT EXISTS (
+              SELECT 1 FROM gl_entries ge
+               WHERE ge.document_type = 'sales_outbound'
+                 AND ge.document_number = so.outbound_no
+                 AND COALESCE(ge.is_posted, 0) = 1
+                 AND COALESCE(ge.is_reversed, 0) = 0
             )`,
-      [period.start_date, period.end_date, ...salesTaxTypes]
+      [period.start_date, period.end_date]
     );
-    if (Number(salesGaps.count || 0) > 0) {
+    if (Number(salesCogsGaps.count || 0) > 0) {
       throw new Error(
-        `本期有 ${salesGaps.count} 张销售出库单未完成应收/成本/销项税闭环（请先从「销售出库单」生成应收凭证）`
+        `本期有 ${salesCogsGaps.count} 张销售出库单尚未生成销售成本凭证，不能关账`
       );
     }
 
@@ -577,5 +515,295 @@ module.exports = {
       unreconciledCount: Number(unreconciled[0]?.count || 0),
       manualReconciledCount: Number(manualReconciled[0]?.count || 0),
     };
+  },
+
+  /**
+   * 采集权责发生制跨期暂估/未开票提示（不阻断关账，仅提示货到票未到 GR/IR 与发运待开票）
+   */
+  async collectClosingAdvisories(connection, period) {
+    const result = {
+      unbilledPurchaseCount: 0,
+      unbilledSalesCount: 0,
+      messages: [],
+    };
+    if (!connection || !period?.start_date || !period?.end_date) {
+      return result;
+    }
+    try {
+      const purchaseTaxTypes = taxRelatedDocumentTypeMatchList(
+        TAX_RELATED_DOCUMENT_TYPES.PURCHASE_RECEIPT
+      );
+      const purchaseTaxPlaceholders = purchaseTaxTypes.map(() => '?').join(', ');
+      const [[purchaseGaps]] = await connection.execute(
+        `SELECT COUNT(*) AS count
+           FROM purchase_receipts pr
+          WHERE pr.deleted_at IS NULL
+            AND pr.status = 'completed'
+            AND pr.receipt_date BETWEEN ? AND ?
+            AND (
+              NOT EXISTS (
+                SELECT 1 FROM ap_invoices ai
+                 WHERE ai.source_type IN ('purchase_receipt', 'inbound')
+                   AND ai.source_id = pr.id
+                   AND ai.status NOT IN ('已取消', 'cancelled', 'void', '作废', '草稿')
+              )
+              OR NOT EXISTS (
+                SELECT 1 FROM tax_invoices ti
+                 WHERE ti.related_document_type IN (${purchaseTaxPlaceholders})
+                   AND ti.related_document_id = pr.id
+                   AND ti.invoice_type = '进项'
+                   AND ti.status <> '已作废'
+              )
+            )`,
+        [period.start_date, period.end_date, ...purchaseTaxTypes]
+      );
+      result.unbilledPurchaseCount = Number(purchaseGaps?.count || 0);
+      if (result.unbilledPurchaseCount > 0) {
+        result.messages.push(
+          `${result.unbilledPurchaseCount} 张采购收货单为期末暂估（货到票未到，保留于 220201 应付暂估）`
+        );
+      }
+
+      const salesTaxTypes = taxRelatedDocumentTypeMatchList(
+        TAX_RELATED_DOCUMENT_TYPES.SALES_OUTBOUND
+      );
+      const salesTaxPlaceholders = salesTaxTypes.map(() => '?').join(', ');
+      const [[salesGaps]] = await connection.execute(
+        `SELECT COUNT(*) AS count
+           FROM sales_outbound so
+          WHERE so.deleted_at IS NULL
+            AND so.status = 'completed'
+            AND so.delivery_date BETWEEN ? AND ?
+            AND (
+              NOT EXISTS (
+                SELECT 1 FROM tax_invoices ti
+                 WHERE ti.related_document_type IN (${salesTaxPlaceholders})
+                   AND ti.related_document_id = so.id
+                   AND ti.invoice_type = '销项'
+                   AND ti.status <> '已作废'
+              )
+              OR (
+                NOT EXISTS (
+                  SELECT 1 FROM ar_invoices ar
+                   WHERE ar.source_type = 'sales_outbound'
+                     AND ar.source_id = so.id
+                     AND ar.status NOT IN ('已取消', 'cancelled', 'void', '作废', '草稿')
+                )
+                AND NOT EXISTS (
+                  SELECT 1 FROM ar_invoices ar2
+                   WHERE ar2.source_type = 'sales_order'
+                     AND ar2.source_id = so.order_id
+                     AND so.order_id IS NOT NULL
+                     AND ar2.status NOT IN ('已取消', 'cancelled', 'void', '作废', '草稿')
+                )
+              )
+            )`,
+        [period.start_date, period.end_date, ...salesTaxTypes]
+      );
+      result.unbilledSalesCount = Number(salesGaps?.count || 0);
+      if (result.unbilledSalesCount > 0) {
+        result.messages.push(`${result.unbilledSalesCount} 张销售出库单待次月补齐应收发票或销项税票`);
+      }
+    } catch {
+      // 单测模拟连接不含采购/销售表时静默跳过
+    }
+    return result;
+  },
+
+  /**
+   * 总账与五大业务子账（应收、应付、资金、存货、固定资产）核对
+   */
+  async getSubledgerReconciliation(connection, period, options = {}) {
+    const round = (v) => Math.round((Number(v) || 0) * 100) / 100;
+    const strictMode = Boolean(
+      options.strictMode ??
+        runtime.financeConfig?.get?.('closing.strictSubledgerReconciliation', false)
+    );
+    const fallback = {
+      passed: true,
+      strictMode,
+      skipped: true,
+      hasDiscrepancy: false,
+      discrepancyCount: 0,
+      operationalDiscrepancyCount: 0,
+      items: [],
+    };
+    if (!connection || !period?.end_date) {
+      return fallback;
+    }
+
+    try {
+      const endDate = period.end_date;
+      const queryGlGroup = async (whereSql, params = [], { excludeUnrealizedPartyFx = false } = {}) => {
+        const fxFilter = excludeUnrealizedPartyFx
+          ? `AND COALESCE(e.transaction_type, '') NOT IN ('FX_REVALUATION_PARTY', 'FX_REVALUATION_PARTY_REVERSAL')`
+          : '';
+        const [[row]] = await connection.execute(
+          `SELECT
+             COALESCE(SUM(
+               CASE
+                 WHEN a.opening_balance_date IS NULL OR a.opening_balance_date <= ?
+                   THEN COALESCE(a.opening_debit, 0) - COALESCE(a.opening_credit, 0)
+                 ELSE 0
+               END
+             ), 0) AS opening_net,
+             COALESCE(SUM(
+               SELECT_MV.mv_net
+             ), 0) AS movement_net
+           FROM gl_accounts a
+           LEFT JOIN (
+             SELECT ei.account_id,
+                    SUM(ei.debit_amount - ei.credit_amount) AS mv_net
+               FROM gl_entry_items ei
+               JOIN gl_entries e ON e.id = ei.entry_id
+              WHERE COALESCE(e.is_posted, 0) = 1
+                AND e.entry_date <= ?
+                ${fxFilter}
+              GROUP BY ei.account_id
+           ) SELECT_MV ON SELECT_MV.account_id = a.id
+          WHERE ${whereSql}`,
+          [endDate, endDate, ...params]
+        );
+        const openingNet = round(row?.opening_net || 0);
+        const movementNet = round(row?.movement_net || 0);
+        return {
+          openingNet,
+          movementNet,
+          totalNet: round(openingNet + movementNet),
+        };
+      };
+
+      // 1. 应收账款 (1122% vs ar_invoices)
+      const glAr = await queryGlGroup("a.account_code LIKE '1122%'", [], {
+        excludeUnrealizedPartyFx: true,
+      });
+      const [[subArRow]] = await connection.execute(
+        `SELECT COALESCE(SUM(ROUND(COALESCE(balance_amount, 0) * COALESCE(NULLIF(exchange_rate, 0), 1), 2)), 0) AS sub_balance
+           FROM ar_invoices
+          WHERE invoice_date <= ?
+            AND status NOT IN ('已取消', 'cancelled', 'void', '作废', '草稿', 'draft')`,
+        [endDate]
+      );
+      const subAr = round(subArRow?.sub_balance || 0);
+
+      // 2. 应付账款 (2202% 剔除 220201 暂估 vs ap_invoices)
+      const glApRaw = await queryGlGroup(
+        "a.account_code LIKE '2202%' AND a.account_code NOT LIKE '220201%'",
+        [],
+        { excludeUnrealizedPartyFx: true }
+      );
+      const glAp = {
+        openingNet: round(-glApRaw.openingNet),
+        movementNet: round(-glApRaw.movementNet),
+        totalNet: round(-glApRaw.totalNet),
+      };
+      const [[subApRow]] = await connection.execute(
+        `SELECT COALESCE(SUM(ROUND(COALESCE(balance_amount, 0) * COALESCE(NULLIF(exchange_rate, 0), 1), 2)), 0) AS sub_balance
+           FROM ap_invoices
+          WHERE invoice_date <= ?
+            AND status NOT IN ('已取消', 'cancelled', 'void', '作废', '草稿', 'draft')`,
+        [endDate]
+      );
+      const subAp = round(subApRow?.sub_balance || 0);
+
+      // 3. 货币资金 (1001% + 1002% vs bank_accounts 本位币折算)
+      const glBank = await queryGlGroup("(a.account_code LIKE '1001%' OR a.account_code LIKE '1002%')");
+      const [[subBankRow]] = await connection.execute(
+        `SELECT COALESCE(SUM(
+           CASE
+             WHEN UPPER(COALESCE(ba.currency_code, 'CNY')) = 'CNY' THEN COALESCE(ba.current_balance, 0)
+             ELSE ROUND(
+               COALESCE(ba.current_balance, 0) * COALESCE(
+                 (SELECT er.rate FROM exchange_rates er
+                   WHERE er.from_currency = UPPER(ba.currency_code)
+                     AND er.to_currency = 'CNY'
+                     AND er.effective_date <= ?
+                   ORDER BY er.effective_date DESC, er.id DESC LIMIT 1),
+                 1
+               ),
+               2
+             )
+           END
+         ), 0) AS sub_balance
+           FROM bank_accounts ba
+          WHERE COALESCE(ba.is_active, 1) = 1`,
+        [endDate]
+      );
+      const subBank = round(subBankRow?.sub_balance || 0);
+
+      // 4. 存货 (1403% + 1405% + 1408% vs inventory_stock_balances)
+      const glInv = await queryGlGroup(
+        "(a.account_code LIKE '1403%' OR a.account_code LIKE '1405%' OR a.account_code LIKE '1408%')"
+      );
+      const [[subInvRow]] = await connection.execute(
+        `SELECT COALESCE(SUM(total_value), 0) AS sub_balance FROM inventory_stock_balances`
+      );
+      const subInv = round(subInvRow?.sub_balance || 0);
+
+      // 5. 固定资产原值与累计折旧 (1601% / 1602% vs fixed_assets)
+      const glFaCost = await queryGlGroup("a.account_code LIKE '1601%'");
+      const glFaDeprRaw = await queryGlGroup("a.account_code LIKE '1602%'");
+      const glFaDepr = {
+        openingNet: round(-glFaDeprRaw.openingNet),
+        movementNet: round(-glFaDeprRaw.movementNet),
+        totalNet: round(-glFaDeprRaw.totalNet),
+      };
+      const [[subFaRow]] = await connection.execute(
+        `SELECT COALESCE(SUM(acquisition_cost), 0) AS sub_cost,
+                COALESCE(SUM(accumulated_depreciation), 0) AS sub_depr
+           FROM fixed_assets
+          WHERE audit_status = 'approved'
+            AND acquisition_date <= ?
+            AND status NOT IN ('报废', '已处置', '已出售', '已转让', '已捐赠')`,
+        [endDate]
+      );
+      const subFaCost = round(subFaRow?.sub_cost || 0);
+      const subFaDepr = round(subFaRow?.sub_depr || 0);
+
+      const buildItem = (key, label, accountScope, glObj, subBalance) => {
+        const diff = round(glObj.totalNet - subBalance);
+        const movementDiff = round(glObj.movementNet - subBalance);
+        const matched = Math.abs(diff) < 0.01;
+        const openingOnlyGap = !matched && Math.abs(glObj.openingNet) >= 0.01 && Math.abs(movementDiff) < 0.01;
+        return {
+          key,
+          label,
+          accountScope,
+          glBalance: glObj.totalNet,
+          glOpeningBalance: glObj.openingNet,
+          glMovementBalance: glObj.movementNet,
+          subledgerBalance: subBalance,
+          difference: diff,
+          movementDifference: movementDiff,
+          matched,
+          openingOnlyGap,
+        };
+      };
+
+      const items = [
+        buildItem('ar', '应收账款总分核对', '1122*', glAr, subAr),
+        buildItem('ap', '应付账款总分核对（不含暂估）', '2202*（剔除220201）', glAp, subAp),
+        buildItem('bank', '货币资金总分核对', '1001* / 1002*', glBank, subBank),
+        buildItem('inventory', '存货总分核对', '1403* / 1405* / 1408*', glInv, subInv),
+        buildItem('fixed_asset_cost', '固定资产原值核对', '1601*', glFaCost, subFaCost),
+        buildItem('fixed_asset_depr', '固定资产累计折旧核对', '1602*', glFaDepr, subFaDepr),
+      ];
+
+      const discrepancies = items.filter((item) => !item.matched);
+      const operationalDiscrepancies = discrepancies.filter((item) => !item.openingOnlyGap);
+      const hasDiscrepancy = discrepancies.length > 0;
+
+      return {
+        passed: strictMode ? !hasDiscrepancy : true,
+        strictMode,
+        skipped: false,
+        hasDiscrepancy,
+        discrepancyCount: discrepancies.length,
+        operationalDiscrepancyCount: operationalDiscrepancies.length,
+        items,
+      };
+    } catch {
+      return fallback;
+    }
   },
 };

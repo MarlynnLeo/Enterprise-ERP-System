@@ -1,5 +1,15 @@
 <template>
   <span v-if="isCreditNote" @click.stop>
+    <el-button
+      v-if="Number(invoice.balanceAmount) < 0"
+      v-permission="offsetPermission"
+      type="primary"
+      plain
+      size="small"
+      @click="openOffset"
+    >
+      红蓝对冲
+    </el-button>
     <el-button v-if="Number(invoice.balanceAmount) < 0" v-permission="refundPermission" type="success" size="small" :disabled="!supportedCurrency" @click="openRefund">{{ kind === 'ar' ? '客户退款' : '收取退款' }}</el-button>
     <el-button v-permission="'finance:tax:create'" size="small" :disabled="!supportedCurrency" @click="openRedLetter">红字税票</el-button>
     <span v-if="!supportedCurrency" class="credit-currency-note">{{ settlementCurrency(invoice) }} 退款及红字税票暂不支持</span>
@@ -23,6 +33,59 @@
       </el-form>
       <template #footer><el-button :disabled="savingRed" @click="redVisible = false">取消</el-button><el-button type="primary" :loading="savingRed" @click="saveRedLetter">保存红字税票</el-button></template>
     </AppDialog>
+    <AppDialog
+      v-model="offsetVisible"
+      :title="kind === 'ar' ? '红蓝字应收发票对冲核销' : '红蓝字应付发票对冲核销'"
+      mode="form"
+      width="600px"
+      :show-close="!savingOffset"
+      :close-on-press-escape="!savingOffset"
+      :close-on-click-modal="!savingOffset"
+    >
+      <el-alert
+        :title="`当前红字单据 ${invoice.invoiceNumber}，可冲抵余额 ${formatSettlementAmount(Math.abs(Number(invoice.balanceAmount)), invoice)}（内部无现金对冲，不产生银行流水）`"
+        type="info"
+        :closable="false"
+        class="mb-md"
+      />
+      <el-form ref="offsetRef" :model="offsetForm" :rules="offsetRules" :disabled="savingOffset" label-width="110px">
+        <el-form-item label="目标蓝字发票" prop="targetInvoiceId">
+          <el-select
+            v-model="offsetForm.targetInvoiceId"
+            :loading="targetsLoading"
+            placeholder="选择同一客商待核销的正数发票"
+            class="w-full"
+            @change="handleTargetChange"
+          >
+            <el-option
+              v-for="target in offsetTargets"
+              :key="target.id"
+              :value="target.id"
+              :label="`${target.invoiceNumber}（未清余额 ${target.currencyCode} ${Number(target.balanceAmount).toFixed(2)}）`"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="对冲日期" prop="offsetDate">
+          <el-date-picker v-model="offsetForm.offsetDate" value-format="YYYY-MM-DD" type="date" class="w-full" />
+        </el-form-item>
+        <el-form-item label="对冲金额" prop="amount">
+          <el-input-number
+            v-model="offsetForm.amount"
+            :min="0.01"
+            :max="maxOffsetAmount"
+            :precision="2"
+            class="w-full"
+          />
+        </el-form-item>
+        <el-form-item label="备注">
+          <el-input v-model="offsetForm.notes" type="textarea" placeholder="可选填写红蓝发票对冲说明" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button :disabled="savingOffset" @click="offsetVisible = false">取消</el-button>
+        <el-button type="primary" :loading="savingOffset" @click="saveOffset">确认对冲核销</el-button>
+      </template>
+    </AppDialog>
   </span>
 </template>
 <script setup>
@@ -39,10 +102,24 @@ const emit = defineEmits(['changed']);
 const isCreditNote = computed(() => Number(props.invoice.totalAmount) < 0 && ['已确认', '部分付款', '已付款', '已逾期'].includes(props.invoice.status));
 const supportedCurrency = computed(() => settlementCurrency(props.invoice) === 'CNY');
 const refundPermission = computed(() => props.kind === 'ar' ? 'finance:ar:receive' : 'finance:ap:pay');
-const refundVisible = ref(false), redVisible = ref(false), refundRef = ref(null), redRef = ref(null);
-const accounts = ref([]), originals = ref([]), accountsLoading = ref(false), originalsLoading = ref(false), savingRefund = ref(false), savingRed = ref(false);
+const offsetPermission = computed(() =>
+  props.kind === 'ar'
+    ? ['finance:ar:approve', 'finance:ar:update', 'finance:ar:receive']
+    : ['finance:ap:approve', 'finance:ap:update', 'finance:ap:pay']
+);
+const refundVisible = ref(false), redVisible = ref(false), offsetVisible = ref(false), refundRef = ref(null), redRef = ref(null), offsetRef = ref(null);
+const accounts = ref([]), originals = ref([]), offsetTargets = ref([]), accountsLoading = ref(false), originalsLoading = ref(false), targetsLoading = ref(false), savingRefund = ref(false), savingRed = ref(false), savingOffset = ref(false);
 const refundForm = reactive({ amount: 0, refundDate: '', bankAccountId: null, notes: '', requestId: '' });
 const redForm = reactive({ originalTaxInvoiceId: null, invoiceNumber: '', invoiceDate: '', notes: '' });
+const offsetForm = reactive({ targetInvoiceId: null, offsetDate: '', amount: 0, notes: '' });
+const selectedTarget = computed(() =>
+  offsetTargets.value.find((t) => String(t.id) === String(offsetForm.targetInvoiceId)) || null
+);
+const maxOffsetAmount = computed(() => {
+  const cnAvail = Math.abs(Number(props.invoice.balanceAmount) || 0);
+  const tgtAvail = selectedTarget.value ? Number(selectedTarget.value.balanceAmount) || 0 : cnAvail;
+  return Math.max(0.01, Math.round(Math.min(cnAvail, tgtAvail) * 100) / 100);
+});
 let refundSession = 0, redSession = 0, disposed = false;
 watch(refundVisible, () => { refundSession++; }, { flush: 'sync' });
 watch(redVisible, () => { redSession++; }, { flush: 'sync' });
@@ -126,6 +203,68 @@ const saveRedLetter = async () => {
     if (!disposed) { ElMessage.success('红字税票已保存，请到税务发票页完成认证'); if (current()) redVisible.value = false; emit('changed'); } }
   catch (error) { if (current()) showError(error); }
   finally { savingRed.value = false; }
+};
+const offsetRules = {
+  targetInvoiceId: [{ required: true, message: '请选择目标蓝字发票', trigger: 'change' }],
+  offsetDate: [{ required: true, message: '请选择对冲日期', trigger: 'change' }],
+  amount: [{ required: true, message: '请输入有效对冲金额', trigger: 'blur' }],
+};
+const handleTargetChange = () => {
+  if (selectedTarget.value) {
+    const cnAvail = Math.abs(Number(props.invoice.balanceAmount) || 0);
+    offsetForm.amount = Math.round(Math.min(cnAvail, Number(selectedTarget.value.balanceAmount || 0)) * 100) / 100;
+  }
+};
+const openOffset = async () => {
+  if (!isCreditNote.value || savingOffset.value) return;
+  Object.assign(offsetForm, {
+    targetInvoiceId: null,
+    offsetDate: formatLocalDate(new Date()),
+    amount: Math.abs(Number(props.invoice.balanceAmount) || 0),
+    notes: '',
+  });
+  offsetVisible.value = true;
+  await nextTick();
+  offsetRef.value?.clearValidate();
+  targetsLoading.value = true;
+  offsetTargets.value = [];
+  try {
+    const res = await financeApi.getCreditNoteOffsetTargets(props.kind, {
+      creditInvoiceId: props.invoice.id,
+    });
+    offsetTargets.value = parseListData(res, { enableLog: false });
+    if (offsetTargets.value.length === 1) {
+      offsetForm.targetInvoiceId = offsetTargets.value[0].id;
+      handleTargetChange();
+    }
+  } catch (error) {
+    showError(error);
+  } finally {
+    targetsLoading.value = false;
+  }
+};
+const saveOffset = async () => {
+  if (!isCreditNote.value || savingOffset.value || !offsetVisible.value) return;
+  savingOffset.value = true;
+  try {
+    if (!(await offsetRef.value?.validate().catch(() => false))) return;
+    await financeApi.offsetCreditNote(props.kind, {
+      creditInvoiceId: props.invoice.id,
+      targetInvoiceId: offsetForm.targetInvoiceId,
+      offsetDate: offsetForm.offsetDate,
+      amount: offsetForm.amount,
+      notes: offsetForm.notes,
+    });
+    if (!disposed) {
+      ElMessage.success('红蓝发票对冲核销已完成');
+      offsetVisible.value = false;
+      emit('changed');
+    }
+  } catch (error) {
+    showError(error);
+  } finally {
+    savingOffset.value = false;
+  }
 };
 </script>
 <style scoped>

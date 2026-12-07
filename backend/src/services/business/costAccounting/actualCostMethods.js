@@ -368,8 +368,9 @@ module.exports = {
           ]
         );
 
+        let shippedOutboundCogsDelta = 0;
         for (const ledger of taskLedgerRows) {
-          await InventoryValuationAdjustmentService.record(connection, {
+          const adjRes = await InventoryValuationAdjustmentService.record(connection, {
             ledgerId: ledger.id,
             postingDocumentId: ledger.posting_document_id,
             adjustmentType: 'production_actual_cost',
@@ -379,7 +380,19 @@ module.exports = {
             actorId: await resolveActorUserId(connection),
             actorLabel: order.manager || 'system',
           });
+          if (
+            ledger.transaction_type === 'sales_outbound' &&
+            adjRes &&
+            !adjRes.skipped &&
+            Number.isFinite(Number(adjRes.valueDelta))
+          ) {
+            // sales_outbound 存货价值变动为负代表出库成本增加（COGS 需借记补提）
+            shippedOutboundCogsDelta = Precision.round2(
+              shippedOutboundCogsDelta - Number(adjRes.valueDelta)
+            );
+          }
         }
+        order._shippedOutboundCogsDelta = shippedOutboundCogsDelta;
 
         if (taskLedgerRows.length > 0) {
           const InventoryService = require('../../InventoryService');
@@ -790,6 +803,44 @@ module.exports = {
                 ],
                 connection
               );
+            }
+
+            // --- 凭证 5: 当月已发货销售出库单实际成本重估补调 COGS (借/贷: 6401 主营业务成本 <-> 1405 库存商品) ---
+            const cogsDelta = Precision.round2(order._shippedOutboundCogsDelta || 0);
+            if (Math.abs(cogsDelta) >= 0.01) {
+              const LeafAccountResolver = require('../../finance/LeafAccountResolver');
+              const { accountingConfig } = require('../../../config/accountingConfig');
+              await accountingConfig.loadFromDatabase(db).catch(() => {});
+              const cogsLeaf = await LeafAccountResolver.resolveLeafAccount(connection, {
+                accountCode: accountingConfig.getAccountCode('COST_OF_GOODS_SOLD') || '6401',
+              });
+              if (cogsLeaf?.id) {
+                const absCogs = Math.abs(cogsDelta);
+                await createProductionEntry(
+                  'PRODUCTION_COGS_ADJUSTMENT',
+                  {
+                    ...baseEntryData,
+                    document_number: `COGSADJ-${order.code || productionOrderId}`,
+                    description: `生产实际成本重估补调已出库主营成本: ${order.code}`,
+                    transaction_type: 'PRODUCTION_COGS_ADJUSTMENT',
+                  },
+                  [
+                    {
+                      account_id: Number(cogsLeaf.id),
+                      debit_amount: cogsDelta > 0 ? absCogs : 0,
+                      credit_amount: cogsDelta < 0 ? absCogs : 0,
+                      description: `已发运产品实际成本重估调增/调减主营成本: ${order.code}`,
+                    },
+                    {
+                      account_id: accFG,
+                      debit_amount: cogsDelta < 0 ? absCogs : 0,
+                      credit_amount: cogsDelta > 0 ? absCogs : 0,
+                      description: `已发运产品实际成本重估调整库存商品: ${order.code}`,
+                    },
+                  ],
+                  connection
+                );
+              }
             }
           } catch (glError) {
             logger.error(`GL Entry Creation Failed for Order ${productionOrderId}:`, glError);

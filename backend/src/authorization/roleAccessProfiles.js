@@ -815,7 +815,13 @@ const accountantAssistant = defineProfile({
     'dataoverview',
     'dataoverview:finance',
   ],
-  denyPermissions: OPERATOR_DENY_APPROVE,
+  denyPermissions: [
+    ...OPERATOR_DENY_APPROVE,
+    // 职责分离（SoD）：制单会计仅审单记账，实际资金收付交由出纳及财务主管执行
+    'finance:ar:receive',
+    'finance:ap:pay',
+    'finance:expenses:pay',
+  ],
   pathPrefixes: [
     '/finance/gl/entries',
     '/finance/ar',
@@ -855,17 +861,33 @@ const accountantAssistant = defineProfile({
 
 const cashier = defineProfile({
   label: '出纳',
-  modules: ['仪表盘', '出纳/资金', '现金流量'],
+  modules: ['仪表盘', '出纳/资金', '收付款执行', '现金流量'],
   permissionPrefixes: ['finance:cash', 'finance:cashier'],
   denyPermissions: OPERATOR_DENY_APPROVE,
   exactPermissions: [
     'finance',
+    'finance:ar:view',
+    'finance:ar:receive',
+    'finance:ap:view',
+    'finance:ap:pay',
+    'finance:expenses:view',
+    'finance:expenses:pay',
+    ...CUSTOMER_VIEW,
+    ...SUPPLIER_VIEW,
     'finance:reports:cash-flow:view',
     'finance:reports:standard-cash-flow',
     'finance:reports:standard-cash-flow:view',
   ],
   pathPrefixes: ['/finance/cash'],
-  exactPaths: ['/finance', '/finance/reports/standard-cash-flow'],
+  exactPaths: [
+    '/finance',
+    '/finance/ar/receipts',
+    '/finance/ar/settlement',
+    '/finance/ap/payments',
+    '/finance/ap/settlement',
+    '/finance/expenses',
+    '/finance/reports/standard-cash-flow',
+  ],
   dataScope: DATA_SCOPE.ALL,
 });
 

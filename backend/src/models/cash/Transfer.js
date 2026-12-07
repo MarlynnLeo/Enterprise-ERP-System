@@ -12,7 +12,6 @@ const { parsePagination } = require('../../utils/safePagination');
 const { requirePositiveInteger, normalizeDateInput, isActiveFlag } = require('../finance/helpers');
 const {
   getOpenPeriodIdByDate: getOpenAccountingPeriodId,
-  getAccountIdByCode: getActiveGlAccountId,
 } = require('../../services/finance/postingContext');
 const db = require('../../config/db');
 const financeModel = require('../finance');
@@ -427,8 +426,19 @@ class FundTransferModel {
       throw new BusinessError('源账户余额不足');
     }
 
-    const bankAccountCode = accountingConfig.getAccountCode('BANK_DEPOSIT');
-    const bankGlAccountId = await getActiveGlAccountId(connection, bankAccountCode, '银行存款');
+    const LeafAccountResolver = require('../../services/finance/LeafAccountResolver');
+    const sourceGlAccountId = await LeafAccountResolver.resolveBankGlAccountId(connection, {
+      bankAccount: sourceAccount,
+      bankAccountId: sourceAccount.id,
+      currencyCode: sourceCurrency,
+      accountingConfig,
+    });
+    const targetGlAccountId = await LeafAccountResolver.resolveBankGlAccountId(connection, {
+      bankAccount: targetAccount,
+      bankAccountId: targetAccount.id,
+      currencyCode: targetCurrency,
+      accountingConfig,
+    });
     const periodId = await getOpenAccountingPeriodId(connection, transactionDate);
 
     let baseAmount = amount;
@@ -472,7 +482,7 @@ class FundTransferModel {
       sourceCurrency !== 'CNY'
         ? [
             {
-              account_id: bankGlAccountId,
+              account_id: targetGlAccountId,
               debit_amount: baseAmount,
               credit_amount: 0,
               currency_code: sourceCurrency,
@@ -483,7 +493,7 @@ class FundTransferModel {
               description: `转入 ${targetAccount.bank_name} ${targetAccount.account_name}`,
             },
             {
-              account_id: bankGlAccountId,
+              account_id: sourceGlAccountId,
               debit_amount: 0,
               credit_amount: baseAmount,
               currency_code: sourceCurrency,
@@ -496,13 +506,13 @@ class FundTransferModel {
           ]
         : [
             {
-              account_id: bankGlAccountId,
+              account_id: targetGlAccountId,
               debit_amount: amount,
               credit_amount: 0,
               description: `转入 ${targetAccount.bank_name} ${targetAccount.account_name}`,
             },
             {
-              account_id: bankGlAccountId,
+              account_id: sourceGlAccountId,
               debit_amount: 0,
               credit_amount: amount,
               description: `转出 ${sourceAccount.bank_name} ${sourceAccount.account_name}`,

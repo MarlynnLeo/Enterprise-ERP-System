@@ -9,6 +9,7 @@ const { logger, db, financeModel, DOCUMENT_TYPE_MAPPING, accountingConfig, resol
 const { loadProfitLossAccountCategories } = require('../../../utils/finance/profitLossAccounts');
 const { pickLineMetadata } = require('../../finance/voucherLineMetadata');
 const { toDateString: toLocalDateStr } = require('../../../models/finance/helpers');
+const MonthEndAccrualService = require('../../finance/MonthEndAccrualService');
 
 // Close each auxiliary balance independently; account-only aggregation loses
 // departments, employees and projects and can leave their subledgers uncleared.
@@ -48,6 +49,22 @@ module.exports = {
       const priorOpenPeriod = await this.findPriorOpenPeriod(connection, periodId, period);
       const entryIntegrity = await this.getPeriodEntryIntegrity(connection, periodId, period);
       const bankReconciliation = await this.getPeriodBankReconciliationStatus(connection, period);
+      const closingAdvisories =
+        typeof this.collectClosingAdvisories === 'function'
+          ? await this.collectClosingAdvisories(connection, period)
+          : { unbilledPurchaseCount: 0, unbilledSalesCount: 0, messages: [] };
+      const subledgerReconciliation =
+        typeof this.getSubledgerReconciliation === 'function'
+          ? await this.getSubledgerReconciliation(connection, period)
+          : {
+              passed: true,
+              strictMode: false,
+              skipped: true,
+              hasDiscrepancy: false,
+              discrepancyCount: 0,
+              operationalDiscrepancyCount: 0,
+              items: [],
+            };
 
       // 正规模型：仅未冲销的「原」损益结转（排除冲销分录 itself）
       const [existingClosingEntries] = await connection.execute(
@@ -192,16 +209,46 @@ module.exports = {
         },
         {
           key: 'bank_reconciliation_closed',
-          name: '银行流水已对账',
-          passed:
-            bankReconciliation.unreconciledCount === 0 &&
-            bankReconciliation.manualReconciledCount === 0,
+          name: '银行流水对账核查',
+          passed: bankReconciliation.manualReconciledCount === 0,
+          severity:
+            bankReconciliation.manualReconciledCount > 0
+              ? 'blocker'
+              : bankReconciliation.unreconciledCount > 0
+                ? 'warning'
+                : 'normal',
+          warningCount: bankReconciliation.unreconciledCount,
           message:
-            bankReconciliation.unreconciledCount > 0
-              ? `本期还有 ${bankReconciliation.unreconciledCount} 笔已审核银行流水未完成银行对账`
-              : bankReconciliation.manualReconciledCount > 0
-                ? `本期还有 ${bankReconciliation.manualReconciledCount} 笔银行流水缺少银行对账单匹配证据`
+            bankReconciliation.manualReconciledCount > 0
+              ? `本期还有 ${bankReconciliation.manualReconciledCount} 笔银行流水缺少银行对账单匹配证据`
+              : bankReconciliation.unreconciledCount > 0
+                ? `本期有 ${bankReconciliation.unreconciledCount} 笔已审核银行流水为期末银企未达账项（不阻断关账，请核对余额调节表）`
                 : null,
+        },
+        {
+          key: 'accrual_timing_advisory',
+          name: '跨期暂估与待开票提示',
+          passed: true,
+          severity: closingAdvisories.messages.length > 0 ? 'warning' : 'normal',
+          warningCount:
+            Number(closingAdvisories.unbilledPurchaseCount || 0) +
+            Number(closingAdvisories.unbilledSalesCount || 0),
+          message:
+            closingAdvisories.messages.length > 0 ? closingAdvisories.messages.join('；') : null,
+        },
+        {
+          key: 'subledger_reconciliation',
+          name: '总账与业务子账五维核对',
+          passed: subledgerReconciliation.passed,
+          severity: !subledgerReconciliation.passed
+            ? 'blocker'
+            : subledgerReconciliation.hasDiscrepancy
+              ? 'warning'
+              : 'normal',
+          warningCount: subledgerReconciliation.discrepancyCount || 0,
+          message: subledgerReconciliation.hasDiscrepancy
+            ? `发现 ${subledgerReconciliation.discrepancyCount} 项总分余额差异（其中业务发生额差异 ${subledgerReconciliation.operationalDiscrepancyCount} 项），详见下方五维核对表`
+            : null,
         },
         {
           key: 'no_existing_closing',
@@ -237,6 +284,8 @@ module.exports = {
         postedDateMismatchCount: entryIntegrity.postedDateMismatchCount,
         postedPeriodMismatchCount: entryIntegrity.postedPeriodMismatchCount,
         bankReconciliation,
+        closingAdvisories,
+        subledgerReconciliation,
         hasExistingClosing: existingClosingEntries[0].count > 0,
         checks,
         summary: {
@@ -331,19 +380,34 @@ module.exports = {
         );
       }
 
-      if (bankReconciliation.unreconciledCount > 0) {
-        throw new Error(
-          `本期间还有 ${bankReconciliation.unreconciledCount} 笔已审核银行流水未完成银行对账，请先导入银行对账单并确认匹配`
-        );
-      }
-
       if (bankReconciliation.manualReconciledCount > 0) {
         throw new Error(
           `本期间还有 ${bankReconciliation.manualReconciledCount} 笔银行流水缺少银行对账单匹配证据，请先重新对账`
         );
       }
 
+      if (typeof MonthEndAccrualService?.ensurePriorPeriodPartyFxReversal === 'function') {
+        await MonthEndAccrualService.ensurePriorPeriodPartyFxReversal(
+          connection,
+          period,
+          closed_by
+        );
+      }
+
       await this.assertCoreClosingControls(connection, period);
+
+      if (typeof this.getSubledgerReconciliation === 'function') {
+        const subledgerRec = await this.getSubledgerReconciliation(connection, period, {
+          strictMode: periodData.strictSubledger,
+        });
+        if (!subledgerRec.passed) {
+          const failedLabels = subledgerRec.items
+            .filter((item) => !item.matched)
+            .map((item) => `${item.label}(差额 ${item.difference})`)
+            .join('、');
+          throw new Error(`总账与业务子账核对未通过：${failedLabels}`);
+        }
+      }
 
       const trialBalance = await financeModel.getTrialBalance(period_id, connection);
       if (!trialBalance.isBalanced) {

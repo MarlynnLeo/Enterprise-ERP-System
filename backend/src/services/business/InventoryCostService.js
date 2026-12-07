@@ -612,6 +612,7 @@ class InventoryCostService {
       case 'inventory_check':
       case 'check_in': {
         const candidateKeys = [
+          'PENDING_PROPERTY_LOSS',
           'INVENTORY_GAIN_LOSS',
           'MANUFACTURING_EXPENSE',
           'NON_OPERATING_INCOME',
@@ -681,6 +682,7 @@ class InventoryCostService {
       case 'inventory_check':
       case 'check_out': {
         const candidateKeys = [
+          'PENDING_PROPERTY_LOSS',
           'INVENTORY_GAIN_LOSS',
           'ADMIN_EXPENSE',
           'MANUFACTURING_EXPENSE',
@@ -736,6 +738,84 @@ class InventoryCostService {
     const nextNo = `${likePrefix}${String(maxSeq + 1).padStart(3, '0')}`;
 
     return nextNo;
+  }
+
+  /**
+   * 盘亏非正常损失进项税额转出（财税准则：借 待处理流动资产损溢 190101 / 贷 应交增值税-进项税额转出 222101007）
+   */
+  static async createAbnormalLossVatTransferEntry(
+    connection,
+    { lossCostAmount, vatRate = 0.13, periodDate, documentNo, departmentId = null, userId = null }
+  ) {
+    const costAmt = Math.round((Number(lossCostAmount) || 0) * 100) / 100;
+    const rate = Number(vatRate) || 0;
+    const transferOutTax = Math.round(costAmt * rate * 100) / 100;
+    if (!(costAmt > 0) || !(transferOutTax > 0)) {
+      return null;
+    }
+
+    await accountingConfig.loadFromDatabase(db);
+    const LeafAccountResolver = require('../finance/LeafAccountResolver');
+    const pendingLossAccountId = await LeafAccountResolver.resolveLeafAccountId(connection, {
+      accountCode: accountingConfig.getAccountCode('PENDING_PROPERTY_LOSS') || '190101',
+      currencyCode: 'CNY',
+      label: '待处理财产损溢',
+    });
+    const vatTransferOutAccountId = await LeafAccountResolver.resolveLeafAccountId(connection, {
+      accountCode: accountingConfig.getAccountCode('VAT_INPUT_TRANSFER_OUT') || '222101007',
+      currencyCode: 'CNY',
+      label: '应交增值税-进项税额转出',
+    });
+
+    const dateStr = toLocalDateString(periodDate || currentDateString());
+    const [periods] = await connection.execute(
+      `SELECT id FROM gl_periods
+        WHERE ? BETWEEN start_date AND end_date
+          AND COALESCE(is_closed, 0) = 0
+          AND COALESCE(is_locked, 0) = 0
+        ORDER BY id DESC LIMIT 1`,
+      [dateStr]
+    );
+    const periodId = periods?.[0]?.id || null;
+    const entryNumber = await this.generateEntryNumber(connection, 'IVT');
+    const { resolveActorUserId } = require('../../utils/userUtils');
+    const { DOCUMENT_TYPE_MAPPING } = require('../../constants/financeConstants');
+    const actorId = await resolveActorUserId(connection, userId);
+
+    const financeModel = require('../../models/finance');
+    return await financeModel.createEntry(
+      {
+        voucher_word: '转',
+        entry_number: entryNumber,
+        entry_date: dateStr,
+        posting_date: dateStr,
+        period_id: periodId,
+        document_type: DOCUMENT_TYPE_MAPPING.INVENTORY_CHECK || 'inventory_check',
+        document_number: documentNo || entryNumber,
+        transaction_type: 'INVENTORY_ABNORMAL_LOSS_VAT_TRANSFER',
+        description: `盘亏非正常损失进项税额转出 (${documentNo || entryNumber})`,
+        created_by: actorId,
+        posted_by: actorId,
+        status: 'posted',
+        is_posted: 1,
+      },
+      [
+        {
+          account_id: pendingLossAccountId,
+          debit_amount: transferOutTax,
+          credit_amount: 0,
+          department_id: departmentId,
+          description: '非正常损失转入待处理财产损溢（进项税转出）',
+        },
+        {
+          account_id: vatTransferOutAccountId,
+          debit_amount: 0,
+          credit_amount: transferOutTax,
+          description: '盘亏非正常损失进项税额转出',
+        },
+      ],
+      connection
+    );
   }
 }
 

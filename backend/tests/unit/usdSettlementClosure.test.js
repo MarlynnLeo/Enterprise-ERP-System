@@ -49,6 +49,7 @@ function fixture(kind, { total = '0.03', rate = '6.5', bankCurrency = 'USD', ori
       if (sql.includes('INSERT INTO bank_transactions')) { state.bank.push({ amount: values[4], transaction_type: values[3] }); return [{ insertId: 700 + state.bank.length }]; }
       if (sql.startsWith('UPDATE bank_transactions')) return [{ affectedRows: 1 }];
       if (sql.startsWith('SELECT entry_number')) return [[{ entry_number: 'GL-NEW' }]];
+      if (sql.includes('FROM gl_accounts')) return [[{ id: 660304, account_code: '660304', account_name: '汇兑损益', currency_code: 'CNY', is_active: 1, parent_id: null, active_children: 0 }]];
       throw new Error(`Unexpected SQL: ${sql}`);
     }),
   };
@@ -88,10 +89,29 @@ describe.each(['ar', 'ap'])('%s USD settlement closure', (kind) => {
     expect(setup.connection.commit).toHaveBeenCalledTimes(3);
   });
 
+  test('spot-rate USD settlement clears original AR/AP book value and posts realized FX gain/loss to 660304', async () => {
+    const setup = fixture(kind, { total: '100.00', rate: '7.00' });
+    await setup.create('100.00', { exchange_rate: '7.25' });
+    expect(setup.state.invoice).toMatchObject({ paid_amount: 100, balance_amount: 0, status: '已付款' });
+    expect(setup.state.headers[0]).toMatchObject({ exchange_rate: '7.25000000', base_amount: '725.00' });
+    expect(setup.state.items[0]).toMatchObject({ base_settlement_amount: '700.00' });
+    const lines = setup.state.journals[0];
+    expect(lines).toHaveLength(3);
+    const fxLine = lines.find((line) => line.account_id === 660304);
+    expect(fxLine).toBeDefined();
+    if (kind === 'ar') {
+      // 100 USD @ 7.00 AR = 700, received @ 7.25 Bank = 725 -> 25.00 FX gain (credit 660304)
+      expect(fxLine).toMatchObject({ debit_amount: 0, credit_amount: 25, currency_code: 'CNY' });
+    } else {
+      // 100 USD @ 7.00 AP = 700, paid @ 7.25 Bank = 725 -> 25.00 FX loss (debit 660304)
+      expect(fxLine).toMatchObject({ debit_amount: 25, credit_amount: 0, currency_code: 'CNY' });
+    }
+  });
+
   test.each([
     [{ currency_code: 'CNY' }, {}, '币种'],
-    [{ exchange_rate: 7 }, {}, '不同汇率'],
-    [{ exchange_rate: null }, {}, '明确确认'],
+    [{ exchange_rate: -7 }, {}, '大于0'],
+    [{ exchange_rate: null }, {}, '结算汇率'],
     [{ payment_method: '现金' }, {}, '美元银行'],
     [{ is_refund: true }, {}, '退款'],
     [{}, { discount_amount: '0.01' }, '折扣'],

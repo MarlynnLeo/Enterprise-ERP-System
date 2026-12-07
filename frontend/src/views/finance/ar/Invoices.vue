@@ -18,6 +18,13 @@
     <PageHeader title="应收发票" subtitle="管理销售发票、客户收款与总账记账凭证穿透">
       <template #actions>
         <el-button
+          v-permission="['finance:ar:view', 'finance:reports:view']"
+          plain
+          @click="statementDialogVisible = true"
+        >
+          客户对账单
+        </el-button>
+        <el-button
           type="primary"
           :icon="Plus"
           @click="showAddDialog"
@@ -402,10 +409,12 @@
       :order="relatedOrderDetail"
       @jump="jumpToRelatedSalesOrder"
     />
+    <PartnerStatementDialog v-model="statementDialogVisible" kind="ar" />
   </div>
 </template>
 
 <script setup>
+import PartnerStatementDialog from '../components/PartnerStatementDialog.vue'
 import TableInteractionHelp from '@/components/common/TableInteractionHelp.vue'
 import BatchActionBar from '@/components/common/BatchActionBar.vue'
 import TableSkeleton from '@/components/common/TableSkeleton.vue'
@@ -449,6 +458,7 @@ const router = useRouter();
 const route = useRoute();
 
 const voucherModalVisible = ref(false);
+const statementDialogVisible = ref(false);
 const selectedVoucherId = ref(null);
 const openVoucherDetail = (row) => {
   if (!row) return;

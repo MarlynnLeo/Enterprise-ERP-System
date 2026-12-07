@@ -49,6 +49,20 @@ const convertedCents = (amount, rate) => {
   const b = decimalParts(rate)
   return roundedCents({ coefficient: multiplyInteger(a.coefficient, b.coefficient), scale: a.scale + b.scale })
 }
+const signedCents = value => {
+  const num = Number(value || 0)
+  if (!Number.isFinite(num) || num === 0) return 0
+  const sign = num < 0 ? -1 : 1
+  const absStr = String(value).trim().replace(/^[+-]/, '')
+  return sign * Number(amountCents(absStr))
+}
+const signedConvertedCents = (amount, rate) => {
+  const num = Number(amount || 0)
+  if (!Number.isFinite(num) || num === 0) return 0
+  const sign = num < 0 ? -1 : 1
+  const absStr = String(amount).trim().replace(/^[+-]/, '')
+  return sign * Number(convertedCents(absStr, rate))
+}
 
 export const createManualItem = () => ({
   description: '', accountId: null, debitAmount: 0, creditAmount: 0,
@@ -86,17 +100,17 @@ export function prepareAccountOptions(accounts) {
 
 export function manualEntryError(form, accounts) {
   if (form.attachmentCount != null && (!Number.isSafeInteger(Number(form.attachmentCount)) || Number(form.attachmentCount) < 0)) return '附单据数必须为非负整数'
-  let debitCents = '0'
-  let creditCents = '0'
+  let debitCents = 0
+  let creditCents = 0
   let count = 0
   for (const [index, item] of form.items.entries()) {
     const debit = Number(item.debitAmount || 0)
     const credit = Number(item.creditAmount || 0)
     const prefix = `第 ${index + 1} 行：`
-    if (![debit, credit].every(value => Number.isFinite(value) && value >= 0)) return `${prefix}借贷金额必须为非负数`
+    if (![debit, credit].every(value => Number.isFinite(value))) return `${prefix}借贷金额必须为有效数字`
     if (debit === 0 && credit === 0) continue
     count++
-    if (debit > 0 && credit > 0) return `${prefix}借方与贷方只能填写一项`
+    if (debit !== 0 && credit !== 0) return `${prefix}借方与贷方只能填写一项`
     const account = accounts.find(candidate => String(candidate.id) === String(item.accountId))
     if (!account) return `${prefix}请选择有效会计科目`
     if (account.currencyCode === 'USD' && item.currencyCode !== 'USD') return `${prefix}该科目原币为 USD，请使用美元并填写外币金额及汇率`
@@ -110,15 +124,15 @@ export function manualEntryError(form, accounts) {
       const rate = optionalNumber(item.exchangeRate)
       const foreign = optionalNumber(item.foreignAmount)
       if (!(rate > 0) || !Number.isFinite(rate)) return `${prefix}请填写美元汇率（1 USD = x CNY）`
-      if (!(foreign > 0) || !Number.isFinite(foreign)) return `${prefix}请填写美元外币金额`
-      if (convertedCents(item.foreignAmount, item.exchangeRate) !== amountCents(debit || credit)) return `${prefix}人民币金额应等于美元金额 × 汇率（保留两位小数）`
+      if (!foreign || !Number.isFinite(foreign)) return `${prefix}请填写非0的美元外币金额`
+      if (signedConvertedCents(item.foreignAmount, item.exchangeRate) !== signedCents(debit || credit)) return `${prefix}人民币金额应等于美元金额 × 汇率（保留两位小数且正负一致）`
     }
     for (const [field, label] of [['quantity', '数量'], ['unitPrice', '单价']]) {
       const value = optionalNumber(item[field])
       if (value != null && (!Number.isFinite(value) || value < 0)) return `${prefix}${label}必须为非负数`
     }
-    debitCents = addInteger(debitCents, amountCents(debit))
-    creditCents = addInteger(creditCents, amountCents(credit))
+    debitCents += signedCents(debit)
+    creditCents += signedCents(credit)
   }
   if (count < 2) return '请录入至少两行有效分录'
   if (debitCents !== creditCents) return '凭证借贷不平，无法保存'
@@ -129,7 +143,7 @@ export function manualEntryPayload(form) {
   return {
     entryDate: form.entryDate, postingDate: form.entryDate, voucherWord: form.voucherWord,
     attachmentCount: optionalNumber(form.attachmentCount), documentNumber: optionalText(form.documentNumber), description: form.description,
-    items: form.items.filter(item => Number(item.debitAmount) > 0 || Number(item.creditAmount) > 0).map(item => ({
+    items: form.items.filter(item => Number(item.debitAmount) !== 0 || Number(item.creditAmount) !== 0).map(item => ({
       accountId: item.accountId, description: item.description || form.description,
       debitAmount: Number(item.debitAmount || 0), creditAmount: Number(item.creditAmount || 0),
       customerId: item.customerId || null, supplierId: item.supplierId || null,

@@ -18,6 +18,8 @@ const MANUAL_TYPES = [
   '期初凭证',
   'opening_balance',
 ];
+const PURCHASE_INVOICE_TYPES = ['purchase_invoice', '采购发票', 'ap_invoice'];
+const ELIGIBLE_DOC_TYPES = [...MANUAL_TYPES, ...PURCHASE_INVOICE_TYPES];
 const idOf = (value) => {
   const id = Number(value);
   if (!Number.isSafeInteger(id) || id <= 0) fail('请选择有效的已过账成本来源凭证明细');
@@ -52,12 +54,12 @@ class AssetCostSourceService {
               i.debit_amount - COALESCE((SELECT SUM(a.amount) FROM asset_cost_allocations a WHERE a.gl_entry_item_id = i.id), 0) AS available_amount
          FROM gl_entry_items i JOIN gl_entries e ON e.id = i.entry_id JOIN gl_accounts g ON g.id = i.account_id
         WHERE e.is_posted = 1 AND COALESCE(e.is_reversed, 0) = 0 AND e.status = 'posted'
-          AND g.account_code = ? AND g.is_active = 1 AND i.debit_amount > 0 AND COALESCE(i.credit_amount, 0) = 0
+          AND g.account_code LIKE ? AND g.is_active = 1 AND i.debit_amount > 0 AND COALESCE(i.credit_amount, 0) = 0
           AND COALESCE(i.currency_code, 'CNY') = 'CNY' AND COALESCE(i.exchange_rate, 1) = 1
           AND COALESCE(e.document_type, '') IN (?) AND COALESCE(e.transaction_type, '') IN (?)
           AND e.transaction_id IS NULL AND e.entry_number LIKE ?
         HAVING available_amount > 0 ORDER BY e.entry_date DESC, i.id DESC LIMIT 100`,
-      [code, MANUAL_TYPES, MANUAL_TYPES, `%${String(search).trim().slice(0, 80)}%`]
+      [`${code}%`, ELIGIBLE_DOC_TYPES, ELIGIBLE_DOC_TYPES, `%${String(search).trim().slice(0, 80)}%`]
     );
     return rows;
   }
@@ -87,7 +89,7 @@ class AssetCostSourceService {
       fail('成本来源必须是未冲销的已过账凭证');
     }
     if (
-      String(line.account_code) !== String(code) ||
+      !String(line.account_code || '').startsWith(String(code)) ||
       Number(line.is_active) !== 1 ||
       Number(line.credit_amount || 0) !== 0 ||
       Number(line.debit_amount) <= 0
@@ -100,11 +102,11 @@ class AssetCostSourceService {
     }
     if ((line.currency_code || 'CNY') !== 'CNY' || Number(line.exchange_rate ?? 1) !== 1)
       fail('成本来源必须使用已按本位币入账的金额');
-    const manual =
-      MANUAL_TYPES.includes(entry.document_type || '') &&
-      MANUAL_TYPES.includes(entry.transaction_type || '') &&
+    const eligibleDirect =
+      ELIGIBLE_DOC_TYPES.includes(entry.document_type || '') &&
+      ELIGIBLE_DOC_TYPES.includes(entry.transaction_type || '') &&
       !entry.transaction_id;
-    if (!manual) {
+    if (!eligibleDirect) {
       // A converted asset may only consume its own immutable capitalization.
       const [caps] =
         kind === 'asset'

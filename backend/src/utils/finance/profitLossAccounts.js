@@ -27,9 +27,14 @@ function profitLossAccountRules(accountingConfig) {
     productionCodes: [
       accountingConfig.getAccountCode('PRODUCTION_COST'),
       accountingConfig.getAccountCode('MANUFACTURING_EXPENSE'),
-      '4101',
+      accountingConfig.getAccountCode('SERVICE_COST'),
+      accountingConfig.getAccountCode('RD_EXPENDITURE'),
       '5001',
       '5101',
+      '5201',
+      '5301',
+      '4001',
+      '4101',
     ].filter(Boolean),
   };
 }

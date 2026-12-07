@@ -349,5 +349,9 @@
   "20261122000001_add_erp_performance_indexes.js": "aec726bd244ed2b9e21d6920d78d2a3ede7f02cee525ef9d4db1968d5dad009d",
   "20261124000001_create_user_ui_preferences.js": "927f273fbfd7047477e2c43631f4e13363bbf33a0a39fa5159b8c40c6421297c",
   "20261201000001_grant_planner_full_production_permissions.js": "5ef0c17f55ab9ab643084c50038381bb093230e84705ba236989e766faff9b35",
-  "20261202000001_reconcile_business_status_dictionary.js": "944c81ddecbd90349c90ff2a33c5c1523cbcb8ee8e61317a01fe381307b0cd91"
+  "20261202000001_reconcile_business_status_dictionary.js": "944c81ddecbd90349c90ff2a33c5c1523cbcb8ee8e61317a01fe381307b0cd91",
+  "20261203000001_operational_stock_include_pending.js": "4a53bc26a75dd5e180a51f6778cdab3ba1de8de9e38981ad916d832b1993d449",
+  "20261207103000_unify_cas_chart_and_leaf_accounts.js": "b244e755f53971a1f265cc5aae06dbe99f3def9c47deeae511a3786c13279357",
+  "20261207110000_add_order_currency_and_advance_expense_fields.js": "e42754949fa21233e9fc76221c2c16b29e139cf18086016a5f795f12de3ef1f6",
+  "20261207113000_add_receivable_ledger_menu.js": "df5e5657a1dffc670720c247d216b550d1c5ae1600d9bb0807797471af8a3be9"
 }

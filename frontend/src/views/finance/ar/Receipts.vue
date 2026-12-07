@@ -17,6 +17,14 @@
     <PageHeader title="收款管理" subtitle="从应收发票发起收款，手工录入仅用于例外收款">
       <template #actions>
         <el-button
+          v-permission="['finance:ar:view', 'finance:ar:receive', 'finance:ar:approve']"
+          type="primary"
+          plain
+          @click="advanceDialogVisible = true"
+        >
+          预收款管理
+        </el-button>
+        <el-button
           v-permission="'finance:ar:receive'"
           type="info"
           plain
@@ -341,7 +349,7 @@
             class="w-full"
           ></el-input-number>
         </el-form-item>
-        <SettlementCurrencyInfo :form="receiptForm" :retry-notice="settlementRetryNotice" />
+        <SettlementCurrencyInfo v-model:exchange-rate="receiptForm.exchangeRate" :form="receiptForm" :retry-notice="settlementRetryNotice" />
         <el-form-item label="收款方式" prop="paymentMethod">
           <el-select
             v-model="receiptForm.paymentMethod"
@@ -592,10 +600,16 @@
       :data="printData"
       template-type="receipt"
     />
+    <AdvanceSettlementDialog
+      v-model="advanceDialogVisible"
+      kind="ar"
+      @changed="loadReceipts"
+    />
   </div>
 </template>
 
 <script setup>
+import AdvanceSettlementDialog from '../components/AdvanceSettlementDialog.vue'
 import TableInteractionHelp from '@/components/common/TableInteractionHelp.vue'
 import BatchActionBar from '@/components/common/BatchActionBar.vue'
 import { useFinanceBatchSelection } from '@/views/finance/composables/useFinanceBatchSelection'
@@ -622,6 +636,8 @@ import { financeApi } from '@/api/finance';
 import { parsePaginatedData, parseListData } from '@/utils/responseParser';
 import { useListDetailNavigation } from '@/composables/useListDetailNavigation';
 import { usePageRequestScope } from '@/composables/usePageRequestScope';
+
+const advanceDialogVisible = ref(false);
 
 const route = useRoute();
 const router = useRouter();
