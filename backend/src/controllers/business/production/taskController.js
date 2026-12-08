@@ -465,6 +465,16 @@ exports.updateProductionTask = async (req, res) => {
     }
 
     if (trackedFieldsChanged) {
+      const downstream = await TaskRepository.checkDownstreamDocuments(connection, id);
+      if (Number(downstream.outbound_count || 0) > 0) {
+        await connection.rollback();
+        return ResponseHandler.error(
+          res,
+          '任务已生成发料出库单，不能修改计划、产品、数量或工艺版本',
+          'VALIDATION_ERROR',
+          400
+        );
+      }
       await SchedulingService._assertTaskSchedulable(connection, currentTask);
     }
 
@@ -593,7 +603,13 @@ exports.updateProductionTask = async (req, res) => {
       await syncTaskProcessQuantity(connection, id, taskQuantity);
     }
 
-    if (start_date && preStartStatuses.includes(nextStatus)) {
+    const schedulableStatuses = [
+      ...preStartStatuses,
+      TASK_STATUS.MATERIAL_ISSUING,
+      TASK_STATUS.MATERIAL_PARTIAL_ISSUED,
+      TASK_STATUS.MATERIAL_ISSUED,
+    ];
+    if (start_date && schedulableStatuses.includes(nextStatus)) {
       const startTime = await SchedulingService.resolveStartTime(startTimeInput, connection);
       await SchedulingService.rescheduleTask(id, startTime, taskQuantity, connection);
     }

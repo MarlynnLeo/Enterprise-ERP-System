@@ -300,12 +300,10 @@
   const canShowIssue = computed(() => {
     const s = task.value?.status
     const issued = Number(task.value?.hasOutboundDocument) === 1
-    const start = task.value?.startDate || task.value?.plannedStartTime || task.value?.planStartTime
     return (
       canIssueMaterials.value &&
       ['pending', 'allocated', 'preparing'].includes(s) &&
-      !issued &&
-      Boolean(start)
+      !issued
     )
   })
 

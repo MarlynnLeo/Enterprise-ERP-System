@@ -96,7 +96,49 @@ describe('SchedulingService calendar handling', () => {
       outbound_count: 1,
       report_count: 0,
       inspection_count: 2,
-    })).toEqual(['状态为 in_progress', '已有发料单', '已有检验单']);
+    })).toEqual(['状态为 in_progress', '已有检验单']);
+    expect(SchedulingService._getScheduleBlockers({
+      status: 'material_issued',
+      outbound_count: 1,
+      report_count: 0,
+      inspection_count: 0,
+    })).toEqual([]);
+  });
+
+  test('allows scheduling after material issue until work starts, reports, or inspections exist', async () => {
+    const cleanConn = {
+      query: jest.fn()
+        .mockResolvedValueOnce([[]])
+        .mockResolvedValueOnce([[]]),
+    };
+    await expect(
+      SchedulingService._assertTaskSchedulable(cleanConn, {
+        id: 135,
+        code: 'PT261207001',
+        status: 'material_issued',
+      })
+    ).resolves.toBeUndefined();
+
+    await expect(
+      SchedulingService._assertTaskSchedulable(cleanConn, {
+        id: 135,
+        code: 'PT261207001',
+        status: 'in_progress',
+      })
+    ).rejects.toThrow('只能对未开工、未报工、未检验的任务排程');
+
+    const reportedConn = {
+      query: jest.fn()
+        .mockResolvedValueOnce([[{ id: 1 }]])
+        .mockResolvedValueOnce([[]]),
+    };
+    await expect(
+      SchedulingService._assertTaskSchedulable(reportedConn, {
+        id: 135,
+        code: 'PT261207001',
+        status: 'material_issued',
+      })
+    ).rejects.toThrow('已有关联报工或检验单据，不能重新排程');
   });
 
   test('a long task consumes all 500 working days without truncating its duration', () => {

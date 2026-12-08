@@ -551,27 +551,12 @@ module.exports = {
   async _assertTaskSchedulable(connection, task) {
     if (!SCHEDULABLE_STATUSES.has(task.status)) {
       const error = new Error(
-        `任务 ${task.code} 当前状态为 ${task.status}，只能对未发料、未报工、未检验的任务排程`
+        `任务 ${task.code} 当前状态为 ${task.status}，只能对未开工、未报工、未检验的任务排程`
       );
       error.statusCode = 400;
       throw error;
     }
 
-    const [outbounds] = await connection.query(
-      `SELECT o.id FROM inventory_outbound o
-            WHERE o.status NOT IN ('cancelled', 'reversed')
-              AND o.deleted_at IS NULL
-              AND (
-                o.production_task_id = ?
-                OR (o.reference_type = 'production_task' AND o.reference_id = ?)
-                OR (
-                  o.reference_type = 'batch_production_tasks'
-                  AND o.source_task_ids IS NOT NULL
-                  AND JSON_CONTAINS(o.source_task_ids, CAST(? AS JSON))
-                )
-              ) FOR UPDATE`,
-      [task.id, task.id, String(task.id)]
-    );
     const [reports] = await connection.query(
       'SELECT id FROM production_reports WHERE task_id = ? FOR UPDATE',
       [task.id]
@@ -583,29 +568,25 @@ module.exports = {
       [task.id]
     );
     const usage = {
-      outbound_count: outbounds.length,
       report_count: reports.length,
       inspection_count: inspections.length,
     };
     if (
-      Number(usage.outbound_count || 0) > 0 ||
       Number(usage.report_count || 0) > 0 ||
       Number(usage.inspection_count || 0) > 0
     ) {
-      logger.warn('[排程] 任务存在执行单据，阻止重新排程', {
+      logger.warn('[排程] 任务存在报工或检验单据，阻止重新排程', {
         taskId: task.id,
         taskCode: task.code,
-        outboundCount: Number(usage.outbound_count || 0),
         reportCount: Number(usage.report_count || 0),
         inspectionCount: Number(usage.inspection_count || 0),
       });
       const error = new Error(
-        `任务 ${task.code} 已有关联发料、报工或检验单据，不能重新排程；请先走撤销/关闭流程`
+        `任务 ${task.code} 已有关联报工或检验单据，不能重新排程；请先走撤销/关闭流程`
       );
       error.statusCode = 400;
       error.details = {
         taskId: task.id,
-        outboundCount: Number(usage.outbound_count || 0),
         reportCount: Number(usage.report_count || 0),
         inspectionCount: Number(usage.inspection_count || 0),
       };

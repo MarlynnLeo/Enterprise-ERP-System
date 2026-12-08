@@ -113,19 +113,6 @@ module.exports = {
           DATE_FORMAT(MIN(p.planned_start_time), '%Y-%m-%d %H:%i:%s') AS planned_start,
           DATE_FORMAT(MAX(p.planned_end_time), '%Y-%m-%d %H:%i:%s') AS planned_end,
           COUNT(p.id) AS process_count,
-          (SELECT COUNT(*)
-             FROM inventory_outbound o
-            WHERE o.status NOT IN ('cancelled', 'reversed')
-              AND o.deleted_at IS NULL
-              AND (
-                o.production_task_id = t.id
-                OR (o.reference_type = 'production_task' AND o.reference_id = t.id)
-                OR (
-                  o.reference_type = 'batch_production_tasks'
-                  AND o.source_task_ids IS NOT NULL
-                  AND JSON_CONTAINS(o.source_task_ids, CAST(t.id AS JSON))
-                )
-              )) AS outbound_count,
           (SELECT COUNT(*) FROM production_reports pr WHERE pr.task_id = t.id) AS report_count,
           (SELECT COUNT(*)
              FROM quality_inspections qi
@@ -479,7 +466,6 @@ module.exports = {
     if (!SCHEDULABLE_STATUSES.has(row.status)) {
       blockers.push(`状态为 ${row.status}`);
     }
-    if (Number(row.outbound_count || 0) > 0) blockers.push('已有发料单');
     if (Number(row.report_count || 0) > 0) blockers.push('已有报工记录');
     if (Number(row.inspection_count || 0) > 0) blockers.push('已有检验单');
     return blockers;

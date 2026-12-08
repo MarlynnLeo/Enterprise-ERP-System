@@ -183,14 +183,24 @@
               >
                 编辑
               </el-button>
-              <!-- 发料按钮：必须已排程（有开始日期）且未生成出库单 -->
+              <!-- 发料按钮：未发料前均可生成出库单，不强制先排程 -->
               <el-button v-permission="'production:tasks:update'"
-                v-if="(scope.row.status === 'pending' || scope.row.status === 'allocated' || scope.row.status === 'preparing') && Number(scope.row.hasOutboundDocument) !== 1 && scope.row.startDate && canIssueMaterials"
+                v-if="(scope.row.status === 'pending' || scope.row.status === 'allocated' || scope.row.status === 'preparing') && Number(scope.row.hasOutboundDocument) !== 1 && canIssueMaterials"
                 size="small"
                 type="warning"
                 @click="showMaterialIssueDialog(scope.row)"
               >
                 发料
+              </el-button>
+              <!-- 排程按钮：未开工前（含待发料、发料中、已发料）均可单条排程或调整排程 -->
+              <el-button v-permission="'production:tasks:update'"
+                v-if="isBatchScheduleSelectable(scope.row)"
+                size="small"
+                type="success"
+                plain
+                @click="openSingleScheduleDialog(scope.row)"
+              >
+                {{ scope.row.startDate ? '调整排程' : '排程' }}
               </el-button>
               <el-button
                 v-if="canRequestMaterial(scope.row)"
@@ -517,10 +527,10 @@
       </template>
     </AppDialog>
 
-    <!-- 一键排程对话框 -->
+    <!-- 排程对话框（支持单条排程与一键批量排程） -->
     <AppDialog
       v-model="batchScheduleVisible"
-      title="一键排程"
+      :title="batchTaskList.length === 1 ? '安排排程' : '一键排程'"
       mode="form"
       width="800px"
     >
@@ -1583,9 +1593,16 @@ const applySuggestedStart = (suggestedTime) => {
 
 // ===== 批量排程方法 =====
 
-const batchSchedulableStatuses = new Set(['pending', 'allocated', 'preparing'])
+const batchSchedulableStatuses = new Set([
+  'pending',
+  'allocated',
+  'preparing',
+  'material_issuing',
+  'material_partial_issued',
+  'material_issued',
+])
 const isBatchScheduleSelectable = (row) => {
-  return batchSchedulableStatuses.has(row.status) && Number(row.hasOutboundDocument) !== 1
+  return Boolean(row) && batchSchedulableStatuses.has(row.status)
 }
 
 /** 表格多选变化 */
@@ -1593,12 +1610,28 @@ const handleSelectionChange = (rows) => {
   selectedTasks.value = rows.filter(isBatchScheduleSelectable)
 }
 
+/** 打开单条任务排程对话框（复用排程弹窗与接口） */
+const openSingleScheduleDialog = (row) => {
+  if (!isBatchScheduleSelectable(row)) {
+    ElMessage.warning('只能对未开工、未报工、未检验的任务排程')
+    return
+  }
+  detailVisible.value = false
+  batchTaskList.value = [{ ...row }]
+  batchStartTime.value = row.startDate
+    ? `${String(row.startDate).slice(0, 10)} 08:00`
+    : `${dayjs().format('YYYY-MM-DD')} 08:00`
+  batchResult.value = []
+  activeBatchGroup.value = row.manager || '未分配'
+  batchScheduleVisible.value = true
+}
+
 /** 打开一键排程对话框 */
 const openBatchScheduleDialog = () => {
   // 复制选中的任务到排序列表
   const schedulableTasks = selectedTasks.value.filter(isBatchScheduleSelectable)
   if (schedulableTasks.length === 0) {
-    ElMessage.warning('请选择未发料、未报工、未检验的任务排程')
+    ElMessage.warning('请选择未开工、未报工、未检验的任务排程')
     return
   }
 
@@ -1815,6 +1848,7 @@ const updateTaskStats = (statistics) => {
 // 显示发料对话框
 const showMaterialIssueDialog = (row) => {
   if (materialIssueLoading.value) return
+  detailVisible.value = false
   currentTaskForIssue.value = { ...row }
   materialIssueForm.value = {
     taskId: row.id,

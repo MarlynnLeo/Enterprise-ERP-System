@@ -455,7 +455,7 @@ async function handleCalendarImpact(impact) {
   }
 
   const blockedText = summary.blocked > 0
-    ? `，${summary.blocked} 个任务已有发料、报工、检验或状态锁定，需要人工处理`
+    ? `，${summary.blocked} 个任务已有报工、检验或状态锁定，需要人工处理`
     : ''
   const sampleText = reschedulableTasks
     .slice(0, 3)

@@ -9,7 +9,14 @@ const DEFAULT_CALENDAR_IMPACT_DAYS = 180;
 const DEFAULT_WORK_START = '08:00:00';
 const DEFAULT_WORK_END = '17:30:00';
 const SQL_DATE_TIME_PATTERN = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?)?$/;
-const SCHEDULABLE_STATUSES = new Set(['pending', 'allocated', 'preparing']);
+const SCHEDULABLE_STATUSES = new Set([
+  'pending',
+  'allocated',
+  'preparing',
+  'material_issuing',
+  'material_partial_issued',
+  'material_issued',
+]);
 
 module.exports = {
   pool,
