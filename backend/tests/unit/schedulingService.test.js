@@ -195,4 +195,58 @@ describe('SchedulingService calendar handling', () => {
       .toEqual(stored.schedule.map(({ plannedStartTime, plannedEndTime }) => [plannedStartTime, plannedEndTime]));
     expect(preview.processSchedule[0].plannedStartTime).toBe('2026-06-09 10:00:00');
   });
+
+  test('syncs active product process route when scheduling an unbound 0-hour placeholder task', async () => {
+    const ProductProcessTaskService = require('../../src/services/business/ProductProcessTaskService');
+    const resolveSpy = jest.spyOn(ProductProcessTaskService, 'resolveDefinition').mockResolvedValue({
+      id: 656,
+      version: 'V1.0',
+      details: [{ id: 735, name: '生产加工', order_num: 1, standard_hours: 0.039083 }],
+    });
+    const insertSpy = jest.spyOn(ProductProcessTaskService, 'insertProcesses').mockResolvedValue([201]);
+
+    const connection = {
+      query: jest.fn()
+        .mockResolvedValueOnce([[{ process_template_id: null }]])
+        .mockResolvedValueOnce([[{ id: 132, template_detail_id: null, status: 'pending', actual_start_time: null, standard_hours: '0.000000' }]])
+        .mockResolvedValueOnce([{}])
+        .mockResolvedValueOnce([{}])
+        .mockResolvedValueOnce([[{ id: 201, standard_hours: '0.039083', sequence: 1 }]]),
+    };
+
+    const refreshed = await SchedulingService._syncMissingProcessStandardHours(
+      connection,
+      { id: 136, code: 'PT261210001', product_id: 8067 },
+      [{ id: 132, standard_hours: '0.000000', sequence: 1 }],
+      100
+    );
+
+    expect(resolveSpy).toHaveBeenCalledWith(connection, 8067, null);
+    expect(insertSpy).toHaveBeenCalledWith(connection, 136, 100, [
+      { id: 735, name: '生产加工', order_num: 1, standard_hours: 0.039083 },
+    ]);
+    expect(refreshed).toEqual([{ id: 201, standard_hours: '0.039083', sequence: 1 }]);
+
+    resolveSpy.mockRestore();
+    insertSpy.mockRestore();
+  });
+
+  test('provides actionable error message with task and product info when standard hours are missing', () => {
+    expect(() =>
+      SchedulingService._buildProcessSchedule(
+        [{ id: 132, standard_hours: 0, sequence: 1 }],
+        new Date(2026, 11, 10, 8, 0, 0),
+        100,
+        calendar,
+        new Map(),
+        { taskCode: 'PT261210001', productCode: '105224289', productName: '脚踏开关' }
+      )
+    ).toThrow(
+      expect.objectContaining({
+        errorCode: 'INVALID_SCHEDULE_STANDARD_HOURS',
+        httpStatus: 400,
+        message: expect.stringContaining('产品 105224289 脚踏开关'),
+      })
+    );
+  });
 });

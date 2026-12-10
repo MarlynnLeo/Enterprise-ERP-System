@@ -235,9 +235,11 @@ module.exports = {
     }
 
     const [taskRows] = await connection.query(
-      `SELECT id, code, product_id, quantity, manager, status, plan_id
-         FROM production_tasks
-         WHERE id = ? AND deleted_at IS NULL
+      `SELECT t.id, t.code, t.product_id, t.quantity, t.manager, t.status, t.plan_id,
+              m.code as product_code, m.name as product_name
+         FROM production_tasks t
+         LEFT JOIN materials m ON t.product_id = m.id
+         WHERE t.id = ? AND t.deleted_at IS NULL
          FOR UPDATE`,
       [taskId]
     );
@@ -251,22 +253,24 @@ module.exports = {
     await this._lockScheduleGroup(connection, task.manager);
     await this._assertTaskSchedulable(connection, task);
 
-    const [processes] = await connection.query(
+    let [processes] = await connection.query(
       `SELECT id, standard_hours, sequence FROM production_processes
          WHERE task_id = ? ORDER BY sequence, id FOR UPDATE`,
       [taskId]
     );
+    const taskQuantity = Number(quantity ?? task.quantity) || 0;
+    processes = await this._syncMissingProcessStandardHours(connection, task, processes, taskQuantity);
     if (processes.length === 0) return null;
 
     const calendar = await this.getDefaultCalendar(connection);
     const overridesMap = await this.getOverridesMap(startTime, undefined, connection);
-    const taskQuantity = Number(quantity ?? task.quantity) || 0;
     const { schedule, estimatedEnd } = this._buildProcessSchedule(
       processes,
       startDate,
       taskQuantity,
       calendar,
-      overridesMap
+      overridesMap,
+      { taskCode: task.code, productCode: task.product_code, productName: task.product_name }
     );
 
     if (options.checkConflicts !== false && task.manager && estimatedEnd) {
@@ -447,7 +451,7 @@ module.exports = {
     for (const taskId of taskIds) {
       const [taskRows] = await connection.query(
         `SELECT t.id, t.code, t.product_id, t.quantity, t.manager, t.status, t.plan_id,
-                  m.name as product_name,
+                  m.code as product_code, m.name as product_name,
                   pp.delivery_date
            FROM production_tasks t
            LEFT JOIN materials m ON t.product_id = m.id
@@ -471,17 +475,22 @@ module.exports = {
       }
       await this._assertTaskSchedulable(connection, task);
       const quantity = parseFloat(task.quantity) || 0;
-      const [processes] = await connection.query(
+      let [processes] = await connection.query(
         `SELECT id, standard_hours, sequence FROM production_processes
            WHERE task_id = ? ORDER BY sequence, id FOR UPDATE`,
         [taskId]
       );
+      processes = await this._syncMissingProcessStandardHours(connection, task, processes, quantity);
       const taskStart = new Date(cursor);
       const {
         schedule,
         estimatedEnd: endStr,
         totalMinutes,
-      } = this._buildProcessSchedule(processes, taskStart, quantity, calendar, overridesMap);
+      } = this._buildProcessSchedule(processes, taskStart, quantity, calendar, overridesMap, {
+        taskCode: task.code,
+        productCode: task.product_code,
+        productName: task.product_name,
+      });
       const taskEnd = this._parseScheduleDateTime(endStr);
       const startStr = schedule[0].plannedStartTime;
       const manager = task.manager || groupName;
@@ -641,7 +650,72 @@ module.exports = {
     }
   },
 
-  _buildProcessSchedule(processes, startDate, quantity, calendar, overridesMap) {
+  async _syncMissingProcessStandardHours(connection, task, processes, quantity) {
+    const hasValidHours =
+      Array.isArray(processes) &&
+      processes.some((proc) => Number.isFinite(Number(proc.standard_hours)) && Number(proc.standard_hours) > 0);
+    if (hasValidHours || !task?.product_id) return processes;
+    if (
+      typeof ProductProcessTaskService?.resolveDefinition !== 'function' ||
+      typeof ProductProcessTaskService?.insertProcesses !== 'function'
+    ) {
+      return processes;
+    }
+
+    const [taskMetaRows] = await connection.query(
+      'SELECT process_template_id FROM production_tasks WHERE id = ? AND deleted_at IS NULL FOR UPDATE',
+      [task.id]
+    );
+    if (!taskMetaRows.length || taskMetaRows[0].process_template_id) return processes;
+
+    const [detailRows] = await connection.query(
+      `SELECT id, template_detail_id, status, actual_start_time, standard_hours
+         FROM production_processes
+         WHERE task_id = ? ORDER BY sequence, id FOR UPDATE`,
+      [task.id]
+    );
+    const isPlaceholderOnly = detailRows.every(
+      (row) =>
+        !row.template_detail_id &&
+        (!row.status || row.status === 'pending') &&
+        !row.actual_start_time &&
+        !(Number(row.standard_hours) > 0)
+    );
+    if (!isPlaceholderOnly) return processes;
+
+    const route = await ProductProcessTaskService.resolveDefinition(connection, task.product_id, null);
+    const routeHasValidHours =
+      Array.isArray(route?.details) &&
+      route.details.some(
+        (step) => Number.isFinite(Number(step.standard_hours)) && Number(step.standard_hours) > 0
+      );
+    if (!routeHasValidHours) return processes;
+
+    await connection.query('DELETE FROM production_processes WHERE task_id = ?', [task.id]);
+    await ProductProcessTaskService.insertProcesses(connection, task.id, quantity, route.details);
+    await connection.query(
+      `UPDATE production_tasks
+          SET process_template_id = ?, process_template_version = ?, process_snapshot_at = NOW()
+        WHERE id = ? AND deleted_at IS NULL`,
+      [route.id, route.version || null, task.id]
+    );
+    logger.info('[排程] 自动补同步未开工0工时任务工艺路线', {
+      taskId: task.id,
+      taskCode: task.code,
+      productId: task.product_id,
+      templateId: route.id,
+      version: route.version || null,
+    });
+
+    const [refreshed] = await connection.query(
+      `SELECT id, standard_hours, sequence FROM production_processes
+         WHERE task_id = ? ORDER BY sequence, id FOR UPDATE`,
+      [task.id]
+    );
+    return refreshed;
+  },
+
+  _buildProcessSchedule(processes, startDate, quantity, calendar, overridesMap, context = {}) {
     if (!Number.isFinite(Number(quantity)) || Number(quantity) <= 0) {
       throw new BusinessError('生产数量必须大于0', null, 'INVALID_SCHEDULE_QUANTITY', 400);
     }
@@ -651,8 +725,14 @@ module.exports = {
     });
     const totalMinutes = processMinutes.reduce((sum, minutes) => sum + minutes, 0);
     if (!Number.isFinite(totalMinutes) || totalMinutes <= 0) {
+      const productLabel = [context.productCode, context.productName].filter(Boolean).join(' ');
+      const message = context.taskCode
+        ? productLabel
+          ? `任务 ${context.taskCode}（产品 ${productLabel}）缺少有效工序标准工时，请先在【基础数据 → 产品工艺路线】维护后再排程`
+          : `任务 ${context.taskCode} 缺少有效工序标准工时，请先在【基础数据 → 产品工艺路线】维护后再排程`
+        : '缺少有效工序标准工时，无法自动排程';
       throw new BusinessError(
-        '缺少有效工序标准工时，无法自动排程',
+        message,
         null,
         'INVALID_SCHEDULE_STANDARD_HOURS',
         400
