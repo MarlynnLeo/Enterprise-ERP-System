@@ -549,6 +549,7 @@
             value-format="YYYY-MM-DD HH:mm"
             :default-time="new Date(2026, 0, 1, 8, 0, 0)"
             class="w-220"
+            @change="batchResult = []"
           />
         </el-form-item>
       </el-form>
@@ -633,10 +634,21 @@
       </div>
 
       <template #footer>
-        <el-button @click="batchScheduleVisible = false">取消</el-button>
-        <el-button type="success" v-permission="'production:tasks:update'" :loading="batchScheduleLoading" @click="executeBatchSchedule">
-          确认排程
-        </el-button>
+        <template v-if="batchResult.length > 0">
+          <el-button type="primary" @click="batchScheduleVisible = false">完成</el-button>
+        </template>
+        <template v-else>
+          <el-button :disabled="batchScheduleLoading" @click="batchScheduleVisible = false">取消</el-button>
+          <el-button
+            type="success"
+            v-permission="'production:tasks:update'"
+            :loading="batchScheduleLoading"
+            :disabled="batchScheduleLoading"
+            @click="executeBatchSchedule"
+          >
+            确认排程
+          </el-button>
+        </template>
       </template>
         </AppDialog>
 
@@ -1668,6 +1680,7 @@ const moveGroupTask = (groupIdx, taskIdx, direction) => {
 
 /** 执行批量排程（按生产组并行排程） */
 const executeBatchSchedule = async () => {
+  if (batchScheduleLoading.value || batchResult.value.length > 0) return
   if (!authStore.hasPermission('production:tasks:update')) {
     ElMessage.error('无权执行批量排程')
     return
