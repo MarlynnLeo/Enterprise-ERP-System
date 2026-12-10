@@ -1929,6 +1929,7 @@ const handleMaterialIssue = async () => {
     }
     const outboundData = {
       outboundDate: issueDate,
+      outboundType: 'bom_issue',
       operator: currentUser,
       remark: `生产任务 ${task.code} 发料`,
       status: 'draft',

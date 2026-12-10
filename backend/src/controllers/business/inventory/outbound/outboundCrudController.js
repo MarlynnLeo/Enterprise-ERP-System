@@ -1114,8 +1114,10 @@ const _createOutbound = async (outboundData, { connection: externalConnection } 
       }
     }
 
-    // 插入出库单主表（含出库类型标记；HTTP 入参只认 camel）
-    const outboundType = outboundData.outboundType || 'manual';
+    // 插入出库单主表（含出库类型标记；关联生产任务发料默认记为 bom_issue）
+    const outboundType =
+      outboundData.outboundType ||
+      (productionTaskId || referenceType === 'production_task' ? 'bom_issue' : 'manual');
     const createdBy =
       outboundData.createdBy ?? outboundData.created_by ?? outboundData.userId ?? null;
     const [result] = await connection.execute(

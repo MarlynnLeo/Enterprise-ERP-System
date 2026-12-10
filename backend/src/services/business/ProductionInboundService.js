@@ -98,10 +98,12 @@ class ProductionInboundService {
     const [taskInfo] = referenceId
       ? await connection.query(
           `SELECT pt.id, pt.code, pt.product_id, pt.quantity,
-                  m.code AS product_code, m.name AS product_name,
-                  m.location_id AS material_location_id, m.unit_id AS material_unit_id
+                  m.code AS product_code, m.name AS product_name, m.specs AS product_specs,
+                  m.location_id AS material_location_id, m.unit_id AS material_unit_id,
+                  u.name AS unit_name
              FROM production_tasks pt
              LEFT JOIN materials m ON pt.product_id = m.id
+             LEFT JOIN units u ON m.unit_id = u.id
             WHERE pt.id = ? AND pt.deleted_at IS NULL`,
           [referenceId]
         )
@@ -171,8 +173,9 @@ class ProductionInboundService {
     const inboundId = inboundResult.insertId;
     await connection.execute(
       `INSERT INTO inventory_inbound_items (
-         inbound_id, material_id, quantity, unit_id, location_id, batch_number, remark
-       ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+         inbound_id, material_id, quantity, unit_id, location_id, batch_number, remark,
+         material_code, material_name, specification, unit
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         inboundId,
         task.product_id,
@@ -181,6 +184,10 @@ class ProductionInboundService {
         locationId,
         batchNo,
         `生产任务 ${task.code}`,
+        task.product_code || null,
+        task.product_name || null,
+        task.product_specs || null,
+        task.unit_name || null,
       ]
     );
 
