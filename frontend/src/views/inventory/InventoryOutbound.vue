@@ -115,13 +115,17 @@
         <el-table-column prop="outboundNo" label="出库单号" min-width="145" show-overflow-tooltip></el-table-column>
         <el-table-column prop="materialCode" label="物料编码" min-width="110" show-overflow-tooltip>
           <template #default="scope">
-            {{ scope.row.materialCode || '-' }}
+            {{ getDisplayMaterialCode(scope.row) }}
           </template>
         </el-table-column>
-        <el-table-column prop="materialName" label="物料名称" min-width="140" show-overflow-tooltip />
+        <el-table-column prop="materialName" label="物料名称" min-width="140" show-overflow-tooltip>
+          <template #default="scope">
+            {{ getDisplayMaterialName(scope.row) }}
+          </template>
+        </el-table-column>
         <el-table-column prop="materialSpecs" label="型号规格" min-width="150" show-overflow-tooltip>
           <template #default="scope">
-            {{ scope.row.materialSpecs || '-' }}
+            {{ getDisplayMaterialSpecs(scope.row) }}
           </template>
         </el-table-column>
         <el-table-column prop="outboundDate" label="出库日期" min-width="110" show-overflow-tooltip>
@@ -924,6 +928,24 @@ export default {
 
     const getOutboundTypeTag = (rowOrType) =>
       getInventoryTransactionTypeColor(resolveOutboundTransactionType(rowOrType)) || 'info'
+
+    // 成品BOM发料出库（排除补料/换料）在列表「物料编码/名称/规格」列优先展示成品信息，避免展示首个零部件
+    const isBomProductOutbound = (row) => {
+      if (!row || !row.productCode) return false
+      const type = resolveOutboundTransactionType(row)
+      return !['supplement', 'exchange'].includes(type)
+    }
+
+    const getDisplayMaterialCode = (row) =>
+      isBomProductOutbound(row) ? (row.productCode || row.materialCode || '-') : (row.materialCode || '-')
+
+    const getDisplayMaterialName = (row) =>
+      isBomProductOutbound(row)
+        ? (row.productName || row.productionTaskProductName || row.materialName || '-')
+        : (row.materialName || '-')
+
+    const getDisplayMaterialSpecs = (row) =>
+      isBomProductOutbound(row) ? (row.productSpecs || row.materialSpecs || '-') : (row.materialSpecs || '-')
 
     // 列表单列单状态展示：同一行只显示 1 个状态标签
     const getSingleStatusDisplay = (row) =>
@@ -2462,6 +2484,9 @@ export default {
       getSingleStatusDisplay,
       getOutboundTypeText,
       getOutboundTypeTag,
+      getDisplayMaterialCode,
+      getDisplayMaterialName,
+      getDisplayMaterialSpecs,
       tableHeight,
       handleProductionPlanChange,
       outboundStats,

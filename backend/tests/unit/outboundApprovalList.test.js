@@ -345,13 +345,16 @@ describe('outbound approval list, detail and export', () => {
       expect(sql).toContain('o.outbound_no LIKE ?');
       expect(sql).toContain('oi_search.outbound_id = o.id');
       expect(sql).toContain('m_search.name LIKE ? OR m_search.code LIKE ? OR m_search.specs LIKE ?');
+      expect(sql).toContain('p.name LIKE ? OR p.code LIKE ? OR p.specs LIKE ?');
       expect(sql).toContain('oi_location.outbound_id = o.id AND m_location.location_id = ?');
       expect(sql).toContain('AND (o.status) = ?');
       expect(sql).toContain('AND p.production_group_id = ?');
       expect(sql).toContain('AND o.created_by = ?');
       expect(sql).not.toContain(query.materialName);
       expect(params).toEqual([
-        '%OUT-9%', "%螺丝' OR 1=1%", "%螺丝' OR 1=1%", "%螺丝' OR 1=1%",
+        '%OUT-9%',
+        "%螺丝' OR 1=1%", "%螺丝' OR 1=1%", "%螺丝' OR 1=1%",
+        "%螺丝' OR 1=1%", "%螺丝' OR 1=1%", "%螺丝' OR 1=1%",
         '4', 'production', 'completed', '8', '2026-09-01', '2026-09-29', 7,
       ]);
     }

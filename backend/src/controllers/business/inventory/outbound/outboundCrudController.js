@@ -139,13 +139,17 @@ const buildOutboundFilters = (query) => {
   // EXISTS filters the document without dropping its other material rows from
   // the aggregates, so counts and quantities continue to describe the whole document.
   if (materialName) {
-    whereClause += ` AND EXISTS (
-      SELECT 1 FROM inventory_outbound_items oi_search
-      LEFT JOIN materials m_search ON oi_search.material_id = m_search.id
-      WHERE oi_search.outbound_id = o.id
-        AND (m_search.name LIKE ? OR m_search.code LIKE ? OR m_search.specs LIKE ?)
+    const pattern = `%${materialName}%`;
+    whereClause += ` AND (
+      EXISTS (
+        SELECT 1 FROM inventory_outbound_items oi_search
+        LEFT JOIN materials m_search ON oi_search.material_id = m_search.id
+        WHERE oi_search.outbound_id = o.id
+          AND (m_search.name LIKE ? OR m_search.code LIKE ? OR m_search.specs LIKE ?)
+      )
+      OR (p.name LIKE ? OR p.code LIKE ? OR p.specs LIKE ?)
     )`;
-    params.push(`%${materialName}%`, `%${materialName}%`, `%${materialName}%`);
+    params.push(pattern, pattern, pattern, pattern, pattern, pattern);
   }
   if (locationId) {
     whereClause += ` AND EXISTS (
@@ -188,7 +192,7 @@ const buildOutboundFilters = (query) => {
   return {
     whereClause,
     params,
-    requiresProductionJoin: Boolean(production_group_id),
+    requiresProductionJoin: Boolean(production_group_id || materialName),
     requiresFinanceJoin: hasFinanceStatusFilter,
   };
 };
@@ -241,6 +245,7 @@ const getOutboundList = async (req, res) => {
         GROUP_CONCAT(DISTINCT l.name) as location_names,
         GROUP_CONCAT(DISTINCT CASE WHEN pg.name IS NOT NULL THEN pg.name END) as production_group_names,
         p.code as product_code,
+        p.name as product_name,
         p.specs as product_specs,
         pt.quantity as product_quantity,
         o.status,
@@ -281,7 +286,7 @@ const getOutboundList = async (req, res) => {
       LEFT JOIN production_tasks pt ON pt.id = COALESCE(o.production_task_id, CASE WHEN o.reference_type = 'production_task' THEN o.reference_id ELSE NULL END)
       LEFT JOIN materials p ON pt.product_id = p.id
       LEFT JOIN departments pg ON p.production_group_id = pg.id AND pg.status = 1
-      GROUP BY o.id, o.outbound_no, o.outbound_date, o.status, outbound_posting.finance_status, o.operator, o.remark, o.created_at, o.updated_at, o.reference_id, o.reference_type, o.outbound_type, o.production_task_id, o.sales_order_id, p.code, p.specs, pt.quantity, pg.name
+      GROUP BY o.id, o.outbound_no, o.outbound_date, o.status, outbound_posting.finance_status, o.operator, o.remark, o.created_at, o.updated_at, o.reference_id, o.reference_type, o.outbound_type, o.production_task_id, o.sales_order_id, p.code, p.name, p.specs, pt.quantity, pg.name
       ORDER BY o.created_at DESC, o.id DESC
     `;
 
@@ -354,6 +359,7 @@ const getOutboundList = async (req, res) => {
         item.first_item_quantity != null ? Number(item.first_item_quantity) : null;
       api.productionGroupNames = item.production_group_names ?? null;
       api.productCode = item.product_code ?? null;
+      api.productName = item.product_name ?? null;
       api.productSpecs = item.product_specs ?? null;
       api.productQuantity = item.product_quantity != null ? Number(item.product_quantity) : null;
       api.itemsCount = Number(item.items_count) || 0;
@@ -513,13 +519,15 @@ const getOutboundDetail = async (req, res) => {
         ) as operator_name,
         pt.code as production_task_code,
         pt.quantity as production_task_quantity,
+        m.code as product_code,
         m.name as production_task_product_name,
+        m.specs as product_specs,
         DATE_FORMAT(o.outbound_date, '%Y-%m-%d') as outbound_date,
         DATE_FORMAT(o.created_at, '%Y-%m-%d %H:%i:%s') as created_at,
         DATE_FORMAT(o.updated_at, '%Y-%m-%d %H:%i:%s') as updated_at
       FROM inventory_outbound o
       ${OUTBOUND_FINANCE_STATUS_JOIN}
-      LEFT JOIN production_tasks pt ON (o.reference_type = 'production_task' AND o.reference_id = pt.id)
+      LEFT JOIN production_tasks pt ON pt.id = COALESCE(o.production_task_id, CASE WHEN o.reference_type = 'production_task' THEN o.reference_id ELSE NULL END)
       LEFT JOIN materials m ON pt.product_id = m.id
       WHERE o.id = ?
     `,

@@ -84,10 +84,17 @@
                 </span>
               </div>
 
-              <!-- 第二行: 出库类型 -->
+              <!-- 第二行: 出库类型（成品BOM发料优先显示成品编码、名称与规格） -->
               <div class="item-subtitle">
                 {{ getOutboundTypeText(outbound.outboundType) }}
-                <template v-if="outbound.productSpecs"> · {{ outbound.productSpecs }}</template>
+                <template v-if="outbound.productCode && !['supplement', 'exchange'].includes(outbound.outboundType)">
+                  · {{ outbound.productCode }} {{ outbound.productName || '' }}
+                  <template v-if="outbound.productSpecs"> ({{ outbound.productSpecs }})</template>
+                </template>
+                <template v-else-if="outbound.materialCode || outbound.materialName">
+                  · {{ outbound.materialCode || '' }} {{ outbound.materialName || '' }}
+                  <template v-if="outbound.materialSpecs"> ({{ outbound.materialSpecs }})</template>
+                </template>
               </div>
 
               <!-- 详情网格 -->

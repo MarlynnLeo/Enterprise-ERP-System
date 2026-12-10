@@ -132,12 +132,19 @@ test.each([['inbound', getInboundList], ['outbound', getOutboundList]])(
 test('outbound production, location and business status filters share totals and ignore finance history for counting', async () => {
   const data = await list(getOutboundList, { pageSize: 1, statusMode: 'business', status: 'completed', locationId: 3, productionGroupId: 8, outboundType: 'production' });
   expect(data.total).toBe(2);
-  expect(data.list).toEqual([expect.objectContaining({ id: 5, totalQuantity: 3.5, itemsCount: 3, itemUnitName: null, productionGroupNames: '装配组', productQuantity: 15, financeStatus: 'approved' })]);
+  expect(data.list).toEqual([expect.objectContaining({ id: 5, totalQuantity: 3.5, itemsCount: 3, itemUnitName: null, productionGroupNames: '装配组', productCode: 'FINISHED', productName: '成品', productSpecs: '组装', productQuantity: 15, financeStatus: 'approved' })]);
   expect(data.statistics).toEqual(expect.objectContaining({ total: 2, completedCount: 2, approvedCount: 0 }));
   for (const [sql] of db.pool.query.mock.calls.slice(1)) {
     expect(sql).not.toContain('inventory_posting_documents');
     expect(sql).not.toMatch(/JOIN inventory_outbound_items oi ON/);
   }
+});
+
+test('outbound materialName filter also matches finished product code, name, and specs for BOM issues', async () => {
+  const byCode = await list(getOutboundList, { materialName: 'FINISHED', statusMode: 'business' });
+  expect(byCode.total).toBe(6);
+  const bySpecs = await list(getOutboundList, { materialName: '组装', statusMode: 'business' });
+  expect(bySpecs.total).toBe(6);
 });
 
 test('outbound approval status filtering applies before pagination and respects pending supplements', async () => {
