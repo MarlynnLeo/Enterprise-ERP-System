@@ -241,7 +241,7 @@
       :loading="loading"
       :detail-source="processTableRef"
       :detail-record="currentProcessTask"
-      :detail-loading="modalVisible || instructionDocsVisible || allInstructionDocsVisible || previewVisible || completionDialogVisible || applyPartsVisible || applyExchangeVisible || returnMaterialVisible"
+      :detail-loading="modalVisible || processReportVisible || instructionDocsVisible || allInstructionDocsVisible || previewVisible || completionDialogVisible || applyPartsVisible || applyExchangeVisible || returnMaterialVisible"
     >
       <div v-if="currentProcessTask" class="process-detail">
         <p>{{ currentProcessTask.code }} · {{ currentProcessTask.productName }}</p>
@@ -264,7 +264,7 @@
               <el-tag :type="getStatusType(scope.row.status)">{{ getStatusText(scope.row.status) }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="操作" min-width="320" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header">
+          <el-table-column label="操作" min-width="350" fixed="right" align="left" header-align="left" class-name="operation-column" header-class-name="operation-column-header">
             <template #default="scope">
               <el-button
                 v-if="scope.row.status === 'pending' && canStartProcess(currentProcessTask)"
@@ -274,6 +274,14 @@
                 :disabled="loading"
                 @click="handleQuickStart(scope.row, currentProcessTask)"
               >开始</el-button>
+              <el-button
+                v-if="scope.row.status === 'in_progress' && canCompleteProcess(currentProcessTask)"
+                v-permission="'production:reports:create'"
+                size="small"
+                type="warning"
+                :disabled="loading"
+                @click="openProcessReportDialog(scope.row, currentProcessTask)"
+              >报工</el-button>
               <el-button
                 v-if="scope.row.status === 'in_progress' && canCompleteProcess(currentProcessTask)"
                 v-permission="'production:process:update'"
@@ -495,6 +503,91 @@
         </div>
       </template>
         </AppDialog>
+
+    <!-- 工序报工对话框 -->
+    <AppDialog
+      v-model="processReportVisible"
+      :loading="processReportLoading || processReportSubmitting"
+      title="工序报工"
+      mode="form"
+      width="560px"
+    >
+      <el-form :model="processReportForm" label-width="110px">
+        <el-form-item label="任务编号">
+          <el-input :model-value="processReportForm.taskCode" disabled />
+        </el-form-item>
+        <el-form-item label="产品 / 工序">
+          <el-input :model-value="`${processReportForm.productName} · ${processReportForm.processName}`" disabled />
+        </el-form-item>
+        <el-form-item label="报工额度">
+          <el-tag type="info">
+            计划 {{ formatQuantity(processReportForm.planQuantity) }} · 已报 {{ formatQuantity(processReportForm.reportedQuantity) }} · 剩余可报 {{ formatQuantity(processReportForm.remainingQuantity) }}
+          </el-tag>
+        </el-form-item>
+        <el-form-item label="本次完成数量" required>
+          <el-input-number
+            v-model="processReportForm.completedQuantity"
+            :min="1"
+            :max="Math.max(1, processReportForm.remainingQuantity)"
+            :precision="2"
+            controls-position="right"
+            class="w-full"
+            @change="handleProcessReportQtyChange"
+          />
+        </el-form-item>
+        <el-form-item label="合格数量" required>
+          <el-input-number
+            v-model="processReportForm.qualifiedQuantity"
+            :min="0"
+            :max="Math.max(0, Number(processReportForm.completedQuantity) || 0)"
+            :precision="2"
+            controls-position="right"
+            class="w-full"
+          />
+        </el-form-item>
+        <el-form-item label="实际工时 (h)">
+          <el-input-number
+            v-model="processReportForm.workHours"
+            :min="0"
+            :max="9999"
+            :precision="2"
+            :step="0.5"
+            controls-position="right"
+            class="w-full"
+          />
+        </el-form-item>
+        <el-form-item label="报工日期" required>
+          <el-date-picker
+            v-model="processReportForm.reportDate"
+            type="date"
+            value-format="YYYY-MM-DD"
+            placeholder="选择报工日期"
+            class="w-full"
+          />
+        </el-form-item>
+        <el-form-item label="备注">
+          <el-input
+            v-model="processReportForm.remarks"
+            type="textarea"
+            :rows="2"
+            placeholder="可选，报满剩余数量后将自动完成本工序"
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <div class="dialog-footer">
+          <el-button :disabled="processReportSubmitting" @click="processReportVisible = false">取消</el-button>
+          <el-button
+            type="primary"
+            :loading="processReportSubmitting"
+            :disabled="processReportLoading || processReportSubmitting || processReportForm.remainingQuantity <= 0"
+            @click="submitProcessReport"
+          >
+            提交报工
+          </el-button>
+        </div>
+      </template>
+    </AppDialog>
 
     <!-- 完工登记对话框 -->
     <AppDialog
@@ -1689,6 +1782,161 @@ const handleQuickStart = async (row, task) => {
   }
 }
 
+// 工序报工弹窗状态与逻辑
+const processReportVisible = ref(false)
+const processReportLoading = ref(false)
+const processReportSubmitting = ref(false)
+let processReportSeq = 0
+const processReportForm = ref({
+  taskId: null,
+  taskCode: '',
+  productName: '',
+  processId: null,
+  processName: '',
+  unitStandardHours: 0,
+  planQuantity: 0,
+  reportedQuantity: 0,
+  remainingQuantity: 0,
+  completedQuantity: 0,
+  qualifiedQuantity: 0,
+  workHours: 0,
+  reportDate: dayjs().format('YYYY-MM-DD'),
+  remarks: ''
+})
+
+const calcSuggestedWorkHours = (qty, unitHours) => {
+  const q = Number(qty) || 0
+  const h = Number(unitHours) || 0
+  if (q <= 0 || h <= 0) return 0
+  return Number((q * h).toFixed(2))
+}
+
+const handleProcessReportQtyChange = (val) => {
+  const qty = Number(val) || 0
+  processReportForm.value.qualifiedQuantity = qty
+  if (processReportForm.value.unitStandardHours > 0) {
+    processReportForm.value.workHours = calcSuggestedWorkHours(qty, processReportForm.value.unitStandardHours)
+  }
+}
+
+const openProcessReportDialog = async (row, task) => {
+  if (!row || !task) return
+  if (!authStore.hasPermission('production:reports:create')) {
+    ElMessage.warning('无权提交工序报工')
+    return
+  }
+  const reqSeq = ++processReportSeq
+  const unitHours = Number(row.standardHours ?? row.standard_hours ?? 0) || 0
+  const fallbackQty = Number(row.quantity ?? task.quantity ?? 0) || 0
+  processReportForm.value = {
+    taskId: task.id,
+    taskCode: task.code || '',
+    productName: task.productName || '',
+    processId: row.id,
+    processName: row.processName || row.process_name || '',
+    unitStandardHours: unitHours,
+    planQuantity: fallbackQty,
+    reportedQuantity: 0,
+    remainingQuantity: fallbackQty,
+    completedQuantity: fallbackQty,
+    qualifiedQuantity: fallbackQty,
+    workHours: calcSuggestedWorkHours(fallbackQty, unitHours),
+    reportDate: dayjs().format('YYYY-MM-DD'),
+    remarks: ''
+  }
+  processReportVisible.value = true
+  processReportLoading.value = true
+  try {
+    const res = await productionApi.getTaskReportStats(task.id, { processId: row.id })
+    if (reqSeq !== processReportSeq || !processReportVisible.value) return
+    const stats = res?.data || res || {}
+    const planQuantity = Number(stats.planQuantity ?? stats.plan_quantity ?? fallbackQty) || 0
+    const reportedQuantity = Number(stats.reportedQuantity ?? stats.reported_quantity ?? 0) || 0
+    const remainingQuantity = Math.max(0, Number(stats.remainingQuantity ?? stats.remaining_quantity ?? (planQuantity - reportedQuantity)) || 0)
+    processReportForm.value.planQuantity = planQuantity
+    processReportForm.value.reportedQuantity = reportedQuantity
+    processReportForm.value.remainingQuantity = remainingQuantity
+    processReportForm.value.completedQuantity = remainingQuantity
+    processReportForm.value.qualifiedQuantity = remainingQuantity
+    processReportForm.value.workHours = calcSuggestedWorkHours(remainingQuantity, unitHours)
+  } catch (error) {
+    if (reqSeq !== processReportSeq) return
+    ElMessage.error(`获取工序报工额度失败：${getApiErrorMessage(error, '请稍后重试')}`)
+    processReportVisible.value = false
+  } finally {
+    if (reqSeq === processReportSeq) processReportLoading.value = false
+  }
+}
+
+const submitProcessReport = async () => {
+  if (processReportLoading.value || processReportSubmitting.value) return
+  const form = processReportForm.value
+  const completedQuantity = Number(form.completedQuantity)
+  const qualifiedQuantity = Number(form.qualifiedQuantity)
+  const workHours = Number(form.workHours)
+  if (!Number.isFinite(completedQuantity) || completedQuantity <= 0) {
+    ElMessage.warning('本次完成数量必须大于0')
+    return
+  }
+  if (completedQuantity > form.remainingQuantity + 0.000001) {
+    ElMessage.warning('本次完成数量不能超过剩余可报工数量')
+    return
+  }
+  if (!Number.isFinite(qualifiedQuantity) || qualifiedQuantity < 0 || qualifiedQuantity > completedQuantity) {
+    ElMessage.warning('合格数量必须在 0 到本次完成数量之间')
+    return
+  }
+  if (!Number.isFinite(workHours) || workHours < 0) {
+    ElMessage.warning('实际工时不能为负数')
+    return
+  }
+  if (!form.reportDate) {
+    ElMessage.warning('请选择报工日期')
+    return
+  }
+  const operatorName = authStore.user?.realName || authStore.user?.name || authStore.realName || ''
+  if (!operatorName) {
+    ElMessage.error('无法识别当前登录用户，请重新登录后再报工')
+    return
+  }
+
+  processReportSubmitting.value = true
+  try {
+    const res = await productionApi.createProductionReport({
+      task_id: form.taskId,
+      expected_reported_quantity: form.reportedQuantity,
+      process_id: form.processId,
+      process_name: form.processName,
+      operator_name: operatorName,
+      report_time: form.reportDate,
+      report_quantity: completedQuantity,
+      completed_quantity: completedQuantity,
+      qualified_quantity: qualifiedQuantity,
+      defective_quantity: Number((completedQuantity - qualifiedQuantity).toFixed(4)),
+      unqualified_quantity: Number((completedQuantity - qualifiedQuantity).toFixed(4)),
+      work_hours: workHours,
+      remarks: form.remarks || ''
+    })
+    const payload = res?.data || res || {}
+    const nextStatus = payload.taskStatus || payload.task_status
+    if (nextStatus === 'inspection') {
+      ElMessage.success('报工成功！工序已完成，任务已流转至待检验状态')
+    } else if (completedQuantity >= form.remainingQuantity) {
+      ElMessage.success('报工成功！该工序已完成')
+    } else {
+      ElMessage.success('工序报工提交成功')
+    }
+    showBusinessWarnings(res)
+    processReportVisible.value = false
+    await fetchTaskList()
+  } catch (error) {
+    console.error('工序报工失败:', error)
+    ElMessage.error(`报工失败：${getApiErrorMessage(error, '请稍后重试')}`)
+  } finally {
+    processReportSubmitting.value = false
+  }
+}
+
 // 快捷完成工序
 const handleQuickComplete = async (row, task) => {
   if (!canCompleteProcess(task)) {
@@ -1709,18 +1957,29 @@ const handleQuickComplete = async (row, task) => {
     await fetchTaskList()
   } catch (error) {
     console.error('完成工序失败:', error)
-    await handleProcessUpdateError(error, '完成工序失败')
+    await handleProcessUpdateError(error, '完成工序失败', { processRow: row, task })
   } finally {
     loading.value = false
   }
 }
 
-/** 工序更新失败：优先展示后端业务提示，支持跳转检验单 */
-const handleProcessUpdateError = async (error, fallback = '操作失败') => {
+/** 工序更新失败：优先展示后端业务提示，支持跳转检验单或直接打开工序报工 */
+const handleProcessUpdateError = async (error, fallback = '操作失败', context = {}) => {
   const data = error?.response?.data || {}
   const message = getApiErrorMessage(error, fallback)
   const action = data.action
   const code = data.errorCode || data.code
+
+  if (
+    code === 'PROCESS_REPORT_REQUIRED' &&
+    context.processRow &&
+    context.task &&
+    authStore.hasPermission('production:reports:create')
+  ) {
+    ElMessage.warning('该工序尚未报工，请先提交工序报工（报满后将自动完成工序）')
+    await openProcessReportDialog(context.processRow, context.task)
+    return
+  }
 
   if (code === 'OPEN_INSPECTIONS' || action?.route) {
     try {
