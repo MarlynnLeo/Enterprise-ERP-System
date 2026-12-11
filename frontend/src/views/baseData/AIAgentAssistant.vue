@@ -96,6 +96,7 @@ async function handleClearChat() {
   width: 100%;
   height: 100%;
   min-height: 0;
+  max-height: 100%;
   background: var(--el-bg-color);
   border: none;
   border-radius: 0;
@@ -103,6 +104,7 @@ async function handleClearChat() {
 }
 
 .agent-page-header {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -143,8 +145,9 @@ async function handleClearChat() {
 }
 
 .agent-page-body {
-  flex: 1;
+  flex: 1 1 0;
   min-height: 0;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
 }

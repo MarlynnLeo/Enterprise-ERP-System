@@ -389,15 +389,18 @@ function handleMarkdownClick(event) {
 .kacon-agent-thread {
   display: flex;
   flex-direction: column;
+  flex: 1 1 0;
   height: 100%;
   min-height: 0;
+  overflow: hidden;
   background: var(--el-bg-color);
 }
 
 .thread-scroll {
-  flex: 1;
+  flex: 1 1 0;
   min-height: 0;
   overflow-y: auto;
+  overflow-x: hidden;
   padding: 20px 24px;
 }
 
@@ -792,6 +795,7 @@ function handleMarkdownClick(event) {
 }
 
 .composer-bar {
+  flex-shrink: 0;
   padding: 10px 20px 14px;
   border-top: 1px solid var(--el-border-color-lighter);
   background: var(--el-bg-color);

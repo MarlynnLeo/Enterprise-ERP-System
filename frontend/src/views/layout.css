@@ -664,10 +664,18 @@ html.dark .app-shell {
   }
 }
 
+.app-shell.is-ai-agent-route > .main-container {
+  height: 100%;
+  min-height: 0;
+}
+
 .app-shell.is-ai-agent-route #workspace-page,
 .app-shell.workspace-layout.is-ai-agent-route #workspace-page {
   margin: 0;
   padding: 0;
+  flex: 1 1 0;
+  height: 0;
+  min-height: 0;
   overflow: hidden;
   scrollbar-gutter: auto;
   display: flex;

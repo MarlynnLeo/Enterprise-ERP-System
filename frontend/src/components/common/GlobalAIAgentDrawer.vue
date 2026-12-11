@@ -174,7 +174,10 @@ onBeforeUnmount(() => {
 }
 
 .drawer-thread-wrap {
+  flex: 1 1 0;
   height: 100%;
+  min-height: 0;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
 }
@@ -188,5 +191,8 @@ onBeforeUnmount(() => {
 :deep(.kacon-agent-side-drawer .el-drawer__body) {
   padding: 0;
   overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
 }
 </style>
