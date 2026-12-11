@@ -671,10 +671,10 @@ html.dark .app-shell {
 
 .app-shell.is-ai-agent-route #workspace-page,
 .app-shell.workspace-layout.is-ai-agent-route #workspace-page {
+  position: relative;
   margin: 0;
   padding: 0;
-  flex: 1 1 0;
-  height: 0;
+  flex: 1 1 0%;
   min-height: 0;
   overflow: hidden;
   scrollbar-gutter: auto;

@@ -174,25 +174,24 @@ onBeforeUnmount(() => {
 }
 
 .drawer-thread-wrap {
-  flex: 1 1 0;
-  height: 100%;
-  min-height: 0;
+  position: absolute;
+  inset: 0;
   overflow: hidden;
   display: flex;
   flex-direction: column;
 }
+</style>
 
-:deep(.kacon-agent-side-drawer .el-drawer__header) {
+<style>
+.kacon-agent-side-drawer .el-drawer__header {
   margin-bottom: 0;
   padding: 12px 16px;
   border-bottom: 1px solid var(--el-border-color-lighter);
 }
 
-:deep(.kacon-agent-side-drawer .el-drawer__body) {
+.kacon-agent-side-drawer .el-drawer__body {
+  position: relative;
   padding: 0;
   overflow: hidden;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
 }
 </style>

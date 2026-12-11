@@ -389,15 +389,15 @@ function handleMarkdownClick(event) {
 .kacon-agent-thread {
   display: flex;
   flex-direction: column;
-  flex: 1 1 0;
-  height: 100%;
+  flex: 1 1 0%;
+  width: 100%;
   min-height: 0;
   overflow: hidden;
   background: var(--el-bg-color);
 }
 
 .thread-scroll {
-  flex: 1 1 0;
+  flex: 1 1 0%;
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;

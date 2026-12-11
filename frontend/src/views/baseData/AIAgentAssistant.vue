@@ -90,13 +90,12 @@ async function handleClearChat() {
 
 <style scoped>
 .kacon-agent-page {
+  position: absolute;
+  inset: 0;
   display: flex;
   flex-direction: column;
-  flex: 1 1 0;
   width: 100%;
   height: 100%;
-  min-height: 0;
-  max-height: 100%;
   background: var(--el-bg-color);
   border: none;
   border-radius: 0;
