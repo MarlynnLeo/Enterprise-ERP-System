@@ -1,6 +1,6 @@
 /**
  * aiAgentRoutes.js
- * @description AI Agent 业务路由与集中式 API 配置管理
+ * @description Kacon ERP 内置 AI Agent 路由与集中式 API 配置管理
  */
 
 const express = require('express');
@@ -15,17 +15,19 @@ router.use(['/chat', '/history', '/operations'], (_req, res, next) => {
   next();
 });
 
-// 对话接口，校验登录 token
+// 对话与历史
 router.post('/chat', authenticateToken, aiLimiter, aiAgentController.chat);
 router.get('/history', authenticateToken, aiAgentController.getHistory);
 router.delete('/history', authenticateToken, aiAgentController.clearHistory);
-router.post('/history/import', authenticateToken, aiLimiter, aiAgentController.importHistory);
+
+// 管理员写 SQL 二次确认 / 取消 / 查询回执
 router.post(
   '/operations/:id/confirm',
   authenticateToken,
   aiLimiter,
   aiAgentController.confirmOperation
 );
+router.post('/operations/:id/cancel', authenticateToken, aiAgentController.cancelOperation);
 router.get('/operations/:id', authenticateToken, aiAgentController.getOperation);
 
 // API 集中配置管理接口

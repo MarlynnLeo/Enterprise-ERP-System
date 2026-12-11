@@ -166,6 +166,7 @@ export const useAuthStore = defineStore('auth', () => {
     usePermissionStore().resetAllState();
     activePinia?._s?.get('finance')?.resetForSession?.();
     activePinia?._s?.get('dictionary')?.resetForSession?.();
+    activePinia?._s?.get('aiAgent')?.reset?.();
     clearAiOperationSession();
     authGeneration++;
     profileGeneration++;
