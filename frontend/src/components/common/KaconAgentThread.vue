@@ -209,24 +209,28 @@
 
     <!-- 底部输入区 -->
     <div class="composer-bar">
-      <el-input
-        v-model="draft"
-        type="textarea"
-        :autosize="{ minRows: compact ? 1 : 2, maxRows: 5 }"
-        placeholder="输入业务问题，例如：HRF-HD62YB MR 帮我看看销售和销售额（Enter 发送，Shift+Enter 换行）"
-        :disabled="store.loading"
-        resize="none"
-        @keydown="handleKeydown"
-      />
-      <el-button
-        type="primary"
-        class="send-btn"
-        :loading="store.loading"
-        :disabled="!draft.trim() || store.loading"
-        @click="handleSubmit()"
-      >
-        发送
-      </el-button>
+      <div class="composer-inner">
+        <el-input
+          v-model="draft"
+          type="textarea"
+          class="composer-input"
+          :autosize="{ minRows: 1, maxRows: 4 }"
+          placeholder="输入问题，Enter 发送"
+          :disabled="store.loading"
+          resize="none"
+          @keydown="handleKeydown"
+        />
+        <el-button
+          type="primary"
+          size="small"
+          class="send-btn"
+          :loading="store.loading"
+          :disabled="!draft.trim() || store.loading"
+          @click="handleSubmit()"
+        >
+          发送
+        </el-button>
+      </div>
     </div>
   </div>
 </template>
@@ -788,21 +792,53 @@ function handleMarkdownClick(event) {
 }
 
 .composer-bar {
-  display: flex;
-  align-items: flex-end;
-  gap: 10px;
-  padding: 12px 20px 16px;
+  padding: 10px 20px 14px;
   border-top: 1px solid var(--el-border-color-lighter);
   background: var(--el-bg-color);
 }
 
 .is-compact .composer-bar {
-  padding: 10px 14px 12px;
+  padding: 8px 14px 10px;
+}
+
+.composer-inner {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  max-width: 720px;
+  width: 100%;
+  margin: 0 auto;
+  padding: 6px 8px 6px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--el-border-color);
+  background: var(--el-fill-color-blank);
+  transition: border-color 0.15s ease;
+}
+
+.composer-inner:focus-within {
+  border-color: var(--el-color-primary);
+}
+
+.composer-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.composer-input :deep(.el-textarea__inner) {
+  box-shadow: none !important;
+  border: none !important;
+  background: transparent;
+  padding: 4px 0;
+  line-height: 1.5;
+  min-height: 28px !important;
+  font-size: 14px;
 }
 
 .send-btn {
   flex-shrink: 0;
-  height: 36px;
+  height: 30px;
+  padding: 0 14px;
+  border-radius: 6px;
 }
 
 .markdown-body :deep(p) {

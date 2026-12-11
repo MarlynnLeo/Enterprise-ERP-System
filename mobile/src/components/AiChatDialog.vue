@@ -141,7 +141,7 @@
           v-model="draft"
           type="text"
           class="m-input"
-          placeholder="输入业务问题，如：HRF-HD62YB MR 销售额"
+          placeholder="输入业务问题…"
           :disabled="loading"
           @keydown.enter.prevent="handleSend()"
         />
