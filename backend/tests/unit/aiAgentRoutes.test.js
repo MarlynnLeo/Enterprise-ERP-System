@@ -453,3 +453,59 @@ test('failed history synchronization never turns a committed business receipt in
   expect(recovered.headers['cache-control']).toBe('no-store');
   expect(recovered.body.data).toEqual(receipt);
 });
+
+test('production 503 responses preserve sanitized AI guidance without leaking raw internal details', async () => {
+  const prevEnv = process.env.NODE_ENV;
+  process.env.NODE_ENV = 'production';
+  try {
+    history.chat.mockRejectedValueOnce(
+      Object.assign(new Error('connect ETIMEDOUT 54.254.6.175:443'), {
+        code: 'ETIMEDOUT',
+        statusCode: 503,
+      })
+    );
+    const timedOut = await request(app)
+      .post('/ai-agent/chat')
+      .set('x-test-user', '7')
+      .send({ message: '查销售' });
+    expect(timedOut.status).toBe(503);
+    expect(timedOut.body).toMatchObject({
+      success: false,
+      code: 'ETIMEDOUT',
+      errorCode: 'ETIMEDOUT',
+      message: 'AI 服务上游网络连接异常或被对端重置，已自动重试未果，请稍后重新发送。',
+    });
+    expect(timedOut.text).not.toContain('54.254.6.175');
+
+    history.chat.mockRejectedValueOnce(
+      Object.assign(new Error('AI provider API error: HTTP 404 - secret-upstream-body'), {
+        status: 404,
+        data: { error: { code: 'model_not_found', message: 'model missing secret-upstream-body' } },
+      })
+    );
+    const missingModel = await request(app)
+      .post('/ai-agent/chat')
+      .set('x-test-user', '7')
+      .send({ message: '查销售' });
+    expect(missingModel.status).toBe(503);
+    expect(missingModel.body).toMatchObject({
+      success: false,
+      message: '当前配置的 AI 模型不存在，请在 AI 设置中点击「获取模型」重新选择可用模型。',
+    });
+    expect(missingModel.text).not.toContain('secret-upstream-body');
+
+    history.chat.mockRejectedValueOnce(new Error('SELECT * FROM secret_table WHERE key=1'));
+    const internalErr = await request(app)
+      .post('/ai-agent/chat')
+      .set('x-test-user', '7')
+      .send({ message: '查销售' });
+    expect(internalErr.status).toBe(503);
+    expect(internalErr.body).toMatchObject({
+      success: false,
+      message: 'AI 服务暂时不可用，请稍后重试',
+    });
+    expect(internalErr.text).not.toContain('secret_table');
+  } finally {
+    process.env.NODE_ENV = prevEnv;
+  }
+});

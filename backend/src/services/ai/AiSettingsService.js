@@ -109,6 +109,27 @@ function hasAllowedJsonContentType(headers) {
   return /\bapplication\/(?:[a-z0-9.+-]+\+)?json\b/i.test(String(raw));
 }
 
+function buildTestConnectionFailureMessage(response, config) {
+  const status = Number.isInteger(response?.status) ? response.status : null;
+  const errObj = isPlainObject(response?.data?.error) ? response.data.error : null;
+  const errCode = typeof errObj?.code === 'string' ? errObj.code.trim().toLowerCase() : '';
+  const errMsg = typeof errObj?.message === 'string' ? errObj.message : '';
+
+  if (
+    status === 404 &&
+    (errCode === 'model_not_found' || /\bmodel\b.*(?:does not exist|not found)/i.test(errMsg))
+  ) {
+    return `模型「${config.model}」不存在，请点击「获取模型」重新选择可用模型（HTTP 404）`;
+  }
+  if (status === 401 || status === 403) {
+    return `AI 认证失败（HTTP ${status}），请检查 API 密钥或模型访问权限`;
+  }
+  if (status === 429) {
+    return 'AI 服务限流或额度不足（HTTP 429），请稍后重试';
+  }
+  return `AI 连接失败（HTTP ${status ?? '异常'} 或响应格式非预期 JSON 补全结构）`;
+}
+
 function validateUrl(value) {
   let url;
   try {
@@ -346,7 +367,7 @@ class AiSettingsService {
         availableModels: [],
         message: connected
           ? 'AI 连接成功'
-          : `AI 连接失败（HTTP ${Number.isInteger(response.status) ? response.status : '异常'} 或响应格式非预期 JSON 补全结构）`,
+          : buildTestConnectionFailureMessage(response, config),
       };
     } catch (error) {
       if (error?.code === 'SSRF_BLOCKED') {

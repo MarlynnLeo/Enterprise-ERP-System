@@ -485,3 +485,46 @@ test('converges non-JSON or raw internal HTTP responses in testConnection and fe
     code: 'VALIDATION_ERROR',
   });
 });
+
+test('testConnection maps model_not_found, auth, and rate-limit failures to safe actionable messages', async () => {
+  httpPost.mockResolvedValueOnce({
+    status: 404,
+    data: {
+      error: {
+        code: 'model_not_found',
+        message: "The model 'test-model' does not exist. raw-secret-marker",
+      },
+    },
+  });
+  const missingModel = await Settings.testConnection({});
+  expect(missingModel).toMatchObject({
+    connected: false,
+    statusCode: 404,
+    message: '模型「test-model」不存在，请点击「获取模型」重新选择可用模型（HTTP 404）',
+  });
+  expect(JSON.stringify(missingModel)).not.toContain('raw-secret-marker');
+
+  httpPost.mockResolvedValueOnce({
+    status: 401,
+    data: { error: { message: 'invalid test-secret-key' } },
+  });
+  const unauthorized = await Settings.testConnection({});
+  expect(unauthorized).toMatchObject({
+    connected: false,
+    statusCode: 401,
+    message: 'AI 认证失败（HTTP 401），请检查 API 密钥或模型访问权限',
+  });
+  expect(JSON.stringify(unauthorized)).not.toContain('test-secret-key');
+
+  httpPost.mockResolvedValueOnce({
+    status: 429,
+    data: { error: { message: 'quota exhausted secret-billing-id' } },
+  });
+  const throttled = await Settings.testConnection({});
+  expect(throttled).toMatchObject({
+    connected: false,
+    statusCode: 429,
+    message: 'AI 服务限流或额度不足（HTTP 429），请稍后重试',
+  });
+  expect(JSON.stringify(throttled)).not.toContain('secret-billing-id');
+});

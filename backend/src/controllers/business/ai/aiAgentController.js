@@ -22,6 +22,17 @@ async function updateHistoryOperation(id, result, req) {
   }
 }
 
+function isModelNotFoundUpstreamError(error) {
+  const errObj =
+    error?.data && typeof error.data === 'object' && !Array.isArray(error.data)
+      ? error.data.error
+      : null;
+  if (!errObj || typeof errObj !== 'object' || Array.isArray(errObj)) return false;
+  const errCode = typeof errObj.code === 'string' ? errObj.code.trim().toLowerCase() : '';
+  const errMsg = typeof errObj.message === 'string' ? errObj.message : '';
+  return errCode === 'model_not_found' || /\bmodel\b.*(?:does not exist|not found)/i.test(errMsg);
+}
+
 function respondError(res, error, defaultMessage = '操作失败') {
   const status = [400, 401, 403, 404, 409].includes(error.statusCode) ? error.statusCode : 503;
   let message = defaultMessage;
@@ -37,11 +48,20 @@ function respondError(res, error, defaultMessage = '操作失败') {
       'ETIMEDOUT',
       'ECONNREFUSED',
       'EPIPE',
+      'ENOTFOUND',
+      'EAI_AGAIN',
+      'ERR_SSL_DECRYPTION_FAILED_OR_BAD_RECORD_MAC',
       'UPSTREAM_NETWORK_RESET',
       'UPSTREAM_NETWORK_ERROR',
     ].includes(error.code)
   ) {
     message = 'AI 服务上游网络连接异常或被对端重置，已自动重试未果，请稍后重新发送。';
+  } else if (error.status === 404 && isModelNotFoundUpstreamError(error)) {
+    message = '当前配置的 AI 模型不存在，请在 AI 设置中点击「获取模型」重新选择可用模型。';
+  } else if (error.status === 401 || error.status === 403) {
+    message = 'AI 服务认证失败，请检查 AI 设置中的 API 密钥或模型访问权限。';
+  } else if (error.status === 429) {
+    message = 'AI 服务请求过于频繁或额度不足，请稍后重试。';
   } else if (error.message && error.statusCode === 503) {
     message = error.message;
   }
@@ -60,12 +80,17 @@ function respondError(res, error, defaultMessage = '操作失败') {
       },
     });
   }
-  return ResponseHandler.error(
-    res,
-    message,
-    status < 500 ? error.code || 'BUSINESS_ERROR' : error.code || 'SERVER_ERROR',
-    status
-  );
+  if (status >= 500) {
+    const errorCode = error.code || 'SERVER_ERROR';
+    return res.status(status).json({
+      success: false,
+      message,
+      errorCode,
+      code: errorCode,
+      timestamp: new Date().toISOString(),
+    });
+  }
+  return ResponseHandler.error(res, message, error.code || 'BUSINESS_ERROR', status);
 }
 
 const aiAgentController = {
