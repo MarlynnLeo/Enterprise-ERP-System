@@ -12,6 +12,7 @@
     :class="{
       'workspace-layout': isWorkspace,
       'is-dataoverview-route': isDataOverviewRoute,
+      'is-ai-agent-route': isAiAgentRoute,
       'is-overview-fullscreen': isOverviewBoardFullscreen
     }"
   >
@@ -314,6 +315,9 @@ const {
 } = useOverviewFullscreen()
 const isDataOverviewRoute = computed(() =>
   route.matched.some((record) => record.name === 'dataoverview') || route.path.startsWith('/dataoverview')
+)
+const isAiAgentRoute = computed(() =>
+  route.name === 'aiAgentAssistant' || route.path === '/basedata/ai-agent'
 )
 const isOverviewBoardFullscreen = computed(() => isDataOverviewRoute.value && isOverviewFullscreen.value)
 const handleOverviewKeydown = (event) => {

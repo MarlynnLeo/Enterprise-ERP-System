@@ -663,3 +663,13 @@ html.dark .app-shell {
     background: var(--color-bg-page);
   }
 }
+
+.app-shell.is-ai-agent-route #workspace-page,
+.app-shell.workspace-layout.is-ai-agent-route #workspace-page {
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  scrollbar-gutter: auto;
+  display: flex;
+  flex-direction: column;
+}
