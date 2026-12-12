@@ -95,17 +95,20 @@
             class="m-msg-row"
             :class="[msg.role === 'user' ? 'is-user' : 'is-assistant', { 'is-failed': msg.failed }]"
           >
-            <div v-if="msg.role === 'assistant' && msg.toolSteps?.length" class="m-trace-box">
-              <button type="button" class="m-trace-toggle" @click="toggleTrace(msg.id)">
-                <span>
-                  <template v-if="hasRunningStep(msg.toolSteps)">
-                    正在执行：{{ latestStepTitle(msg.toolSteps) }}
-                  </template>
-                  <template v-else>
-                    已调用 {{ msg.toolSteps.length }} 项 ERP 工具
-                  </template>
+            <div
+              v-if="msg.role === 'assistant' && msg.toolSteps?.length"
+              class="m-trace-box"
+              :class="{ 'is-expanded': isTraceExpanded(msg) }"
+            >
+              <button type="button" class="m-trace-toggle" @click="toggleTrace(msg)">
+                <span class="m-trace-ticker">
+                  <Transition name="m-trace-roll" mode="out-in">
+                    <span :key="traceTickerKey(msg)" class="m-trace-line">
+                      {{ traceTickerText(msg) }}
+                    </span>
+                  </Transition>
                 </span>
-                <span class="m-trace-arrow">{{ isTraceExpanded(msg) ? '收起' : '查看' }}</span>
+                <span class="m-trace-arrow">{{ isTraceExpanded(msg) ? '收起' : '展开' }}</span>
               </button>
               <div v-if="isTraceExpanded(msg)" class="m-trace-steps">
                 <div v-for="(step, idx) in msg.toolSteps" :key="step.id || idx" class="m-step-item">
@@ -124,7 +127,10 @@
               </div>
             </div>
 
-            <div v-if="msg.streaming && !msg.content" class="m-thinking">
+            <div
+              v-if="msg.streaming && !msg.content && (!msg.toolSteps || msg.toolSteps.length === 0)"
+              class="m-thinking"
+            >
               {{ msg.statusText || '正在检索 ERP 数据并分析计算…' }}
             </div>
 
@@ -267,8 +273,10 @@ function isAbortError(err) {
 }
 
 function normalizeMessage(raw) {
+  const id = String(raw.id || makeId())
   return {
-    id: String(raw.id || makeId()),
+    id,
+    traceKey: String(raw.traceKey || raw.clientMessageId || id),
     role: raw.role === 'user' ? 'user' : 'assistant',
     content: String(raw.content || ''),
     model: raw.model || null,
@@ -309,20 +317,48 @@ function hasRunningStep(steps) {
   return Array.isArray(steps) && steps.some((s) => s.running === true)
 }
 
-function latestStepTitle(steps) {
-  if (!Array.isArray(steps) || !steps.length) return ''
+function latestStep(steps) {
+  if (!Array.isArray(steps) || !steps.length) return null
   const running = [...steps].reverse().find((s) => s.running)
-  const target = running || steps[steps.length - 1]
-  return target?.title || target?.name || ''
+  return running || steps[steps.length - 1]
+}
+
+function totalDurationMs(steps) {
+  if (!Array.isArray(steps)) return 0
+  return steps.reduce((sum, s) => sum + Number(s.durationMs || 0), 0)
+}
+
+function traceTickerKey(msg) {
+  const steps = msg?.toolSteps || []
+  const current = latestStep(steps)
+  if (msg?.streaming && (hasRunningStep(steps) || !msg.content)) {
+    return `run-${steps.length}-${current?.id || ''}-${current?.running ? 1 : 0}`
+  }
+  return `done-${steps.length}-${totalDurationMs(steps)}`
+}
+
+function traceTickerText(msg) {
+  const steps = msg?.toolSteps || []
+  const current = latestStep(steps)
+  const title = current?.title || current?.name || 'ERP 工具'
+  if (msg?.streaming && hasRunningStep(steps)) {
+    return `第 ${steps.length} 步：${title}…`
+  }
+  if (msg?.streaming && !msg.content) {
+    return `已完成 ${steps.length} 步：${title}`
+  }
+  return `已调用 ${steps.length} 项 ERP 工具（${totalDurationMs(steps)} ms）`
 }
 
 function isTraceExpanded(msg) {
-  if (expandedTraces.value[msg.id] !== undefined) return expandedTraces.value[msg.id]
-  return Boolean(msg.streaming && msg.toolSteps?.length > 0 && !msg.content)
+  const key = String(msg?.traceKey || msg?.id || '')
+  return Boolean(expandedTraces.value[key])
 }
 
-function toggleTrace(id) {
-  expandedTraces.value = { ...expandedTraces.value, [id]: !expandedTraces.value[id] }
+function toggleTrace(msg) {
+  const key = String(msg?.traceKey || msg?.id || '')
+  if (!key) return
+  expandedTraces.value = { ...expandedTraces.value, [key]: !expandedTraces.value[key] }
 }
 
 function stopGeneration() {
@@ -836,22 +872,64 @@ watch(
 
 .m-trace-box {
   max-width: 92%;
-  border-radius: 8px;
+  width: fit-content;
+  border-radius: 999px;
   border: 1px solid var(--color-border-base, #e5e7eb);
   background: var(--color-bg-base, #ffffff);
   font-size: 12px;
+  overflow: hidden;
+}
+
+.m-trace-box.is-expanded {
+  width: 92%;
+  border-radius: 8px;
 }
 
 .m-trace-toggle {
   width: 100%;
   display: flex;
+  align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 6px 10px;
+  padding: 5px 12px;
+  height: 28px;
   border: none;
   background: transparent;
   color: var(--color-text-secondary, #6b7280);
   text-align: left;
+}
+
+.m-trace-ticker {
+  flex: 1;
+  min-width: 0;
+  height: 18px;
+  line-height: 18px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+}
+
+.m-trace-line {
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.m-trace-roll-enter-active,
+.m-trace-roll-leave-active {
+  transition: transform 0.18s ease, opacity 0.18s ease;
+}
+
+.m-trace-roll-enter-from {
+  transform: translateY(100%);
+  opacity: 0;
+}
+
+.m-trace-roll-leave-to {
+  transform: translateY(-100%);
+  opacity: 0;
 }
 
 .m-trace-arrow {
@@ -862,6 +940,8 @@ watch(
 .m-trace-steps {
   border-top: 1px solid var(--color-border-base, #e5e7eb);
   padding: 6px 10px;
+  max-height: 240px;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 6px;

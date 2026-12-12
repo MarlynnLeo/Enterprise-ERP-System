@@ -61,18 +61,19 @@
           </div>
 
           <div class="message-main">
-            <!-- 工具执行轨迹（实时跳出 / 可折叠） -->
+            <!-- 工具执行轨迹（单行滚动式提醒，默认折叠，仅用户点击展开） -->
             <div
               v-if="msg.role === 'assistant' && msg.toolSteps && msg.toolSteps.length > 0"
               class="tool-trace-box"
+              :class="{ 'is-expanded': isTraceExpanded(msg) }"
             >
               <button
                 type="button"
                 class="tool-trace-toggle"
-                @click="toggleTrace(msg.id)"
+                @click="toggleTrace(msg)"
               >
                 <span
-                  v-if="hasRunningStep(msg.toolSteps)"
+                  v-if="msg.streaming && (hasRunningStep(msg.toolSteps) || !msg.content)"
                   class="thinking-spinner trace-spinner"
                 />
                 <span
@@ -80,14 +81,15 @@
                   class="trace-dot"
                   :class="{ 'has-error': hasFailedStep(msg.toolSteps) }"
                 />
-                <span class="trace-summary-text">
-                  <template v-if="hasRunningStep(msg.toolSteps)">
-                    正在执行第 {{ msg.toolSteps.length }} 项 ERP 工具：{{ latestStepTitle(msg.toolSteps) }}
-                  </template>
-                  <template v-else>
-                    已调用 {{ msg.toolSteps.length }} 项 ERP 工具（耗时 {{ totalDurationMs(msg.toolSteps) }} ms）
-                  </template>
+
+                <span class="trace-ticker-viewport">
+                  <Transition name="trace-roll" mode="out-in">
+                    <span :key="traceTickerKey(msg)" class="trace-ticker-line">
+                      {{ traceTickerText(msg) }}
+                    </span>
+                  </Transition>
                 </span>
+
                 <span class="trace-chevron">
                   {{ isTraceExpanded(msg) ? '收起' : '展开详情' }}
                 </span>
@@ -119,9 +121,9 @@
               </div>
             </div>
 
-            <!-- 实时思考进度条（在文本尚未到达前显示） -->
+            <!-- 实时思考进度条（仅在尚未触发任何工具且文本未到达前显示，避免双行重复提醒） -->
             <div
-              v-if="msg.streaming && !msg.content"
+              v-if="msg.streaming && !msg.content && (!msg.toolSteps || msg.toolSteps.length === 0)"
               class="thinking-bar"
             >
               <span class="thinking-spinner" />
@@ -373,17 +375,20 @@ watch(latestTailSignature, (nextSig, prevSig) => {
   }
 });
 
-function isTraceExpanded(msg) {
-  if (expandedTraces.value[msg.id] !== undefined) {
-    return expandedTraces.value[msg.id];
-  }
-  return Boolean(msg.streaming && msg.toolSteps?.length > 0 && !msg.content);
+function getTraceKey(msg) {
+  return String(msg?.traceKey || msg?.id || '');
 }
 
-function toggleTrace(msgId) {
+function isTraceExpanded(msg) {
+  return Boolean(expandedTraces.value[getTraceKey(msg)]);
+}
+
+function toggleTrace(msg) {
+  const key = getTraceKey(msg);
+  if (!key) return;
   expandedTraces.value = {
     ...expandedTraces.value,
-    [msgId]: !expandedTraces.value[msgId],
+    [key]: !expandedTraces.value[key],
   };
 }
 
@@ -391,11 +396,46 @@ function hasRunningStep(steps) {
   return Array.isArray(steps) && steps.some((step) => step.running === true);
 }
 
-function latestStepTitle(steps) {
-  if (!Array.isArray(steps) || steps.length === 0) return '';
+function latestStep(steps) {
+  if (!Array.isArray(steps) || steps.length === 0) return null;
   const running = [...steps].reverse().find((s) => s.running);
-  const target = running || steps[steps.length - 1];
-  return target?.title || target?.name || '';
+  return running || steps[steps.length - 1];
+}
+
+function traceTickerKey(msg) {
+  const steps = msg?.toolSteps || [];
+  const current = latestStep(steps);
+  if (msg?.streaming) {
+    if (hasRunningStep(steps)) {
+      return `run-${steps.length}-${current?.id || current?.name || ''}`;
+    }
+    if (!msg.content && msg.statusText) {
+      return `status-${steps.length}-${msg.statusText}`;
+    }
+  }
+  return `done-${steps.length}-${totalDurationMs(steps)}`;
+}
+
+function traceTickerText(msg) {
+  const steps = msg?.toolSteps || [];
+  const count = steps.length;
+  const current = latestStep(steps);
+  const stepTitle = current?.title || current?.name || 'ERP 工具';
+
+  if (msg?.streaming) {
+    if (hasRunningStep(steps)) {
+      return `正在调用第 ${count} 项工具：${stepTitle}…`;
+    }
+    if (!msg.content) {
+      const latestResult = current?.summary ? `（${current.summary}）` : '';
+      return msg.statusText && msg.statusText.includes('汇总')
+        ? `已完成 ${count} 项工具调用 · ${msg.statusText}`
+        : `第 ${count} 项完成：${stepTitle}${latestResult}`;
+    }
+  }
+
+  const tailSummary = current?.summary ? ` · 最后一步：${stepTitle}（${current.summary}）` : ` · 最后一步：${stepTitle}`;
+  return `已调用 ${count} 项 ERP 工具（耗时 ${totalDurationMs(steps)} ms）${tailSummary}`;
 }
 
 function hasFailedStep(steps) {
@@ -670,28 +710,39 @@ function handleMarkdownClick(event) {
 }
 
 .tool-trace-box {
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 8px;
-  background: var(--el-bg-color-page);
+  border: 1px solid var(--color-border-lighter, var(--el-border-color-lighter));
+  border-radius: 999px;
+  background: var(--color-bg-section, var(--el-bg-color-page));
   overflow: hidden;
+  max-width: 100%;
+  width: fit-content;
+  transition: border-radius 0.15s ease;
+}
+
+.tool-trace-box.is-expanded {
+  border-radius: 8px;
+  width: 100%;
 }
 
 .tool-trace-toggle {
   width: 100%;
+  max-width: 100%;
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 12px;
+  padding: 5px 12px;
+  height: 30px;
   border: none;
   background: transparent;
-  color: var(--el-text-color-secondary);
+  color: var(--color-text-secondary, var(--el-text-color-secondary));
   font-size: 12px;
   cursor: pointer;
   text-align: left;
 }
 
 .tool-trace-toggle:hover {
-  color: var(--el-text-color-primary);
+  color: var(--color-text-primary, var(--el-text-color-primary));
+  background: var(--color-bg-hover, var(--el-fill-color-light));
 }
 
 .trace-spinner {
@@ -712,22 +763,52 @@ function handleMarkdownClick(event) {
   background: var(--el-color-warning);
 }
 
-.trace-summary-text {
+.trace-ticker-viewport {
   flex: 1;
   min-width: 0;
+  max-width: 620px;
+  height: 20px;
+  line-height: 20px;
+  overflow: hidden;
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.trace-ticker-line {
+  display: block;
+  width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.trace-roll-enter-active,
+.trace-roll-leave-active {
+  transition: transform 0.18s ease, opacity 0.18s ease;
+}
+
+.trace-roll-enter-from {
+  transform: translateY(100%);
+  opacity: 0;
+}
+
+.trace-roll-leave-to {
+  transform: translateY(-100%);
+  opacity: 0;
+}
+
 .trace-chevron {
-  color: var(--el-color-primary);
+  color: var(--color-primary, var(--el-color-primary));
   flex-shrink: 0;
+  font-size: 12px;
 }
 
 .tool-step-list {
-  border-top: 1px solid var(--el-border-color-lighter);
+  border-top: 1px solid var(--color-border-lighter, var(--el-border-color-lighter));
   padding: 8px 12px;
+  max-height: 320px;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 8px;

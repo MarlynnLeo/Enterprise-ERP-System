@@ -32,8 +32,10 @@ function formatPreviewTitle(rawText) {
 }
 
 function normalizeMessage(raw) {
+  const id = String(raw.id || createLocalId());
   return {
-    id: String(raw.id || createLocalId()),
+    id,
+    traceKey: String(raw.traceKey || raw.clientMessageId || id),
     role: raw.role === 'user' ? 'user' : 'assistant',
     content: String(raw.content || ''),
     model: raw.model || null,
