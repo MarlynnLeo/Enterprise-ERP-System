@@ -6,6 +6,15 @@ function extractErrorMessage(err, fallback) {
   return err?.response?.data?.message || err?.message || fallback;
 }
 
+function isAbortError(err) {
+  return (
+    err?.name === 'CanceledError' ||
+    err?.name === 'AbortError' ||
+    err?.code === 'ERR_CANCELED' ||
+    err?.code === 'ABORT_ERR'
+  );
+}
+
 function createLocalId() {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID();
@@ -21,6 +30,8 @@ function normalizeMessage(raw) {
     model: raw.model || null,
     toolSteps: Array.isArray(raw.toolSteps) ? raw.toolSteps : [],
     pendingOperations: Array.isArray(raw.pendingOperations) ? raw.pendingOperations : [],
+    streaming: Boolean(raw.streaming),
+    statusText: raw.statusText || '',
     failed: Boolean(raw.failed),
     createdAt: raw.createdAt || new Date().toISOString(),
   };
@@ -37,8 +48,17 @@ export const useAiAgentStore = defineStore('aiAgent', () => {
   const drawerVisible = ref(false);
   const ownerKey = ref('');
   const pendingActionIds = ref({});
+  let activeAbortController = null;
+
+  function stopGeneration() {
+    if (activeAbortController) {
+      activeAbortController.abort();
+      activeAbortController = null;
+    }
+  }
 
   function reset() {
+    stopGeneration();
     messages.value = [];
     loading.value = false;
     historyLoading.value = false;
@@ -99,50 +119,109 @@ export const useAiAgentStore = defineStore('aiAgent', () => {
       content: text,
       createdAt: new Date().toISOString(),
     });
-    messages.value.push(userMsg);
+    const assistantMsg = normalizeMessage({
+      id: createLocalId(),
+      role: 'assistant',
+      content: '',
+      streaming: true,
+      statusText: '正在思考分析…',
+      toolSteps: [],
+      pendingOperations: [],
+      createdAt: new Date().toISOString(),
+    });
+
+    messages.value.push(userMsg, assistantMsg);
+    const liveAssistant = messages.value[messages.value.length - 1];
+    const liveUser = messages.value[messages.value.length - 2];
+
+    const controller = new AbortController();
+    activeAbortController = controller;
     loading.value = true;
     error.value = '';
 
     try {
-      const res = await aiAgentApi.chat({
-        message: text,
-        clientMessageId,
-      });
-      const data = res?.data ?? res ?? {};
-      if (data.userMessageId) {
-        userMsg.id = String(data.userMessageId);
-      }
-      messages.value.push(
-        normalizeMessage({
-          id: data.assistantMessageId || createLocalId(),
-          role: 'assistant',
-          content: data.reply || '已完成查询。',
-          model: data.model || null,
-          toolSteps: data.toolSteps || [],
-          pendingOperations: data.pendingOperations || [],
-          createdAt: new Date().toISOString(),
-        })
+      const data = await aiAgentApi.chatStream(
+        { message: text, clientMessageId },
+        {
+          signal: controller.signal,
+          onEvent: (evt) => {
+            if (!evt || typeof evt !== 'object') return;
+            if (evt.type === 'round_start') {
+              liveAssistant.statusText =
+                evt.round > 1 ? `正在进行第 ${evt.round} 轮推理与数据核对…` : '正在思考分析…';
+            } else if (evt.type === 'tool_start' && evt.step) {
+              liveAssistant.statusText = `正在执行：${evt.step.title || evt.step.name}`;
+              liveAssistant.toolSteps = [
+                ...liveAssistant.toolSteps.filter((s) => s.id !== evt.step.id),
+                { ...evt.step, running: true, ok: true },
+              ];
+            } else if (evt.type === 'tool_end' && evt.step) {
+              const idx = liveAssistant.toolSteps.findIndex((s) => s.id === evt.step.id);
+              const finishedStep = { ...evt.step, running: false };
+              if (idx >= 0) {
+                const nextSteps = [...liveAssistant.toolSteps];
+                nextSteps[idx] = finishedStep;
+                liveAssistant.toolSteps = nextSteps;
+              } else {
+                liveAssistant.toolSteps = [...liveAssistant.toolSteps, finishedStep];
+              }
+              liveAssistant.statusText = '正在整理工具结果…';
+            } else if (evt.type === 'summarizing') {
+              liveAssistant.statusText = '正在汇总生成报告…';
+            } else if (evt.type === 'reply_chunk' && typeof evt.delta === 'string') {
+              liveAssistant.statusText = '';
+              liveAssistant.content += evt.delta;
+            }
+          },
+        }
       );
+
+      if (data?.userMessageId) {
+        liveUser.id = String(data.userMessageId);
+      }
+      if (data?.assistantMessageId) {
+        liveAssistant.id = String(data.assistantMessageId);
+      }
+      liveAssistant.content = data?.reply || liveAssistant.content || '已完成查询。';
+      liveAssistant.model = data?.model || liveAssistant.model || null;
+      if (Array.isArray(data?.toolSteps)) {
+        liveAssistant.toolSteps = data.toolSteps;
+      }
+      if (Array.isArray(data?.pendingOperations)) {
+        liveAssistant.pendingOperations = data.pendingOperations;
+      }
+      liveAssistant.streaming = false;
+      liveAssistant.statusText = '';
       return true;
     } catch (err) {
-      const msg = extractErrorMessage(err, 'AI 服务暂时不可用，请稍后重试');
-      messages.value.push(
-        normalizeMessage({
-          id: createLocalId(),
-          role: 'assistant',
-          content: `处理异常：${msg}`,
-          failed: true,
-          createdAt: new Date().toISOString(),
-        })
+      liveAssistant.streaming = false;
+      liveAssistant.statusText = '';
+      liveAssistant.toolSteps = liveAssistant.toolSteps.map((s) =>
+        s.running ? { ...s, running: false, ok: false, summary: '已中断' } : s
       );
+      if (isAbortError(err)) {
+        liveAssistant.content = liveAssistant.content
+          ? `${liveAssistant.content}\n\n*（已手动停止生成）*`
+          : '已停止本次生成。';
+        liveAssistant.failed = true;
+        return false;
+      }
+      const msg = extractErrorMessage(err, 'AI 服务暂时不可用，请稍后重试');
+      liveAssistant.content = `处理异常：${msg}`;
+      liveAssistant.failed = true;
       return false;
     } finally {
+      if (activeAbortController === controller) {
+        activeAbortController = null;
+      }
       loading.value = false;
     }
   }
 
   async function clearChat() {
-    if (loading.value) return false;
+    if (loading.value) {
+      stopGeneration();
+    }
     await aiAgentApi.clearHistory();
     messages.value = [];
     hasMore.value = false;
@@ -211,6 +290,7 @@ export const useAiAgentStore = defineStore('aiAgent', () => {
     drawerVisible,
     pendingActionIds,
     reset,
+    stopGeneration,
     ensureLoaded,
     loadHistory,
     sendMessage,

@@ -1,10 +1,10 @@
 /**
  * KaconErpTools.js
- * @description 内置 Kacon Bot 8 大 ERP/MES 读写工具集与安全权限守卫
+ * @description 内置 Kacon Bot 8 大 ERP/MES 读写工具集与企业级权限/审计守卫
  * 安全边界：
- * - 查询类工具全员可用（强制只读 SQL 护栏、禁 SELECT *、自动 LIMIT）
- * - 业务 API 写入工具（erp_create_material / erp_call_backend_api）透传当前登录用户 JWT，走 ERP 原生 RBAC 权限校验
- * - 直接写 SQL 工具（erp_execute_write_sql）仅限管理员，且强制生成待确认操作单（落库 ai_operations），由管理员在界面点击「确认执行」后方才落库
+ * - 查询类工具：联动 PermissionService 与 desensitizer 校验角色表级与价格列级权限，屏蔽系统内部凭证表
+ * - 业务 API 写入工具：透传当前登录用户 JWT、真实客户端 IP、请求 ID 与取消信号，走 ERP 原生 RBAC 与业务审计
+ * - 直接写 SQL 工具：仅限管理员 + 禁写核心安全/审计/法定总账表 + 界面二次确认 + 事务影响行数上限自动回滚 + AuditLogService 全量审计留痕
  */
 
 const crypto = require('crypto');
@@ -12,24 +12,40 @@ const http = require('http');
 const { pool } = require('../../config/db');
 const { normalizeId } = require('../../utils/safeParseId');
 const { operationError, payloadHash, parseStoredJson } = require('../../utils/operationIdentity');
+const { resolvePriceViewCapabilities } = require('../../utils/desensitizer');
 const PermissionService = require('../PermissionService');
-const { ErpSqlGuard, validateWriteQuery, stripTrailingSemicolons } = require('./ErpSqlGuard');
+const AuditLogService = require('../system/AuditLogService');
+const {
+  ErpSqlGuard,
+  DEFAULT_MAX_WRITE_AFFECTED_ROWS,
+  validateWriteQuery,
+  stripTrailingSemicolons,
+} = require('./ErpSqlGuard');
 
 const WRITE_SQL_CONFIRM_TTL_MS = 15 * 60 * 1000;
 const UUID_PATTERN = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
+
+const CONCURRENCY_SAFE_TOOLS = new Set([
+  'erp_get_current_user',
+  'erp_query_production_plans',
+  'erp_list_tables',
+  'erp_describe_table',
+  'erp_execute_readonly_sql',
+]);
 
 const ERP_SYSTEM_PROMPT = `你是 Kacon ERP / MES 企业级智能助手，已原生内置在 Kacon ERP 系统中，直接连接 MySQL 8.x 数据库（mes）与 ERP 后端业务接口。
 
 工作原则（必须严格遵守）：
 1. **数据必须真实查库，严禁编造或猜测数字**。凡是涉及物料、规格型号、BOM、库存、销售订单/出库/销售额、采购、生产计划/任务、工单、质检、设备异常、财务、人员的问题，必须直接调用工具查询真实数据。
 2. **先探表再写 SQL，禁止凭空猜表名或字段名**：
-   - 不确定表名时，先调用 \`erp_list_tables\`（支持英文表名或中文注释搜索，例如搜索 \`sales\`、\`销售\`、\`inventory\`、\`bom\`、\`material\`）。
+   - 不确定表名时，先调用 \`erp_list_tables\`（支持英文表名或中文注释搜索，例如搜索 \`sales\`、\`销售\`、\`inventory\`、\`bom\`、\`material\`）。可同时并发查询多张候选表结构。
    - 写查询 SQL 前，调用 \`erp_describe_table\` 核对准确列名、类型与中文注释。
-   - 使用 \`erp_execute_readonly_sql\` 执行安全的只读查询（严禁 \`SELECT *\`，必须显式列出字段；注意 MySQL 8.x 保留字如 \`rows\`、\`groups\`、\`rank\`、\`system\` 不可直接作未加反引号的别名，应改用 \`row_count\`、\`order_count\` 等；查询软删除表时注意 \`deleted_at IS NULL\` 及排除已取消/作废单据）。
-   - 查型号（如 \`HRF-HD62YB MR\`）时，注意在 \`materials\` 的 \`specs\` / \`name\` / \`code\` 或销售明细表对应型号字段用模糊匹配（\`LIKE '%HRF-HD62YB%'\`）与精确匹配核对，避免因为空格、横杠或别名漏查。
+   - 使用 \`erp_execute_readonly_sql\` 执行安全的只读查询（严禁 \`SELECT *\` 或 \`t.*\`，必须显式列出字段；注意 MySQL 8.x 保留字如 \`rows\`、\`groups\`、\`rank\`、\`system\` 不可直接作未加反引号的别名，应改用 \`row_count\`、\`order_count\` 等；查询软删除表时注意 \`deleted_at IS NULL\` 及排除已取消/作废单据）。
+   - 查型号（如 \`HRF-HD62YB MR\`）时，注意在 \`materials\` 的 \`specs\` / \`name\` / \`code\` 或销售明细表对应型号字段用模糊匹配与精确匹配核对，避免因为空格、横杠或别名漏查。
+   - 若工具返回权限不足（例如当前非管理员员工无财务/单价查看权限），请如实告知用户权限限制，不要反复重试被拦截的敏感字段。
 3. **业务写入优先走正式接口，直接写 SQL 仅限管理员且需确认**：
    - 新增物料优先使用 \`erp_create_material\`；其他标准业务写操作优先使用 \`erp_call_backend_api\`（会自动以当前登录员工的 JWT 执行完整 RBAC 权限与业务校验）。
-   - 仅当没有合适业务接口且当前用户为管理员时，才可使用 \`erp_execute_write_sql\`：执行 \`UPDATE\` / \`DELETE\` 前必须先用 \`erp_execute_readonly_sql\` 查出受影响记录并告知用户；该工具不会直接修改数据库，而是生成一张**待确认卡片**交由管理员在界面点击「确认执行」。
+   - 仅当没有合适业务接口且当前用户为管理员时，才可使用 \`erp_execute_write_sql\`（核心安全/权限/审计/总账凭证表严禁直写）：执行 \`UPDATE\` / \`DELETE\` 前必须先用 \`erp_execute_readonly_sql\` 查出受影响记录并告知用户，严禁使用 \`WHERE 1=1\` 等恒真条件；该工具会生成**待确认卡片**交由管理员在界面点击「确认执行」（单次默认超过 100 行会自动回滚保护）。
 4. **回答专业清晰**：
    - 用简洁中文回复，金额统一保留两位小数并标注单位（如 ¥ / 元），数量标注单位，重要汇总优先使用 Markdown 表格呈现。
    - 若查询结果为空，说明已检索的表与条件，并给出可进一步排查的方向。`;
@@ -40,7 +56,7 @@ const OPENAI_TOOLS = [
     function: {
       name: 'erp_get_current_user',
       description:
-        '读取当前已登录企业 ERP 员工的身份信息（ID、用户名、姓名、角色、部门及是否管理员），用于确认当前操作人或权限范围。',
+        '读取当前已登录企业 ERP 员工的身份信息（ID、用户名、姓名、角色、部门、是否管理员及价格查看权限），用于确认当前操作人或权限范围。',
       parameters: {
         type: 'object',
         properties: {},
@@ -82,7 +98,7 @@ const OPENAI_TOOLS = [
     function: {
       name: 'erp_list_tables',
       description:
-        '检索 ERP/MES 数据库（mes）中的业务表列表（含英文表名、估算行数、中文表说明），支持按英文表名或中文业务关键词搜索。',
+        '检索当前用户有权限查看的 ERP/MES 数据库（mes）业务表列表（含英文表名、估算行数、中文表说明），支持按英文表名或中文业务关键词搜索。',
       parameters: {
         type: 'object',
         properties: {
@@ -118,13 +134,13 @@ const OPENAI_TOOLS = [
     function: {
       name: 'erp_execute_readonly_sql',
       description:
-        '在 MySQL 8.x 数据库（mes）上执行安全的只读 SELECT / WITH / SHOW / DESCRIBE / EXPLAIN 查询（严禁 SELECT *）。',
+        '在 MySQL 8.x 数据库（mes）上执行安全的只读 SELECT / WITH / SHOW / DESCRIBE / EXPLAIN 查询（严禁 SELECT * 或 t.*，受当前用户角色与价格权限约束）。',
       parameters: {
         type: 'object',
         properties: {
           sql: {
             type: 'string',
-            description: '只读 SQL 语句。必须显式列出查询字段（禁止 SELECT *），建议加 WHERE 和 LIMIT。',
+            description: '只读 SQL 语句。必须显式列出查询字段（禁止 SELECT * 及 t.*），建议加 WHERE 和 LIMIT。',
           },
         },
         required: ['sql'],
@@ -186,13 +202,13 @@ const OPENAI_TOOLS = [
     function: {
       name: 'erp_execute_write_sql',
       description:
-        '提交一条受控 DML 写 SQL（INSERT / UPDATE / DELETE / REPLACE）等待管理员在页面点击「确认执行」。仅限管理员；严禁 DDL；UPDATE/DELETE 必须带顶层 WHERE 条件且须先用只读 SQL 查明影响范围。',
+        '提交一条受控 DML 写 SQL（INSERT / UPDATE / DELETE / REPLACE）等待管理员在页面点击「确认执行」。仅限管理员；严禁 DDL 与核心安全/总账表；UPDATE/DELETE 必须带非恒真顶层 WHERE 条件且须先查明影响范围。',
       parameters: {
         type: 'object',
         properties: {
           sql: {
             type: 'string',
-            description: 'DML 写入 SQL 语句。UPDATE / DELETE 必须带明确的顶层 WHERE 条件。',
+            description: 'DML 写入 SQL 语句。UPDATE / DELETE 必须带明确的业务 WHERE 条件（禁止 WHERE 1=1）。',
           },
           reason: {
             type: 'string',
@@ -201,6 +217,10 @@ const OPENAI_TOOLS = [
           affectedSummary: {
             type: 'string',
             description: '根据前置只读查询得出的影响范围摘要（如受影响单号与记录数）。',
+          },
+          maxAffectedRows: {
+            type: 'integer',
+            description: '可选：单次允许修改的最大行数阈值（1-500，默认 100；超出将自动事务回滚）。',
           },
         },
         required: ['sql', 'reason'],
@@ -262,6 +282,50 @@ function getRequestUserId(req) {
   return id;
 }
 
+function extractClientIp(req) {
+  const xff = req?.headers?.['x-forwarded-for'];
+  if (typeof xff === 'string' && xff.trim()) {
+    return xff.split(',')[0].trim().slice(0, 64);
+  }
+  const realIp = req?.headers?.['x-real-ip'];
+  if (typeof realIp === 'string' && realIp.trim()) {
+    return realIp.trim().slice(0, 64);
+  }
+  return String(req?.ip || req?.socket?.remoteAddress || '127.0.0.1').slice(0, 64);
+}
+
+async function resolveAccessContext(req, dbPool = pool) {
+  if (req && req._aiAccessContext) return req._aiAccessContext;
+  const userId = getRequestUserId(req);
+  const isAdmin = Boolean(await PermissionService.isAdmin(userId, dbPool));
+  let permissions = Array.isArray(req?.userPermissions) ? req.userPermissions : null;
+
+  if (!isAdmin && !permissions) {
+    if (typeof PermissionService.getUserPermissions === 'function') {
+      permissions = (await PermissionService.getUserPermissions(userId)) || [];
+    } else if (typeof PermissionService.getUserRolePermissions === 'function') {
+      permissions = (await PermissionService.getUserRolePermissions(userId, dbPool)) || [];
+    } else {
+      permissions = [];
+    }
+  }
+
+  const priceCapabilities = isAdmin
+    ? { all: true, sales: true, purchase: true, general: true }
+    : resolvePriceViewCapabilities(permissions || []);
+
+  const ctx = {
+    userId,
+    isAdmin,
+    permissions: isAdmin ? ['*'] : permissions || [],
+    priceCapabilities,
+  };
+  if (req && typeof req === 'object') {
+    req._aiAccessContext = ctx;
+  }
+  return ctx;
+}
+
 function extractCallerBearerToken(req) {
   const authHeader = req?.headers?.authorization || req?.headers?.Authorization;
   if (typeof authHeader === 'string' && /^Bearer\s+\S+/i.test(authHeader.trim())) {
@@ -299,10 +363,17 @@ function validateInternalApiPath(rawPath) {
   return trimmed;
 }
 
-function callInternalErpApi(req, method, rawPath, body) {
+function callInternalErpApi(req, method, rawPath, body, options = {}) {
+  const { signal } = options;
+  if (signal?.aborted) {
+    return Promise.reject(Object.assign(new Error('请求已取消'), { code: 'ABORT_ERR', name: 'AbortError' }));
+  }
+
   const normalizedMethod = String(method || 'GET').toUpperCase();
   if (!['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(normalizedMethod)) {
-    return Promise.reject(operationError(`不支持的 HTTP 方法: ${normalizedMethod}`, 400, 'VALIDATION_ERROR'));
+    return Promise.reject(
+      operationError(`不支持的 HTTP 方法: ${normalizedMethod}`, 400, 'VALIDATION_ERROR')
+    );
   }
   const path = validateInternalApiPath(rawPath);
   const bearer = extractCallerBearerToken(req);
@@ -316,7 +387,22 @@ function callInternalErpApi(req, method, rawPath, body) {
   const headers = {
     Authorization: bearer,
     Accept: 'application/json',
+    'X-Forwarded-For': extractClientIp(req),
   };
+
+  const requestId = req?.headers?.['x-request-id'];
+  if (typeof requestId === 'string' && requestId.trim() && !/[\r\n]/.test(requestId)) {
+    headers['X-Request-Id'] = requestId.trim().slice(0, 128);
+  }
+  const userAgent = req?.headers?.['user-agent'];
+  if (typeof userAgent === 'string' && userAgent.trim() && !/[\r\n]/.test(userAgent)) {
+    headers['User-Agent'] = userAgent.trim().slice(0, 256);
+  }
+  const dataYear = req?.headers?.['x-data-year'];
+  if (typeof dataYear === 'string' && /^\d{4}$/.test(dataYear.trim())) {
+    headers['X-Data-Year'] = dataYear.trim();
+  }
+
   let payloadText = null;
   if (body !== undefined && !['GET', 'HEAD'].includes(normalizedMethod)) {
     payloadText = typeof body === 'string' ? body : JSON.stringify(body);
@@ -325,6 +411,14 @@ function callInternalErpApi(req, method, rawPath, body) {
   }
 
   return new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = (fn, val) => {
+      if (settled) return;
+      settled = true;
+      if (signal) signal.removeEventListener('abort', onAbort);
+      fn(val);
+    };
+
     const request = http.request(
       {
         hostname: '127.0.0.1',
@@ -350,22 +444,43 @@ function callInternalErpApi(req, method, rawPath, body) {
           } catch {
             // keep text
           }
-          resolve({ status: response.statusCode || 500, data: parsed });
+          finish(resolve, { status: response.statusCode || 500, data: parsed });
         });
       }
     );
+
+    const onAbort = () => {
+      const abortErr = Object.assign(new Error('请求已取消'), { code: 'ABORT_ERR', name: 'AbortError' });
+      request.destroy(abortErr);
+      finish(reject, abortErr);
+    };
+    if (signal) {
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+
     request.on('timeout', () => {
       request.destroy(new Error(`调用内部 ERP 接口超时 (${path})`));
     });
     request.on('error', (err) => {
-      reject(new Error(`调用 ERP 接口失败 (${path}): ${err.message}`));
+      if (err?.code === 'ABORT_ERR') {
+        finish(reject, err);
+        return;
+      }
+      finish(reject, new Error(`调用 ERP 接口失败 (${path}): ${err.message}`));
     });
     if (payloadText !== null) request.write(payloadText);
     request.end();
   });
 }
 
-async function createPendingWriteSqlOperation({ sql, reason, affectedSummary, req, dbPool = pool }) {
+async function createPendingWriteSqlOperation({
+  sql,
+  reason,
+  affectedSummary,
+  maxAffectedRows,
+  req,
+  dbPool = pool,
+}) {
   const userId = getRequestUserId(req);
   const isAdmin = await PermissionService.isAdmin(userId, dbPool);
   if (!isAdmin) {
@@ -381,6 +496,11 @@ async function createPendingWriteSqlOperation({ sql, reason, affectedSummary, re
     return { ok: false, error: check.reason || '写 SQL 未通过安全护栏校验' };
   }
 
+  const safeRowCap =
+    Number.isInteger(maxAffectedRows) && maxAffectedRows >= 1 && maxAffectedRows <= 500
+      ? maxAffectedRows
+      : DEFAULT_MAX_WRITE_AFFECTED_ROWS;
+
   const cleanSql = stripTrailingSemicolons(sql);
   const cleanReason = String(reason || '').trim().slice(0, 300) || '管理员受控 SQL 写入';
   const cleanSummary = String(affectedSummary || '').trim().slice(0, 500);
@@ -391,16 +511,20 @@ async function createPendingWriteSqlOperation({ sql, reason, affectedSummary, re
   const argsPayload = {
     sql: cleanSql,
     operation: check.operation,
+    targetTable: check.targetTable || null,
     reason: cleanReason,
     affectedSummary: cleanSummary,
+    maxAffectedRows: safeRowCap,
   };
   const previewPayload = {
     type: 'write_sql_confirmation',
     operationId,
     operation: check.operation,
+    targetTable: check.targetTable || null,
     sql: cleanSql,
     reason: cleanReason,
     affectedSummary: cleanSummary,
+    maxAffectedRows: safeRowCap,
     requiresDeleteWarning: check.operation === 'DELETE',
     expiresAt: expiresAt.toISOString(),
   };
@@ -414,11 +538,11 @@ async function createPendingWriteSqlOperation({ sql, reason, affectedSummary, re
     [
       operationId,
       userId,
-      'admin:v1',
+      'admin:v2',
       payloadHash({ userId, role: 'admin' }),
       'erp_execute_write_sql',
       JSON.stringify(argsPayload),
-      JSON.stringify({ sql: cleanSql, operation: check.operation }),
+      JSON.stringify({ sql: cleanSql, operation: check.operation, targetTable: check.targetTable }),
       payloadHash({ sql: cleanSql, operation: check.operation }),
       JSON.stringify(previewPayload),
       confirmationToken,
@@ -434,9 +558,11 @@ async function createPendingWriteSqlOperation({ sql, reason, affectedSummary, re
       confirmationToken,
       toolName: 'erp_execute_write_sql',
       operation: check.operation,
+      targetTable: check.targetTable || null,
       sql: cleanSql,
       reason: cleanReason,
       affectedSummary: cleanSummary,
+      maxAffectedRows: safeRowCap,
       requiresDeleteWarning: check.operation === 'DELETE',
       status: 'pending',
       expiresAt: expiresAt.toISOString(),
@@ -452,6 +578,40 @@ function tokensEqual(expected, received) {
   const b = Buffer.from(received, 'utf8');
   if (a.length !== b.length) return false;
   return crypto.timingSafeEqual(a, b);
+}
+
+async function writeOperationAuditLog({ req, userId, operationId, args, result, finalStatus }) {
+  try {
+    await AuditLogService.log({
+      request_id: req?.headers?.['x-request-id'] || operationId,
+      operator_id: userId,
+      operator_name: req?.user?.username || req?.user?.realName || `user:${userId}`,
+      module: 'AI_AGENT',
+      action: `AI_SQL_${result.operation || args.operation || 'WRITE'}`,
+      method: req?.method || 'POST',
+      path: req?.originalUrl || `/api/ai-agent/operations/${operationId}/confirm`,
+      target_table: result.targetTable || args.targetTable || 'mes',
+      target_id: operationId,
+      new_payload: {
+        operationId,
+        status: finalStatus,
+        operation: result.operation || args.operation,
+        targetTable: result.targetTable || args.targetTable || null,
+        reason: args.reason || '',
+        affectedSummary: args.affectedSummary || '',
+        sql: args.sql,
+        affectedRows: result.affectedRows ?? 0,
+        insertId: result.insertId ?? null,
+        rolledBack: Boolean(result.rolledBack),
+        error: result.ok ? null : result.error,
+      },
+      ip_address: extractClientIp(req),
+      user_agent: req?.headers?.['user-agent'] || null,
+      response_status: result.ok ? 200 : 400,
+    });
+  } catch {
+    // AuditLogService 内部已有本地 ndjson 兜底，此处不覆盖原始业务回执
+  }
 }
 
 async function confirmWriteSqlOperation(operationId, confirmationToken, req, dbPool = pool) {
@@ -506,17 +666,21 @@ async function confirmWriteSqlOperation(operationId, confirmationToken, req, dbP
   }
 
   const args = parseStoredJson(op.args_json) || {};
-  const result = await ErpSqlGuard.executeWriteQuery(args.sql, dbPool);
+  const result = await ErpSqlGuard.executeWriteQuery(args.sql, dbPool, {
+    maxAffectedRows: args.maxAffectedRows || DEFAULT_MAX_WRITE_AFFECTED_ROWS,
+  });
   const finalStatus = result.ok ? 'completed' : 'failed';
   const receipt = {
     operationId,
     status: finalStatus,
     operation: result.operation || args.operation,
+    targetTable: result.targetTable || args.targetTable || null,
     sql: args.sql,
     reason: args.reason || '',
     affectedRows: result.affectedRows ?? 0,
     insertId: result.insertId ?? null,
     changedRows: result.changedRows ?? null,
+    rolledBack: Boolean(result.rolledBack),
     executionTimeMs: result.executionTimeMs ?? 0,
     error: result.ok ? null : result.error,
     completedAt: new Date().toISOString(),
@@ -526,6 +690,15 @@ async function confirmWriteSqlOperation(operationId, confirmationToken, req, dbP
     `UPDATE ai_operations SET status = ?, response_json = ?, completed_at = NOW() WHERE id = ?`,
     [finalStatus, JSON.stringify(receipt), operationId]
   );
+
+  await writeOperationAuditLog({
+    req,
+    userId,
+    operationId,
+    args,
+    result,
+    finalStatus,
+  });
 
   if (!result.ok) {
     throw operationError(result.error || '写 SQL 执行失败', 400, 'SQL_WRITE_FAILED');
@@ -587,22 +760,21 @@ async function getWriteSqlOperation(operationId, req, dbPool = pool) {
 
 async function executeTool(name, rawArgs = {}, context = {}) {
   const args = rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs) ? rawArgs : {};
-  const { req, dbPool = pool, internalApiCaller = callInternalErpApi } = context;
+  const { req, signal, dbPool = pool, internalApiCaller = callInternalErpApi } = context;
 
   switch (name) {
     case 'erp_get_current_user': {
-      const userId = getRequestUserId(req);
-      const isAdmin = await PermissionService.isAdmin(userId, dbPool);
+      const accessCtx = await resolveAccessContext(req, dbPool);
       const [rows] = await dbPool.query(
         'SELECT id, employee_no, username, real_name, email, role, department, position FROM users WHERE id = ? LIMIT 1',
-        [userId]
+        [accessCtx.userId]
       );
       const userRow = rows?.[0] || {};
       return {
         ok: true,
         authenticated: true,
         user: {
-          id: userId,
+          id: accessCtx.userId,
           employeeNo: userRow.employee_no || null,
           username: userRow.username || req?.user?.username || null,
           realName: userRow.real_name || req?.user?.realName || null,
@@ -610,7 +782,8 @@ async function executeTool(name, rawArgs = {}, context = {}) {
           department: userRow.department || null,
           position: userRow.position || null,
           email: userRow.email || null,
-          isAdmin,
+          isAdmin: accessCtx.isAdmin,
+          priceCapabilities: accessCtx.priceCapabilities,
         },
       };
     }
@@ -618,14 +791,20 @@ async function executeTool(name, rawArgs = {}, context = {}) {
     case 'erp_query_production_plans':
       return ErpSqlGuard.queryProductionPlans(args, dbPool);
 
-    case 'erp_list_tables':
-      return ErpSqlGuard.getTables(args.keyword, dbPool);
+    case 'erp_list_tables': {
+      const accessCtx = await resolveAccessContext(req, dbPool);
+      return ErpSqlGuard.getTables(args.keyword, dbPool, accessCtx);
+    }
 
-    case 'erp_describe_table':
-      return ErpSqlGuard.describeTable(args.tableName, dbPool);
+    case 'erp_describe_table': {
+      const accessCtx = await resolveAccessContext(req, dbPool);
+      return ErpSqlGuard.describeTable(args.tableName, dbPool, accessCtx);
+    }
 
-    case 'erp_execute_readonly_sql':
-      return ErpSqlGuard.executeSafeQuery(args.sql, dbPool);
+    case 'erp_execute_readonly_sql': {
+      const accessCtx = await resolveAccessContext(req, dbPool);
+      return ErpSqlGuard.executeSafeQuery(args.sql, dbPool, accessCtx);
+    }
 
     case 'erp_create_material': {
       if (!args.code || !args.name) {
@@ -644,7 +823,9 @@ async function executeTool(name, rawArgs = {}, context = {}) {
       if (args.price !== undefined) payload.price = args.price;
       if (args.remark !== undefined) payload.remark = args.remark;
 
-      const res = await internalApiCaller(req, 'POST', '/api/base-data/materials', payload);
+      const res = await internalApiCaller(req, 'POST', '/api/base-data/materials', payload, {
+        signal,
+      });
       if (res.status < 200 || res.status >= 300) {
         const msg = res.data?.message || res.data?.error || `HTTP ${res.status}`;
         return { ok: false, status: res.status, error: `新增物料失败 (HTTP ${res.status}): ${msg}` };
@@ -653,7 +834,7 @@ async function executeTool(name, rawArgs = {}, context = {}) {
     }
 
     case 'erp_call_backend_api': {
-      const res = await internalApiCaller(req, args.method, args.path, args.body);
+      const res = await internalApiCaller(req, args.method, args.path, args.body, { signal });
       if (res.status < 200 || res.status >= 300) {
         const msg = res.data?.message || res.data?.error || `HTTP ${res.status}`;
         return { ok: false, status: res.status, error: `ERP API 错误 (HTTP ${res.status}): ${msg}` };
@@ -666,6 +847,7 @@ async function executeTool(name, rawArgs = {}, context = {}) {
         sql: args.sql,
         reason: args.reason,
         affectedSummary: args.affectedSummary,
+        maxAffectedRows: args.maxAffectedRows,
         req,
         dbPool,
       });
@@ -678,7 +860,9 @@ async function executeTool(name, rawArgs = {}, context = {}) {
 module.exports = {
   ERP_SYSTEM_PROMPT,
   OPENAI_TOOLS,
+  CONCURRENCY_SAFE_TOOLS,
   presentToolCall,
+  resolveAccessContext,
   executeTool,
   validateInternalApiPath,
   callInternalErpApi,

@@ -1,20 +1,27 @@
 /**
  * AIAgentService.js
- * @description 原生内置 Kacon ERP 多轮 Tool-Calling 智能体引擎（参考 F:\kacon bot 重构）
- * 采用标准 OpenAI Function Calling 循环，结合 8 大受控 ERP 工具自主探索表结构、查询数据并调用业务接口。
+ * @description 原生内置 Kacon ERP 多轮 Tool-Calling 智能体引擎
+ * 增强特性：
+ * - 东八区/本地精准业务日期上下文（避免 UTC 跨零点日期偏差）
+ * - 同轮只读工具并发执行（Promise.all 受控并发度 4，保持结果确定性顺序）
+ * - 连续重复错误工具调用检测与死循环熔断
+ * - 实时生命周期事件回调 onEvent（支撑 SSE 实时工具执行轨迹与流式回复推送）
  */
 
 const { logger } = require('../../utils/logger');
+const { currentDateString } = require('../../utils/dateUtils');
 const UnifiedAIClient = require('./UnifiedAIClient');
 const {
   ERP_SYSTEM_PROMPT,
   OPENAI_TOOLS,
+  CONCURRENCY_SAFE_TOOLS,
   presentToolCall,
   executeTool,
 } = require('./KaconErpTools');
 const { requestAbortError, throwIfRequestAborted } = require('./aiRequestAbort');
 
 const MAX_TOOL_ROUNDS = 8;
+const MAX_PARALLEL_READ_TOOLS = 4;
 const MAX_HISTORY_MESSAGES = 12;
 const MAX_TOOL_OUTPUT_CHARS = 12000;
 const MAX_TRACE_PREVIEW_CHARS = 2400;
@@ -32,6 +39,21 @@ function parseToolArguments(raw) {
   }
 }
 
+function canonicalToolFingerprint(toolName, args) {
+  const canonical = (val) => {
+    if (Array.isArray(val)) return val.map(canonical);
+    if (val && typeof val === 'object') {
+      return Object.fromEntries(
+        Object.keys(val)
+          .sort()
+          .map((k) => [k, canonical(val[k])])
+      );
+    }
+    return val;
+  };
+  return `${toolName}::${JSON.stringify(canonical(args))}`;
+}
+
 function truncateText(text, limit) {
   const str = String(text ?? '');
   if (str.length <= limit) return str;
@@ -45,6 +67,7 @@ function serializeToolOutputForModel(result) {
         pendingConfirmation: true,
         operationId: result.pendingOperation?.operationId,
         operation: result.pendingOperation?.operation,
+        targetTable: result.pendingOperation?.targetTable,
         sql: result.pendingOperation?.sql,
         reason: result.pendingOperation?.reason,
         message: result.message,
@@ -66,7 +89,7 @@ function buildTraceSummary(name, result) {
     case 'erp_list_tables':
       return `匹配到 ${result.tableCount ?? 0} 张表`;
     case 'erp_describe_table':
-      return `${result.tableName}（${result.columns?.length ?? 0} 个字段）`;
+      return `${result.tableName || result.table || '表结构'}（${result.columns?.length ?? 0} 个字段）`;
     case 'erp_query_production_plans':
       return `返回 ${result.rowCount ?? 0} 条计划记录`;
     case 'erp_execute_readonly_sql':
@@ -97,6 +120,7 @@ function buildTracePreview(name, args, result) {
     return {
       operationId: result.pendingOperation.operationId,
       operation: result.pendingOperation.operation,
+      targetTable: result.pendingOperation.targetTable,
       sql: result.pendingOperation.sql,
       reason: result.pendingOperation.reason,
     };
@@ -108,10 +132,10 @@ function buildTracePreview(name, args, result) {
 
 function buildSystemMessage(req) {
   const user = req?.user || {};
-  const today = new Date().toISOString().slice(0, 10);
+  const today = currentDateString();
   const identityLine = user.username
-    ? `\n\n当前会话上下文：日期 ${today}；登录账号 ${user.username}${user.realName ? `（${user.realName}）` : ''}，角色 ${user.role || '未知'}。`
-    : `\n\n当前会话上下文：日期 ${today}。`;
+    ? `\n\n当前会话上下文：本地业务日期 ${today}；登录账号 ${user.username}${user.realName ? `（${user.realName}）` : ''}，角色 ${user.role || '未知'}。`
+    : `\n\n当前会话上下文：本地业务日期 ${today}。`;
   return `${ERP_SYSTEM_PROMPT}${identityLine}`;
 }
 
@@ -135,26 +159,51 @@ function bindRequestAbortSignal(req) {
       controller.abort(requestAbortError());
     }
   };
+  const onClose = () => {
+    if (!req?.complete) onAborted();
+  };
   if (req?.aborted) {
     onAborted();
   } else if (req && typeof req.on === 'function') {
     req.on('aborted', onAborted);
-    req.on('close', () => {
-      if (!req.complete) onAborted();
-    });
+    req.on('close', onClose);
   }
   return {
     signal: controller.signal,
     cleanup: () => {
       if (req && typeof req.off === 'function') {
         req.off('aborted', onAborted);
+        req.off('close', onClose);
       }
     },
   };
 }
 
+function safeEmit(onEvent, payload) {
+  if (typeof onEvent !== 'function') return;
+  try {
+    onEvent(payload);
+  } catch {
+    // Never let observer callbacks interrupt business execution
+  }
+}
+
+async function runWithConcurrencyLimit(items, concurrency, worker) {
+  const results = new Array(items.length);
+  let nextIndex = 0;
+  const runners = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+    while (nextIndex < items.length) {
+      const idx = nextIndex;
+      nextIndex += 1;
+      results[idx] = await worker(items[idx], idx);
+    }
+  });
+  await Promise.all(runners);
+  return results;
+}
+
 class AIAgentService {
-  static async chat({ message, history = [], req, executeToolImpl = executeTool }) {
+  static async chat({ message, history = [], req, onEvent = null, executeToolImpl = executeTool }) {
     const userText = typeof message === 'string' ? message.trim() : '';
     if (!userText) {
       const err = new Error('请输入对话内容');
@@ -173,6 +222,7 @@ class AIAgentService {
     const deadline = Date.now() + AGENT_REQUEST_TIMEOUT_MS;
     const toolSteps = [];
     const pendingOperations = [];
+    const seenToolCalls = new Map();
     let finalModel = null;
 
     const messages = [
@@ -181,11 +231,77 @@ class AIAgentService {
       { role: 'user', content: userText },
     ];
 
+    const executeOneCall = async (call) => {
+      throwIfRequestAborted(signal);
+      const toolName = call.function?.name;
+      const parsedArgs = parseToolArguments(call.function?.arguments);
+      const presentation = presentToolCall(toolName, parsedArgs);
+      const startedAt = Date.now();
+
+      safeEmit(onEvent, {
+        type: 'tool_start',
+        step: {
+          id: call.id,
+          name: toolName,
+          title: presentation.title,
+          kind: presentation.kind,
+        },
+      });
+
+      const fingerprint = canonicalToolFingerprint(toolName, parsedArgs);
+      const prevRecord = seenToolCalls.get(fingerprint);
+      let result;
+
+      if (prevRecord && (prevRecord.failed || prevRecord.count >= 2)) {
+        result = {
+          ok: false,
+          error:
+            '死循环保护：检测到与前序轮次完全相同的重复工具调用，已拦截。请根据前序报错调整 SQL/表名/权限范围，或直接基于已有数据给出结论。',
+        };
+      } else {
+        try {
+          result = await executeToolImpl(toolName, parsedArgs, { req, signal });
+        } catch (toolError) {
+          if (toolError?.code === 'ABORT_ERR' || signal.aborted) {
+            throw toolError;
+          }
+          logger.warn('Kacon ERP Agent 工具执行异常', {
+            toolName,
+            code: toolError?.code || 'TOOL_ERROR',
+            message: toolError?.message,
+          });
+          result = { ok: false, error: toolError?.message || '工具执行失败' };
+        }
+        seenToolCalls.set(fingerprint, {
+          count: (prevRecord?.count || 0) + 1,
+          failed: result?.ok === false,
+        });
+      }
+
+      const durationMs = Math.max(0, Date.now() - startedAt);
+      const stepRecord = {
+        id: call.id,
+        name: toolName,
+        title: presentation.title,
+        kind: presentation.kind,
+        ok: result?.ok !== false,
+        durationMs,
+        summary: buildTraceSummary(toolName, result),
+        args: parsedArgs,
+        preview: buildTracePreview(toolName, parsedArgs, result),
+      };
+
+      safeEmit(onEvent, { type: 'tool_end', step: stepRecord });
+      return { call, toolName, result, stepRecord };
+    };
+
     try {
       let finalReply = '';
 
       for (let round = 0; round < MAX_TOOL_ROUNDS; round += 1) {
         throwIfRequestAborted(signal);
+        safeEmit(onEvent, { type: 'round_start', round: round + 1 });
+
         const completion = await UnifiedAIClient.createChatCompletion({
           serviceName: 'Kacon ERP Agent',
           messages,
@@ -199,7 +315,8 @@ class AIAgentService {
         finalModel = completion.model || finalModel;
 
         const toolCalls = Array.isArray(completion.toolCalls) ? completion.toolCalls : [];
-        const assistantContent = typeof completion.content === 'string' ? completion.content.trim() : '';
+        const assistantContent =
+          typeof completion.content === 'string' ? completion.content.trim() : '';
 
         if (toolCalls.length === 0) {
           finalReply = assistantContent || '已完成查询，暂无更多补充内容。';
@@ -219,42 +336,25 @@ class AIAgentService {
           })),
         });
 
-        for (const call of toolCalls) {
-          throwIfRequestAborted(signal);
-          const toolName = call.function?.name;
-          const parsedArgs = parseToolArguments(call.function?.arguments);
-          const presentation = presentToolCall(toolName, parsedArgs);
-          const startedAt = Date.now();
+        const allConcurrencySafe =
+          toolCalls.length > 1 &&
+          toolCalls.every((c) => CONCURRENCY_SAFE_TOOLS.has(c.function?.name));
 
-          let result;
-          try {
-            result = await executeToolImpl(toolName, parsedArgs, { req });
-          } catch (toolError) {
-            logger.warn('Kacon ERP Agent 工具执行异常', {
-              toolName,
-              code: toolError?.code || 'TOOL_ERROR',
-              message: toolError?.message,
-            });
-            result = { ok: false, error: toolError?.message || '工具执行失败' };
+        const outcomes = allConcurrencySafe
+          ? await runWithConcurrencyLimit(toolCalls, MAX_PARALLEL_READ_TOOLS, executeOneCall)
+          : [];
+
+        if (!allConcurrencySafe) {
+          for (const call of toolCalls) {
+            outcomes.push(await executeOneCall(call));
           }
+        }
 
-          const durationMs = Math.max(0, Date.now() - startedAt);
+        for (const { call, toolName, result, stepRecord } of outcomes) {
           if (result?.pendingConfirmation && result.pendingOperation) {
             pendingOperations.push(result.pendingOperation);
           }
-
-          toolSteps.push({
-            id: call.id,
-            name: toolName,
-            title: presentation.title,
-            kind: presentation.kind,
-            ok: result?.ok !== false,
-            durationMs,
-            summary: buildTraceSummary(toolName, result),
-            args: parsedArgs,
-            preview: buildTracePreview(toolName, parsedArgs, result),
-          });
-
+          toolSteps.push(stepRecord);
           messages.push({
             role: 'tool',
             tool_call_id: call.id,
@@ -266,6 +366,7 @@ class AIAgentService {
 
       if (!finalReply) {
         throwIfRequestAborted(signal);
+        safeEmit(onEvent, { type: 'summarizing' });
         const summaryCompletion = await UnifiedAIClient.createChatCompletion({
           serviceName: 'Kacon ERP Agent summary',
           messages: [
@@ -282,6 +383,17 @@ class AIAgentService {
         });
         finalModel = summaryCompletion.model || finalModel;
         finalReply = String(summaryCompletion.content || '').trim() || '已完成数据检索。';
+      }
+
+      // 向流式观察者渐进推送回复文本块，使前端实时呈现流畅打字效果
+      if (typeof onEvent === 'function' && finalReply) {
+        const chunkSize = 48;
+        for (let offset = 0; offset < finalReply.length; offset += chunkSize) {
+          safeEmit(onEvent, {
+            type: 'reply_chunk',
+            delta: finalReply.slice(offset, offset + chunkSize),
+          });
+        }
       }
 
       return {

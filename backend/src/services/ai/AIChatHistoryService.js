@@ -1,6 +1,10 @@
 /**
  * AIChatHistoryService.js
- * @description 按登录员工隔离的 AI 对话历史持久化服务（复用既有 ai_chat_timelines / ai_chat_messages / ai_operations 表）
+ * @description 按登录员工隔离的 AI 对话历史持久化服务
+ * 增强特性：
+ * - 多轮上下文注入历史待确认写 SQL 卡片的最新执行状态（已执行/已取消/待确认/已过期）
+ * - 异常与手动中断闭环落库（failed = 1 或已停止标记），杜绝刷新页面后出现孤立的用户提问
+ * - 透传 onEvent 生命周期回调以驱动 SSE 实时流式推送
  */
 
 const crypto = require('crypto');
@@ -38,9 +42,11 @@ function stripSensitiveOperationFields(pendingOperations = []) {
     operationId: op.operationId,
     toolName: op.toolName,
     operation: op.operation,
+    targetTable: op.targetTable || null,
     sql: op.sql,
     reason: op.reason,
     affectedSummary: op.affectedSummary || '',
+    maxAffectedRows: op.maxAffectedRows || 100,
     requiresDeleteWarning: Boolean(op.requiresDeleteWarning),
     status: op.status || 'pending',
     expiresAt: op.expiresAt || null,
@@ -114,6 +120,31 @@ function mapRowToClientMessage(row) {
   };
 }
 
+function enrichContextMessages(hydratedMessages) {
+  return hydratedMessages.map((msg) => {
+    if (
+      msg.role !== 'assistant' ||
+      !Array.isArray(msg.pendingOperations) ||
+      msg.pendingOperations.length === 0
+    ) {
+      return { role: msg.role, content: msg.content };
+    }
+    const opNotes = msg.pendingOperations
+      .map((op) => {
+        const affected =
+          op.status === 'completed' && op.result
+            ? `，实际影响 ${op.result.affectedRows ?? 0} 行`
+            : '';
+        return `[系统回执：写 SQL 确认单 ${op.operationId}（${op.operation} ${op.targetTable || ''}）当前状态=${op.status}${affected}]`;
+      })
+      .join('\n');
+    return {
+      role: 'assistant',
+      content: `${msg.content}\n\n${opNotes}`,
+    };
+  });
+}
+
 class AIChatHistoryService {
   static async get(req, query = {}, dbPool = pool) {
     const userId = getOwnerId(req);
@@ -175,7 +206,8 @@ class AIChatHistoryService {
     return { generation: Number(rows?.[0]?.generation || 2) };
   }
 
-  static async chat(body = {}, req, dbPool = pool) {
+  static async chat(body = {}, req, dbPool = pool, options = {}) {
+    const { onEvent = null, sanitizeErrorMessage = null } = options;
     const userId = getOwnerId(req);
     const message = typeof body.message === 'string' ? body.message.trim() : '';
     if (!message) {
@@ -187,26 +219,26 @@ class AIChatHistoryService {
 
     const generation = await getCurrentGeneration(userId, dbPool);
 
-    // Load recent turns from DB so follow-up questions preserve context even across refreshes
+    // 加载最近对话轮次并补充待确认 SQL 卡片的实时执行状态
     const [recentRows] = await dbPool.query(
-      `SELECT role, content
+      `SELECT id, client_message_id, role, content, payload_json, failed, created_at
        FROM ai_chat_messages
        WHERE user_id = ? AND generation = ? AND failed = 0
        ORDER BY id DESC
        LIMIT ?`,
       [userId, generation, CONTEXT_TURNS]
     );
-    const dbHistory = (recentRows || [])
-      .reverse()
-      .map((row) => ({ role: row.role, content: row.content }));
-    const history = dbHistory.length > 0 ? dbHistory : Array.isArray(body.history) ? body.history : [];
+    const mappedRecent = (recentRows || []).reverse().map(mapRowToClientMessage);
+    const hydratedRecent = await hydratePendingOperations(userId, mappedRecent, dbPool);
+    const dbHistory = enrichContextMessages(hydratedRecent);
+    const history =
+      dbHistory.length > 0 ? dbHistory : Array.isArray(body.history) ? body.history : [];
 
     const clientMessageId =
       typeof body.clientMessageId === 'string' && body.clientMessageId.trim().length <= 36
         ? body.clientMessageId.trim()
         : crypto.randomUUID();
 
-    // Persist user message before running Agent
     let userMessageId = null;
     try {
       const [insertUser] = await dbPool.query(
@@ -217,7 +249,6 @@ class AIChatHistoryService {
       );
       userMessageId = String(insertUser.insertId);
     } catch (err) {
-      // If duplicate clientMessageId, generate a fresh id so retries never fail
       if (err?.code === 'ER_DUP_ENTRY') {
         const fallbackId = crypto.randomUUID();
         const [insertUser] = await dbPool.query(
@@ -232,11 +263,44 @@ class AIChatHistoryService {
       }
     }
 
-    const result = await AIAgentService.chat({
-      message,
-      history,
-      req,
-    });
+    let result;
+    try {
+      result = await AIAgentService.chat({
+        message,
+        history,
+        req,
+        onEvent,
+      });
+    } catch (error) {
+      // 闭环记录中断或失败的 assistant 消息，避免刷新页面后出现孤立的用户提问
+      const isAborted =
+        error?.code === 'ABORT_ERR' || error?.name === 'AbortError' || Boolean(req?.aborted);
+      const failureContent = isAborted
+        ? '已停止本次生成。'
+        : `处理异常：${
+            typeof sanitizeErrorMessage === 'function'
+              ? sanitizeErrorMessage(error)
+              : 'AI 服务暂时不可用，请稍后重试'
+          }`;
+      try {
+        await dbPool.query(
+          `INSERT INTO ai_chat_messages (
+            user_id, generation, role, client_message_id, request_state,
+            content, payload_json, business_result, failed
+          ) VALUES (?, ?, 'assistant', ?, ?, ?, NULL, 0, 1)`,
+          [
+            userId,
+            generation,
+            crypto.randomUUID(),
+            isAborted ? 'aborted' : 'failed',
+            failureContent,
+          ]
+        );
+      } catch (persistErr) {
+        logger.warn('保存 AI 失败回执记录失败', { code: persistErr?.code });
+      }
+      throw error;
+    }
 
     const sanitizedPendingOps = stripSensitiveOperationFields(result.pendingOperations);
     const opIds = sanitizedPendingOps.map((op) => op.operationId);

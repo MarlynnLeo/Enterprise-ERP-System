@@ -210,3 +210,35 @@ test('production 503 responses preserve sanitized AI guidance without leaking ra
     process.env.NODE_ENV = prevEnv;
   }
 });
+
+test('POST /ai-agent/chat rejects empty message with 400 and supports SSE streaming mode', async () => {
+  const badRes = await request(app)
+    .post('/ai-agent/chat')
+    .set('x-test-user', '7')
+    .send({ message: '   ', stream: true });
+  expect(badRes.status).toBe(400);
+
+  history.chat.mockImplementationOnce(async (_userId, _msg, _opts, hooks) => {
+    hooks.onEvent({ type: 'tool_start', step: { id: 's1', title: '执行只读 SQL 查询', status: 'running' } });
+    hooks.onEvent({ type: 'tool_end', step: { id: 's1', ok: true, status: 'completed', durationMs: 12 } });
+    hooks.onEvent({ type: 'reply_chunk', delta: '当前排产正常', content: '当前排产正常' });
+    return {
+      reply: '当前排产正常',
+      model: 'deepseek-v4.1-flash-1017',
+      toolSteps: [{ id: 's1', ok: true, durationMs: 12 }],
+      pendingOperations: [],
+    };
+  });
+
+  const sseRes = await request(app)
+    .post('/ai-agent/chat')
+    .set('x-test-user', '7')
+    .send({ message: '查排产', stream: true });
+
+  expect(sseRes.status).toBe(200);
+  expect(sseRes.headers['content-type']).toContain('text/event-stream');
+  expect(sseRes.headers['x-accel-buffering']).toBe('no');
+  expect(sseRes.text).toContain('"type":"tool_start"');
+  expect(sseRes.text).toContain('"type":"reply_chunk"');
+  expect(sseRes.text).toContain('"type":"done"');
+});

@@ -61,7 +61,7 @@
           </div>
 
           <div class="message-main">
-            <!-- 工具执行轨迹（可折叠） -->
+            <!-- 工具执行轨迹（实时跳出 / 可折叠） -->
             <div
               v-if="msg.role === 'assistant' && msg.toolSteps && msg.toolSteps.length > 0"
               class="tool-trace-box"
@@ -71,26 +71,44 @@
                 class="tool-trace-toggle"
                 @click="toggleTrace(msg.id)"
               >
-                <span class="trace-dot" :class="{ 'has-error': hasFailedStep(msg.toolSteps) }" />
+                <span
+                  v-if="hasRunningStep(msg.toolSteps)"
+                  class="thinking-spinner trace-spinner"
+                />
+                <span
+                  v-else
+                  class="trace-dot"
+                  :class="{ 'has-error': hasFailedStep(msg.toolSteps) }"
+                />
                 <span class="trace-summary-text">
-                  已调用 {{ msg.toolSteps.length }} 项 ERP 工具（耗时 {{ totalDurationMs(msg.toolSteps) }} ms）
+                  <template v-if="hasRunningStep(msg.toolSteps)">
+                    正在执行第 {{ msg.toolSteps.length }} 项 ERP 工具：{{ latestStepTitle(msg.toolSteps) }}
+                  </template>
+                  <template v-else>
+                    已调用 {{ msg.toolSteps.length }} 项 ERP 工具（耗时 {{ totalDurationMs(msg.toolSteps) }} ms）
+                  </template>
                 </span>
-                <span class="trace-chevron">{{ expandedTraces[msg.id] ? '收起' : '展开详情' }}</span>
+                <span class="trace-chevron">
+                  {{ isTraceExpanded(msg) ? '收起' : '展开详情' }}
+                </span>
               </button>
 
-              <div v-if="expandedTraces[msg.id]" class="tool-step-list">
+              <div v-if="isTraceExpanded(msg)" class="tool-step-list">
                 <div
                   v-for="(step, idx) in msg.toolSteps"
                   :key="step.id || idx"
                   class="tool-step-item"
-                  :class="{ 'step-failed': !step.ok }"
+                  :class="{ 'step-failed': step.ok === false && !step.running }"
                 >
                   <div class="step-header">
-                    <span class="step-status-tag" :class="step.ok ? 'ok' : 'fail'">
-                      {{ step.ok ? '成功' : '失败' }}
+                    <span
+                      class="step-status-tag"
+                      :class="step.running ? 'running' : step.ok ? 'ok' : 'fail'"
+                    >
+                      {{ step.running ? '执行中' : step.ok ? '成功' : '失败' }}
                     </span>
                     <span class="step-title">{{ step.title || step.name }}</span>
-                    <span class="step-meta">{{ step.durationMs ?? 0 }} ms</span>
+                    <span v-if="!step.running" class="step-meta">{{ step.durationMs ?? 0 }} ms</span>
                   </div>
                   <div v-if="step.summary" class="step-summary">{{ step.summary }}</div>
                   <pre
@@ -101,8 +119,17 @@
               </div>
             </div>
 
+            <!-- 实时思考进度条（在文本尚未到达前显示） -->
+            <div
+              v-if="msg.streaming && !msg.content"
+              class="thinking-bar"
+            >
+              <span class="thinking-spinner" />
+              <span>{{ msg.statusText || '正在检索 ERP 数据并分析计算…' }}</span>
+            </div>
+
             <!-- 文本/Markdown 气泡 -->
-            <div class="message-bubble">
+            <div v-if="msg.role === 'user' || msg.content" class="message-bubble">
               <div v-if="msg.role === 'user'" class="user-text">{{ msg.content }}</div>
               <div
                 v-else
@@ -186,21 +213,8 @@
               </div>
             </div>
 
-            <div v-if="msg.role === 'assistant' && msg.model" class="message-foot">
+            <div v-if="msg.role === 'assistant' && msg.model && !msg.streaming" class="message-foot">
               模型：{{ msg.model }}
-            </div>
-          </div>
-        </div>
-
-        <!-- 思考中占位 -->
-        <div v-if="store.loading" class="message-row is-assistant is-thinking">
-          <div class="message-avatar">
-            <span class="avatar-pill avatar-bot">AI</span>
-          </div>
-          <div class="message-main">
-            <div class="thinking-bar">
-              <span class="thinking-spinner" />
-              <span>正在检索 ERP 数据并分析计算，请稍候…</span>
             </div>
           </div>
         </div>
@@ -221,11 +235,21 @@
           @keydown="handleKeydown"
         />
         <el-button
+          v-if="store.loading"
+          type="danger"
+          plain
+          size="small"
+          class="send-btn"
+          @click="store.stopGeneration()"
+        >
+          停止
+        </el-button>
+        <el-button
+          v-else
           type="primary"
           size="small"
           class="send-btn"
-          :loading="store.loading"
-          :disabled="!draft.trim() || store.loading"
+          :disabled="!draft.trim()"
           @click="handleSubmit()"
         >
           发送
@@ -293,12 +317,22 @@ function scrollToBottom() {
   });
 }
 
-watch(
-  () => [store.messages.length, store.loading],
-  () => {
-    scrollToBottom();
+const latestStreamingSummary = computed(() => {
+  const last = store.messages[store.messages.length - 1];
+  if (!last) return '';
+  return `${store.messages.length}:${last.toolSteps?.length || 0}:${last.content?.length || 0}:${last.streaming ? 1 : 0}`;
+});
+
+watch(latestStreamingSummary, () => {
+  scrollToBottom();
+});
+
+function isTraceExpanded(msg) {
+  if (expandedTraces.value[msg.id] !== undefined) {
+    return expandedTraces.value[msg.id];
   }
-);
+  return Boolean(msg.streaming && msg.toolSteps?.length > 0 && !msg.content);
+}
 
 function toggleTrace(msgId) {
   expandedTraces.value = {
@@ -307,8 +341,19 @@ function toggleTrace(msgId) {
   };
 }
 
+function hasRunningStep(steps) {
+  return Array.isArray(steps) && steps.some((step) => step.running === true);
+}
+
+function latestStepTitle(steps) {
+  if (!Array.isArray(steps) || steps.length === 0) return '';
+  const running = [...steps].reverse().find((s) => s.running);
+  const target = running || steps[steps.length - 1];
+  return target?.title || target?.name || '';
+}
+
 function hasFailedStep(steps) {
-  return Array.isArray(steps) && steps.some((step) => step.ok === false);
+  return Array.isArray(steps) && steps.some((step) => !step.running && step.ok === false);
 }
 
 function totalDurationMs(steps) {
@@ -603,6 +648,12 @@ function handleMarkdownClick(event) {
   color: var(--el-text-color-primary);
 }
 
+.trace-spinner {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+}
+
 .trace-dot {
   width: 7px;
   height: 7px;
@@ -617,10 +668,15 @@ function handleMarkdownClick(event) {
 
 .trace-summary-text {
   flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .trace-chevron {
   color: var(--el-color-primary);
+  flex-shrink: 0;
 }
 
 .tool-step-list {
@@ -650,6 +706,12 @@ function handleMarkdownClick(event) {
   border-radius: 4px;
   font-size: 11px;
   font-weight: 500;
+  flex-shrink: 0;
+}
+
+.step-status-tag.running {
+  background: var(--el-color-primary-light-9);
+  color: var(--el-color-primary);
 }
 
 .step-status-tag.ok {

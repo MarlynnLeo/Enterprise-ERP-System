@@ -3,6 +3,10 @@ jest.mock('../../src/config/db', () => ({
 }));
 jest.mock('../../src/services/PermissionService', () => ({
   isAdmin: jest.fn(),
+  getUserPermissions: jest.fn(),
+}));
+jest.mock('../../src/services/system/AuditLogService', () => ({
+  log: jest.fn().mockResolvedValue(true),
 }));
 jest.mock('../../src/services/ai/UnifiedAIClient', () => ({
   createChatCompletion: jest.fn(),
@@ -13,8 +17,10 @@ jest.mock('../../src/utils/logger', () => ({
 
 const { pool } = require('../../src/config/db');
 const PermissionService = require('../../src/services/PermissionService');
+const AuditLogService = require('../../src/services/system/AuditLogService');
 const UnifiedAIClient = require('../../src/services/ai/UnifiedAIClient');
 const {
+  ErpSqlGuard,
   validateSafeQuery,
   validateWriteQuery,
   prepareSafeQuerySql,
@@ -29,10 +35,12 @@ const AIAgentService = require('../../src/services/ai/AIAgentService');
 
 beforeEach(() => {
   jest.resetAllMocks();
+  AuditLogService.log.mockResolvedValue(true);
+  PermissionService.getUserPermissions.mockResolvedValue([]);
 });
 
-describe('ErpSqlGuard', () => {
-  test('allows valid SELECT, COUNT(*), WITH CTE, and SHOW CREATE while rejecting SELECT * and writes', () => {
+describe('ErpSqlGuard (P0 & P1 SQL hardening)', () => {
+  test('allows valid SELECT, COUNT(*), arithmetic *, WITH CTE, and SHOW CREATE while rejecting SELECT *, t.*, and writes', () => {
     expect(validateSafeQuery('SELECT id, code, name FROM materials WHERE status = 1')).toEqual({
       valid: true,
     });
@@ -40,40 +48,179 @@ describe('ErpSqlGuard', () => {
       valid: true,
     });
     expect(
+      validateSafeQuery('SELECT id, quantity * 2 AS doubled_qty FROM production_plans LIMIT 10')
+    ).toEqual({ valid: true });
+    expect(
       validateSafeQuery('WITH s AS (SELECT id FROM sales_orders) SELECT id FROM s LIMIT 10')
     ).toEqual({ valid: true });
     expect(validateSafeQuery('SHOW CREATE TABLE materials')).toEqual({ valid: true });
 
     expect(validateSafeQuery('SELECT * FROM materials').valid).toBe(false);
+    expect(validateSafeQuery('SELECT m.* FROM materials m').valid).toBe(false);
+    expect(validateSafeQuery('SELECT id, * FROM materials').valid).toBe(false);
     expect(validateSafeQuery('DELETE FROM materials WHERE id = 1').valid).toBe(false);
     expect(validateSafeQuery('DROP TABLE materials').valid).toBe(false);
     expect(validateSafeQuery('SELECT id FROM materials; SELECT id FROM users').valid).toBe(false);
   });
 
-  test('appends LIMIT 50 only when top-level LIMIT is absent', () => {
+  test('strips MySQL # comments, backticks, and blocks restricted tables, credential columns, and SLEEP()', () => {
+    expect(validateSafeQuery('SELECT id FROM materials # trailing comment\n WHERE id = 1')).toEqual(
+      { valid: true }
+    );
+    expect(validateSafeQuery('SELECT `password` FROM `users`', { isAdmin: true }).valid).toBe(
+      false
+    );
+    expect(validateSafeQuery('SELECT id FROM `ai_operations`', { isAdmin: true }).valid).toBe(
+      false
+    );
+    expect(validateSafeQuery('SELECT id FROM system_settings', { isAdmin: true }).valid).toBe(
+      false
+    );
+    expect(validateSafeQuery('SELECT SLEEP(5) FROM materials').valid).toBe(false);
+    expect(validateSafeQuery('SELECT id FROM materials FOR UPDATE').valid).toBe(false);
+  });
+
+  test('enforces non-admin table & price column isolation while allowing authorized price scopes', () => {
+    const basicStaffCtx = {
+      isAdmin: false,
+      priceCapabilities: { all: false, sales: false, purchase: false, general: false },
+    };
+    const salesStaffCtx = {
+      isAdmin: false,
+      priceCapabilities: { all: false, sales: true, purchase: false, general: false },
+    };
+    const adminCtx = {
+      isAdmin: true,
+      priceCapabilities: { all: true, sales: true, purchase: true, general: true },
+    };
+
+    expect(validateSafeQuery('SELECT id, code, name FROM materials', basicStaffCtx)).toEqual({
+      valid: true,
+    });
+    expect(validateSafeQuery('SELECT id, username FROM users', basicStaffCtx).valid).toBe(false);
+    expect(validateSafeQuery('SELECT id, username FROM users', adminCtx)).toEqual({ valid: true });
+
+    expect(validateSafeQuery('SELECT id, entry_no FROM gl_entries', basicStaffCtx).valid).toBe(
+      false
+    );
+    expect(
+      validateSafeQuery('SELECT SUM(total_amount) AS cnt FROM sales_orders', basicStaffCtx).valid
+    ).toBe(false);
+
+    // Sales price permission can query sales amount on sales_orders, but NOT purchase amounts/cost columns or GL tables
+    expect(
+      validateSafeQuery('SELECT SUM(total_amount) AS revenue FROM sales_orders', salesStaffCtx)
+    ).toEqual({ valid: true });
+    expect(
+      validateSafeQuery('SELECT SUM(total_amount) AS spend FROM purchase_orders', salesStaffCtx)
+        .valid
+    ).toBe(false);
+    expect(
+      validateSafeQuery('SELECT id, purchase_price FROM materials', salesStaffCtx).valid
+    ).toBe(false);
+    expect(validateSafeQuery('SELECT id, entry_no FROM gl_entries', salesStaffCtx).valid).toBe(
+      false
+    );
+  });
+
+  test('appends LIMIT 50 and optional MAX_EXECUTION_TIME hint cleanly', () => {
     expect(prepareSafeQuerySql('SELECT id, name FROM materials;')).toBe(
       'SELECT id, name FROM materials LIMIT 50'
     );
     expect(prepareSafeQuerySql('SELECT id, name FROM materials LIMIT 10')).toBe(
       'SELECT id, name FROM materials LIMIT 10'
     );
+    expect(
+      prepareSafeQuerySql('SELECT id, name FROM materials LIMIT 10', { withTimeoutHint: true })
+    ).toBe('SELECT /*+ MAX_EXECUTION_TIME(8000) */ id, name FROM materials LIMIT 10');
   });
 
-  test('validateWriteQuery forbids DDL and unguarded UPDATE/DELETE without top-level WHERE', () => {
+  test('executeSafeQuery runs inside START TRANSACTION READ ONLY and releases connection', async () => {
+    const mockConn = {
+      query: jest
+        .fn()
+        .mockResolvedValueOnce([[]]) // START TRANSACTION READ ONLY
+        .mockResolvedValueOnce([[{ id: 1, code: 'M1', unit_price: 99.5 }], [{ name: 'id' }, { name: 'code' }, { name: 'unit_price' }]])
+        .mockResolvedValueOnce([[]]), // ROLLBACK
+      release: jest.fn(),
+    };
+    const mockPool = { getConnection: jest.fn().mockResolvedValue(mockConn) };
+    const basicStaffCtx = {
+      isAdmin: false,
+      priceCapabilities: { all: false, sales: false, purchase: false, general: false },
+    };
+
+    const res = await ErpSqlGuard.executeSafeQuery(
+      'SELECT id, code FROM materials WHERE id = 1',
+      mockPool,
+      basicStaffCtx
+    );
+    expect(res.ok).toBe(true);
+    expect(mockConn.query.mock.calls[0][0]).toBe('START TRANSACTION READ ONLY');
+    expect(mockConn.query.mock.calls[1][0]).toContain('MAX_EXECUTION_TIME(8000)');
+    expect(mockConn.query.mock.calls[2][0]).toBe('ROLLBACK');
+    // Defense-in-depth desensitizer masks unexpected price keys in result rows
+    expect(res.rows[0].unit_price).toBe('***');
+    expect(mockConn.release).toHaveBeenCalledTimes(1);
+  });
+
+  test('validateWriteQuery blocks DDL, protected statutory/auth tables, missing WHERE, and WHERE 1=1 tautologies', () => {
     expect(validateWriteQuery('DROP TABLE materials').valid).toBe(false);
     expect(validateWriteQuery('TRUNCATE TABLE materials').valid).toBe(false);
     expect(validateWriteQuery('UPDATE materials SET status = 0').valid).toBe(false);
     expect(validateWriteQuery('DELETE FROM materials').valid).toBe(false);
+    expect(validateWriteQuery('UPDATE materials SET status = 0 WHERE 1=1').valid).toBe(false);
     expect(
-      validateWriteQuery('UPDATE materials SET status = 0 WHERE id = 1001')
-    ).toEqual({ valid: true, operation: 'UPDATE' });
+      validateWriteQuery('UPDATE materials SET status = 0 WHERE id = 1001 OR 1 = 1').valid
+    ).toBe(false);
+    expect(validateWriteQuery("UPDATE users SET role = 'admin' WHERE id = 2").valid).toBe(false);
+    expect(validateWriteQuery('DELETE FROM audit_logs WHERE id = 1').valid).toBe(false);
+    expect(validateWriteQuery("UPDATE gl_entries SET status = 'draft' WHERE id = 1").valid).toBe(
+      false
+    );
     expect(
-      validateWriteQuery("INSERT INTO system_settings (`key`, value) VALUES ('k', 'v')")
-    ).toEqual({ valid: true, operation: 'INSERT' });
+      validateWriteQuery("INSERT INTO system_settings (`key`, value) VALUES ('k', 'v')").valid
+    ).toBe(false);
+
+    expect(validateWriteQuery('UPDATE materials SET status = 0 WHERE id = 1001')).toEqual({
+      valid: true,
+      operation: 'UPDATE',
+      targetTable: 'materials',
+    });
+    expect(
+      validateWriteQuery("INSERT INTO materials (code, name) VALUES ('M001', '测试物料')")
+    ).toEqual({
+      valid: true,
+      operation: 'INSERT',
+      targetTable: 'materials',
+    });
+  });
+
+  test('executeWriteQuery rolls back transaction when affectedRows exceeds maxAffectedRows cap', async () => {
+    const mockConn = {
+      beginTransaction: jest.fn().mockResolvedValue(),
+      query: jest.fn().mockResolvedValue([{ affectedRows: 250, changedRows: 250 }]),
+      commit: jest.fn().mockResolvedValue(),
+      rollback: jest.fn().mockResolvedValue(),
+      release: jest.fn(),
+    };
+    const mockPool = { getConnection: jest.fn().mockResolvedValue(mockConn) };
+
+    const res = await ErpSqlGuard.executeWriteQuery(
+      "UPDATE materials SET remark = 'batch' WHERE category_id = 5",
+      mockPool,
+      { maxAffectedRows: 100 }
+    );
+    expect(res.ok).toBe(false);
+    expect(res.rolledBack).toBe(true);
+    expect(res.affectedRows).toBe(250);
+    expect(mockConn.rollback).toHaveBeenCalledTimes(1);
+    expect(mockConn.commit).not.toHaveBeenCalled();
+    expect(mockConn.release).toHaveBeenCalledTimes(1);
   });
 });
 
-describe('KaconErpTools security boundaries', () => {
+describe('KaconErpTools security boundaries & AuditLog integration', () => {
   test('validateInternalApiPath allows /api/* and blocks /api/ai-agent recursion or traversal', () => {
     expect(validateInternalApiPath('/api/base-data/materials')).toBe('/api/base-data/materials');
     expect(() => validateInternalApiPath('/api/ai-agent/chat')).toThrow();
@@ -109,16 +256,16 @@ describe('KaconErpTools security boundaries', () => {
     expect(result.pendingConfirmation).toBe(true);
     expect(result.pendingOperation).toMatchObject({
       operation: 'UPDATE',
+      targetTable: 'materials',
       status: 'pending',
       reason: '更新物料备注',
     });
     expect(result.pendingOperation.confirmationToken).toMatch(/^[a-f0-9]{48}$/);
-    // Only inserted into ai_operations, did not execute the UPDATE against materials
     expect(pool.query).toHaveBeenCalledTimes(1);
     expect(pool.query.mock.calls[0][0]).toContain('INSERT INTO ai_operations');
   });
 
-  test('confirmWriteSqlOperation validates admin + token + atomic claim before executing SQL', async () => {
+  test('confirmWriteSqlOperation validates admin + token + atomic claim and records AuditLogService entry', async () => {
     const opId = '11111111-1111-4111-8111-111111111111';
     const token = 'a'.repeat(48);
     PermissionService.isAdmin.mockResolvedValue(true);
@@ -132,6 +279,7 @@ describe('KaconErpTools security boundaries', () => {
             args_json: JSON.stringify({
               sql: "UPDATE materials SET remark = 'ok' WHERE id = 101",
               operation: 'UPDATE',
+              targetTable: 'materials',
               reason: '核对备注',
             }),
             confirmation_token: token,
@@ -144,13 +292,29 @@ describe('KaconErpTools security boundaries', () => {
       .mockResolvedValueOnce([{ affectedRows: 1, changedRows: 1 }]) // actual write SQL
       .mockResolvedValueOnce([{ affectedRows: 1 }]); // persist completed status
 
-    const receipt = await confirmWriteSqlOperation(opId, token, { user: { id: 1 } }, pool);
+    const receipt = await confirmWriteSqlOperation(
+      opId,
+      token,
+      { user: { id: 1, username: 'admin' }, headers: { 'x-forwarded-for': '192.168.1.88' } },
+      pool
+    );
     expect(receipt).toMatchObject({
       operationId: opId,
       status: 'completed',
       operation: 'UPDATE',
       affectedRows: 1,
     });
+    expect(AuditLogService.log).toHaveBeenCalledWith(
+      expect.objectContaining({
+        operator_id: 1,
+        action: 'AI_SQL_UPDATE',
+        module: 'AI_AGENT',
+        target_table: 'materials',
+        target_id: opId,
+        ip_address: '192.168.1.88',
+        response_status: 200,
+      })
+    );
 
     // Reject wrong token
     pool.query.mockResolvedValueOnce([
@@ -181,8 +345,8 @@ describe('KaconErpTools security boundaries', () => {
   });
 });
 
-describe('AIAgentService multi-turn Tool-Calling loop', () => {
-  test('executes tool calls in loop and returns structured toolSteps with final answer', async () => {
+describe('AIAgentService parallel read-only batching, loop breaker & streaming events', () => {
+  test('executes read-only tool calls concurrently, emits onEvent lifecycle frames, and returns final answer', async () => {
     UnifiedAIClient.createChatCompletion
       .mockResolvedValueOnce({
         model: 'deepseek-v4.1-flash-1017',
@@ -196,6 +360,14 @@ describe('AIAgentService multi-turn Tool-Calling loop', () => {
               arguments: JSON.stringify({ keyword: 'sales' }),
             },
           },
+          {
+            id: 'call_2',
+            type: 'function',
+            function: {
+              name: 'erp_describe_table',
+              arguments: JSON.stringify({ tableName: 'sales_orders' }),
+            },
+          },
         ],
       })
       .mockResolvedValueOnce({
@@ -204,33 +376,92 @@ describe('AIAgentService multi-turn Tool-Calling loop', () => {
         toolCalls: [],
       });
 
-    const fakeExecuteTool = jest.fn().mockResolvedValue({
-      ok: true,
-      tableCount: 2,
-      tables: [
-        { name: 'sales_orders', rows: 120, comment: '销售订单' },
-        { name: 'sales_order_items', rows: 450, comment: '销售订单明细' },
-      ],
+    const fakeExecuteTool = jest.fn().mockImplementation(async (name) => {
+      if (name === 'erp_list_tables') {
+        return {
+          ok: true,
+          tableCount: 2,
+          tables: [
+            { name: 'sales_orders', rows: 120, comment: '销售订单' },
+            { name: 'sales_order_items', rows: 450, comment: '销售订单明细' },
+          ],
+        };
+      }
+      return {
+        ok: true,
+        table: 'sales_orders',
+        columns: [{ field: 'id' }, { field: 'total_amount' }],
+      };
     });
 
+    const events = [];
     const result = await AIAgentService.chat({
       message: 'HRF-HD62YB MR 帮我看看销售和销售额',
       req: { user: { id: 1, username: 'admin', role: 'admin' } },
       executeToolImpl: fakeExecuteTool,
+      onEvent: (evt) => events.push(evt),
     });
 
-    expect(fakeExecuteTool).toHaveBeenCalledWith(
-      'erp_list_tables',
-      { keyword: 'sales' },
-      expect.objectContaining({ req: expect.any(Object) })
-    );
+    expect(fakeExecuteTool).toHaveBeenCalledTimes(2);
     expect(result.model).toBe('deepseek-v4.1-flash-1017');
     expect(result.reply).toContain('¥18,500.00');
-    expect(result.toolSteps).toHaveLength(1);
+    expect(result.toolSteps).toHaveLength(2);
     expect(result.toolSteps[0]).toMatchObject({
       name: 'erp_list_tables',
       ok: true,
       summary: '匹配到 2 张表',
     });
+    expect(result.toolSteps[1]).toMatchObject({
+      name: 'erp_describe_table',
+      ok: true,
+      summary: 'sales_orders（2 个字段）',
+    });
+    expect(events.map((e) => e.type)).toEqual(
+      expect.arrayContaining(['round_start', 'tool_start', 'tool_end', 'reply_chunk'])
+    );
+  });
+
+  test('short-circuits identical repeated failing tool calls without calling executeTool a second time', async () => {
+    const repeatedCall = {
+      id: 'call_fail_1',
+      type: 'function',
+      function: {
+        name: 'erp_execute_readonly_sql',
+        arguments: JSON.stringify({ sql: 'SELECT bad_col FROM materials' }),
+      },
+    };
+    UnifiedAIClient.createChatCompletion
+      .mockResolvedValueOnce({
+        model: 'deepseek-v4.1-flash-1017',
+        content: '',
+        toolCalls: [repeatedCall],
+      })
+      .mockResolvedValueOnce({
+        model: 'deepseek-v4.1-flash-1017',
+        content: '',
+        toolCalls: [{ ...repeatedCall, id: 'call_fail_2' }],
+      })
+      .mockResolvedValueOnce({
+        model: 'deepseek-v4.1-flash-1017',
+        content: '已检测到字段不存在，改为提示用户。',
+        toolCalls: [],
+      });
+
+    const fakeExecuteTool = jest.fn().mockResolvedValue({
+      ok: false,
+      error: "Unknown column 'bad_col' in 'field list'",
+    });
+
+    const result = await AIAgentService.chat({
+      message: '测试重复报错拦截',
+      req: { user: { id: 1, username: 'admin' } },
+      executeToolImpl: fakeExecuteTool,
+    });
+
+    // Only executed against DB once; the second identical failing call was intercepted
+    expect(fakeExecuteTool).toHaveBeenCalledTimes(1);
+    expect(result.toolSteps).toHaveLength(2);
+    expect(result.toolSteps[1].ok).toBe(false);
+    expect(result.reply).toContain('字段不存在');
   });
 });

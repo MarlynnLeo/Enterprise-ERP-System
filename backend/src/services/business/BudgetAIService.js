@@ -146,11 +146,17 @@ class BudgetAIService {
    */
   static _setCache(key, data) {
     this._cache.set(key, { data, timestamp: Date.now() });
-    // 清理过期缓存
+    // 清理过期缓存并限制最大缓存条目数，防止长周期运行内存增长
+    const now = Date.now();
     for (const [k, v] of this._cache.entries()) {
-      if (Date.now() - v.timestamp > CACHE_TTL_MS) {
+      if (now - v.timestamp > CACHE_TTL_MS) {
         this._cache.delete(k);
       }
+    }
+    while (this._cache.size > 200) {
+      const oldestKey = this._cache.keys().next().value;
+      if (oldestKey === undefined) break;
+      this._cache.delete(oldestKey);
     }
   }
 

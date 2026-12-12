@@ -73,14 +73,24 @@
           >
             <div v-if="msg.role === 'assistant' && msg.toolSteps?.length" class="m-trace-box">
               <button type="button" class="m-trace-toggle" @click="toggleTrace(msg.id)">
-                <span>已调用 {{ msg.toolSteps.length }} 项 ERP 工具</span>
-                <span class="m-trace-arrow">{{ expandedTraces[msg.id] ? '收起' : '查看' }}</span>
+                <span>
+                  <template v-if="hasRunningStep(msg.toolSteps)">
+                    正在执行：{{ latestStepTitle(msg.toolSteps) }}
+                  </template>
+                  <template v-else>
+                    已调用 {{ msg.toolSteps.length }} 项 ERP 工具
+                  </template>
+                </span>
+                <span class="m-trace-arrow">{{ isTraceExpanded(msg) ? '收起' : '查看' }}</span>
               </button>
-              <div v-if="expandedTraces[msg.id]" class="m-trace-steps">
+              <div v-if="isTraceExpanded(msg)" class="m-trace-steps">
                 <div v-for="(step, idx) in msg.toolSteps" :key="step.id || idx" class="m-step-item">
                   <div class="m-step-head">
-                    <span class="m-step-tag" :class="step.ok ? 'ok' : 'fail'">
-                      {{ step.ok ? '成功' : '失败' }}
+                    <span
+                      class="m-step-tag"
+                      :class="step.running ? 'running' : step.ok ? 'ok' : 'fail'"
+                    >
+                      {{ step.running ? '执行中' : step.ok ? '成功' : '失败' }}
                     </span>
                     <span class="m-step-name">{{ step.title || step.name }}</span>
                   </div>
@@ -89,9 +99,18 @@
               </div>
             </div>
 
-            <div class="m-bubble">
+            <div v-if="msg.streaming && !msg.content" class="m-thinking">
+              {{ msg.statusText || '正在检索 ERP 数据并分析计算…' }}
+            </div>
+
+            <div v-if="msg.role === 'user' || msg.content" class="m-bubble">
               <div v-if="msg.role === 'user'" class="m-user-text">{{ msg.content }}</div>
-              <div v-else class="m-md-body" v-html="parseMarkdownToHtml(msg.content)" />
+              <div
+                v-else
+                class="m-md-body"
+                @click="handleMarkdownClick"
+                v-html="parseMarkdownToHtml(msg.content)"
+              />
             </div>
 
             <div v-if="msg.pendingOperations?.length" class="m-sql-list">
@@ -131,8 +150,6 @@
               </div>
             </div>
           </div>
-
-          <div v-if="loading" class="m-thinking">正在检索 ERP 数据并分析计算…</div>
         </div>
       </div>
 
@@ -146,12 +163,21 @@
           @keydown.enter.prevent="handleSend()"
         />
         <button
+          v-if="loading"
+          type="button"
+          class="m-stop-btn"
+          @click="stopGeneration"
+        >
+          停止
+        </button>
+        <button
+          v-else
           type="button"
           class="m-send-btn"
-          :disabled="!draft.trim() || loading"
+          :disabled="!draft.trim()"
           @click="handleSend()"
         >
-          {{ loading ? '处理中' : '发送' }}
+          发送
         </button>
       </footer>
     </div>
@@ -160,6 +186,7 @@
 
 <script setup>
 import { nextTick, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { Popup, showConfirmDialog, showFailToast, showSuccessToast } from 'vant'
 import { aiAgentApi } from '@/api/modules/aiAgent'
 import { useAuthStore } from '@/stores/auth'
@@ -174,6 +201,7 @@ const props = defineProps({
 
 const emit = defineEmits(['update:visible'])
 
+const router = useRouter()
 const authStore = useAuthStore()
 const scrollRef = ref(null)
 const messages = ref([])
@@ -186,6 +214,7 @@ const hasMore = ref(false)
 const nextCursor = ref(null)
 const expandedTraces = ref({})
 const actionBusy = ref({})
+let activeAbortController = null
 
 const starterPrompts = [
   { title: '型号销售与销售额', prompt: 'HRF-HD62YB MR 帮我看看销售和销售额' },
@@ -194,7 +223,19 @@ const starterPrompts = [
 ]
 
 function makeId() {
-  return `m-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID()
+  }
+  return `m-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`
+}
+
+function isAbortError(err) {
+  return (
+    err?.name === 'CanceledError' ||
+    err?.name === 'AbortError' ||
+    err?.code === 'ERR_CANCELED' ||
+    err?.code === 'ABORT_ERR'
+  )
 }
 
 function normalizeMessage(raw) {
@@ -205,6 +246,8 @@ function normalizeMessage(raw) {
     model: raw.model || null,
     toolSteps: Array.isArray(raw.toolSteps) ? raw.toolSteps : [],
     pendingOperations: Array.isArray(raw.pendingOperations) ? raw.pendingOperations : [],
+    streaming: Boolean(raw.streaming),
+    statusText: raw.statusText || '',
     failed: Boolean(raw.failed),
   }
 }
@@ -224,8 +267,42 @@ function statusLabel(status) {
   return status || '未知'
 }
 
+function hasRunningStep(steps) {
+  return Array.isArray(steps) && steps.some((s) => s.running === true)
+}
+
+function latestStepTitle(steps) {
+  if (!Array.isArray(steps) || !steps.length) return ''
+  const running = [...steps].reverse().find((s) => s.running)
+  const target = running || steps[steps.length - 1]
+  return target?.title || target?.name || ''
+}
+
+function isTraceExpanded(msg) {
+  if (expandedTraces.value[msg.id] !== undefined) return expandedTraces.value[msg.id]
+  return Boolean(msg.streaming && msg.toolSteps?.length > 0 && !msg.content)
+}
+
 function toggleTrace(id) {
   expandedTraces.value = { ...expandedTraces.value, [id]: !expandedTraces.value[id] }
+}
+
+function stopGeneration() {
+  if (activeAbortController) {
+    activeAbortController.abort()
+    activeAbortController = null
+  }
+}
+
+function handleMarkdownClick(event) {
+  const link = event.target?.closest?.('a[data-internal-route="true"]')
+  if (!link) return
+  const href = link.getAttribute('href')
+  if (href && href.startsWith('/')) {
+    event.preventDefault()
+    emit('update:visible', false)
+    router.push(href)
+  }
 }
 
 async function loadHistory(append = false) {
@@ -260,36 +337,83 @@ async function handleSend(customText) {
   if (!text || loading.value) return
   if (typeof customText !== 'string') draft.value = ''
 
-  const userMsg = normalizeMessage({ id: makeId(), role: 'user', content: text })
-  messages.value.push(userMsg)
+  const clientMessageId = makeId()
+  const userMsg = normalizeMessage({ id: clientMessageId, role: 'user', content: text })
+  const assistantMsg = normalizeMessage({
+    id: makeId(),
+    role: 'assistant',
+    content: '',
+    streaming: true,
+    statusText: '正在思考分析…',
+  })
+  messages.value.push(userMsg, assistantMsg)
+  const liveAssistant = messages.value[messages.value.length - 1]
+  const liveUser = messages.value[messages.value.length - 2]
+
+  const controller = new AbortController()
+  activeAbortController = controller
   loading.value = true
   scrollToBottom()
 
   try {
-    const res = await aiAgentApi.chat({ message: text })
-    const data = res?.data ?? res ?? {}
-    if (data.userMessageId) userMsg.id = String(data.userMessageId)
-    messages.value.push(
-      normalizeMessage({
-        id: data.assistantMessageId || makeId(),
-        role: 'assistant',
-        content: data.reply || '已完成查询。',
-        model: data.model || null,
-        toolSteps: data.toolSteps || [],
-        pendingOperations: data.pendingOperations || [],
-      })
+    const data = await aiAgentApi.chatStream(
+      { message: text, clientMessageId },
+      {
+        signal: controller.signal,
+        onEvent: (evt) => {
+          if (!evt || typeof evt !== 'object') return
+          if (evt.type === 'tool_start' && evt.step) {
+            liveAssistant.statusText = `正在执行：${evt.step.title || evt.step.name}`
+            liveAssistant.toolSteps = [
+              ...liveAssistant.toolSteps.filter((s) => s.id !== evt.step.id),
+              { ...evt.step, running: true, ok: true },
+            ]
+            scrollToBottom()
+          } else if (evt.type === 'tool_end' && evt.step) {
+            const idx = liveAssistant.toolSteps.findIndex((s) => s.id === evt.step.id)
+            const doneStep = { ...evt.step, running: false }
+            if (idx >= 0) {
+              const nextSteps = [...liveAssistant.toolSteps]
+              nextSteps[idx] = doneStep
+              liveAssistant.toolSteps = nextSteps
+            } else {
+              liveAssistant.toolSteps = [...liveAssistant.toolSteps, doneStep]
+            }
+          } else if (evt.type === 'reply_chunk' && typeof evt.delta === 'string') {
+            liveAssistant.statusText = ''
+            liveAssistant.content += evt.delta
+            scrollToBottom()
+          }
+        },
+      }
     )
+
+    if (data?.userMessageId) liveUser.id = String(data.userMessageId)
+    if (data?.assistantMessageId) liveAssistant.id = String(data.assistantMessageId)
+    liveAssistant.content = data?.reply || liveAssistant.content || '已完成查询。'
+    liveAssistant.model = data?.model || null
+    if (Array.isArray(data?.toolSteps)) liveAssistant.toolSteps = data.toolSteps
+    if (Array.isArray(data?.pendingOperations)) liveAssistant.pendingOperations = data.pendingOperations
+    liveAssistant.streaming = false
+    liveAssistant.statusText = ''
   } catch (err) {
-    const msg = err?.response?.data?.message || err?.message || 'AI 服务暂时不可用，请稍后重试'
-    messages.value.push(
-      normalizeMessage({
-        id: makeId(),
-        role: 'assistant',
-        content: `处理异常：${msg}`,
-        failed: true,
-      })
+    liveAssistant.streaming = false
+    liveAssistant.statusText = ''
+    liveAssistant.toolSteps = liveAssistant.toolSteps.map((s) =>
+      s.running ? { ...s, running: false, ok: false, summary: '已中断' } : s
     )
+    if (isAbortError(err)) {
+      liveAssistant.content = liveAssistant.content
+        ? `${liveAssistant.content}\n\n*（已手动停止生成）*`
+        : '已停止本次生成。'
+      liveAssistant.failed = true
+    } else {
+      const msg = err?.response?.data?.message || err?.message || 'AI 服务暂时不可用，请稍后重试'
+      liveAssistant.content = `处理异常：${msg}`
+      liveAssistant.failed = true
+    }
   } finally {
+    if (activeAbortController === controller) activeAbortController = null
     loading.value = false
     scrollToBottom()
   }
@@ -301,6 +425,7 @@ async function handleClearChat() {
   } catch {
     return
   }
+  stopGeneration()
   try {
     await aiAgentApi.clearHistory()
     messages.value = []
@@ -370,6 +495,7 @@ watch(
 watch(
   () => authStore.user?.id,
   () => {
+    stopGeneration()
     messages.value = []
     historyLoaded.value = false
     hasMore.value = false
@@ -557,14 +683,17 @@ watch(
   width: 100%;
   display: flex;
   justify-content: space-between;
+  gap: 8px;
   padding: 6px 10px;
   border: none;
   background: transparent;
   color: var(--text-secondary, #6b7280);
+  text-align: left;
 }
 
 .m-trace-arrow {
   color: #2563eb;
+  flex-shrink: 0;
 }
 
 .m-trace-steps {
@@ -585,6 +714,12 @@ watch(
   font-size: 11px;
   padding: 1px 5px;
   border-radius: 4px;
+  flex-shrink: 0;
+}
+
+.m-step-tag.running {
+  background: rgba(37, 99, 235, 0.14);
+  color: #2563eb;
 }
 
 .m-step-tag.ok {
@@ -708,6 +843,17 @@ watch(
 
 .m-send-btn:disabled {
   opacity: 0.5;
+}
+
+.m-stop-btn {
+  height: 38px;
+  padding: 0 16px;
+  border: 1px solid #ef4444;
+  border-radius: 8px;
+  background: rgba(239, 68, 68, 0.08);
+  color: #dc2626;
+  font-size: 14px;
+  font-weight: 500;
 }
 
 .m-md-body :deep(table) {

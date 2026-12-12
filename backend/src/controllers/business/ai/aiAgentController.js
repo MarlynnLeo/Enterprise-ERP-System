@@ -1,6 +1,7 @@
 /**
  * aiAgentController.js
  * @description Kacon ERP 内置 AI 智能体与 API 集中配置控制器
+ * 支持标准 JSON 响应与 SSE (Server-Sent Events) 实时工具轨迹/流式回复双模式
  */
 
 const { ResponseHandler } = require('../../../utils/responseHandler');
@@ -24,7 +25,7 @@ function isModelNotFoundUpstreamError(error) {
   return errCode === 'model_not_found' || /\bmodel\b.*(?:does not exist|not found)/i.test(errMsg);
 }
 
-function respondError(res, error, defaultMessage = '操作失败') {
+function resolveSanitizedErrorPayload(error, defaultMessage = '操作失败') {
   const err = error && typeof error === 'object' ? error : {};
   const status = [400, 401, 403, 404, 409].includes(err.statusCode) ? err.statusCode : 503;
   let message = defaultMessage;
@@ -53,9 +54,14 @@ function respondError(res, error, defaultMessage = '操作失败') {
   } else if (err.message && err.statusCode === 503) {
     message = err.message;
   }
+  const errorCode =
+    status < 500 ? err.code || 'BUSINESS_ERROR' : err.code || 'SERVER_ERROR';
+  return { status, message, errorCode };
+}
 
+function respondError(res, error, defaultMessage = '操作失败') {
+  const { status, message, errorCode } = resolveSanitizedErrorPayload(error, defaultMessage);
   if (status >= 500) {
-    const errorCode = err.code || 'SERVER_ERROR';
     return res.status(status).json({
       success: false,
       message,
@@ -64,18 +70,96 @@ function respondError(res, error, defaultMessage = '操作失败') {
       timestamp: new Date().toISOString(),
     });
   }
-  return ResponseHandler.error(res, message, err.code || 'BUSINESS_ERROR', status);
+  return ResponseHandler.error(res, message, errorCode, status);
+}
+
+function writeSseFrame(res, payload) {
+  if (res.writableEnded || res.destroyed) return;
+  res.write(`data: ${JSON.stringify(payload)}\n\n`);
+  if (typeof res.flush === 'function') {
+    res.flush();
+  }
 }
 
 const aiAgentController = {
   async chat(req, res) {
+    const body = req.body || {};
+    const useStream =
+      body.stream === true ||
+      /\btext\/event-stream\b/i.test(String(req.headers?.accept || ''));
+
+    const sanitizeChatErr = (err) =>
+      resolveSanitizedErrorPayload(err, 'AI 服务暂时不可用，请稍后重试').message;
+
+    if (!useStream) {
+      try {
+        const result = await AIChatHistoryService.chat(body, req, undefined, {
+          sanitizeErrorMessage: sanitizeChatErr,
+        });
+        return ResponseHandler.success(res, result);
+      } catch (error) {
+        if (req.aborted || res.destroyed) return;
+        logger.error('AI 对话失败', {
+          code: error?.code,
+          status: error?.statusCode || error?.status,
+        });
+        return respondError(res, error, 'AI 服务暂时不可用，请稍后重试');
+      }
+    }
+
+    // SSE 实时流式模式：先校验输入非空，确保 400 能以标准 HTTP 状态码返回
+    const trimmedMessage = typeof body.message === 'string' ? body.message.trim() : '';
+    if (!trimmedMessage || trimmedMessage.length > 8000) {
+      return ResponseHandler.error(
+        res,
+        !trimmedMessage ? '请输入对话内容' : '单次提问内容不能超过 8000 字符',
+        'VALIDATION_ERROR',
+        400
+      );
+    }
+
+    res.status(200);
+    res.set({
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-store, no-cache, no-transform',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no',
+    });
+    if (typeof res.flushHeaders === 'function') {
+      res.flushHeaders();
+    }
+
+    const heartbeat = setInterval(() => {
+      if (!res.writableEnded && !res.destroyed) {
+        res.write(': keepalive\n\n');
+      }
+    }, 15000);
+
     try {
-      const result = await AIChatHistoryService.chat(req.body || {}, req);
-      return ResponseHandler.success(res, result);
+      const result = await AIChatHistoryService.chat(body, req, undefined, {
+        sanitizeErrorMessage: sanitizeChatErr,
+        onEvent: (evt) => writeSseFrame(res, evt),
+      });
+      writeSseFrame(res, { type: 'done', data: result });
     } catch (error) {
-      if (req.aborted || res.destroyed) return;
-      logger.error('AI 对话失败', { code: error?.code, status: error?.statusCode || error?.status });
-      return respondError(res, error, 'AI 服务暂时不可用，请稍后重试');
+      if (!req.aborted && !res.destroyed && error?.code !== 'ABORT_ERR') {
+        logger.error('AI 流式对话失败', {
+          code: error?.code,
+          status: error?.statusCode || error?.status,
+        });
+        const sanitized = resolveSanitizedErrorPayload(error, 'AI 服务暂时不可用，请稍后重试');
+        writeSseFrame(res, {
+          type: 'error',
+          status: sanitized.status,
+          code: sanitized.errorCode,
+          message: sanitized.message,
+        });
+      }
+    } finally {
+      clearInterval(heartbeat);
+      if (!res.writableEnded && !res.destroyed) {
+        res.end();
+      }
     }
   },
 
