@@ -22,6 +22,15 @@ function createLocalId() {
   return `local-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
 }
 
+function formatPreviewTitle(rawText) {
+  const cleaned = String(rawText || '')
+    .replace(/[`#*>\r\n\t]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return '新对话';
+  return cleaned.length > 36 ? `${cleaned.slice(0, 36)}…` : cleaned;
+}
+
 function normalizeMessage(raw) {
   return {
     id: String(raw.id || createLocalId()),
@@ -37,8 +46,24 @@ function normalizeMessage(raw) {
   };
 }
 
+function normalizeSession(raw) {
+  const gen = Number(raw?.generation || 1);
+  return {
+    generation: gen,
+    title: String(raw?.title || (raw?.isDraft ? '新对话' : `历史对话 #${gen}`)),
+    messageCount: Number(raw?.messageCount || 0),
+    isDraft: Boolean(raw?.isDraft) || Number(raw?.messageCount || 0) === 0,
+    startedAt: raw?.startedAt || new Date().toISOString(),
+    updatedAt: raw?.updatedAt || new Date().toISOString(),
+  };
+}
+
 export const useAiAgentStore = defineStore('aiAgent', () => {
   const messages = ref([]);
+  const sessions = ref([]);
+  const sessionsLoading = ref(false);
+  const activeGeneration = ref(null);
+  const scrollBottomVersion = ref(0);
   const loading = ref(false);
   const historyLoading = ref(false);
   const historyLoaded = ref(false);
@@ -60,6 +85,10 @@ export const useAiAgentStore = defineStore('aiAgent', () => {
   function reset() {
     stopGeneration();
     messages.value = [];
+    sessions.value = [];
+    sessionsLoading.value = false;
+    activeGeneration.value = null;
+    scrollBottomVersion.value = 0;
     loading.value = false;
     historyLoading.value = false;
     historyLoaded.value = false;
@@ -69,34 +98,75 @@ export const useAiAgentStore = defineStore('aiAgent', () => {
     pendingActionIds.value = {};
   }
 
+  async function loadSessions() {
+    if (sessionsLoading.value) return null;
+    sessionsLoading.value = true;
+    try {
+      const res = await aiAgentApi.listSessions({ limit: 60 });
+      const data = res?.data ?? res ?? {};
+      const list = Array.isArray(data.sessions) ? data.sessions.map(normalizeSession) : [];
+      sessions.value = list;
+      if (activeGeneration.value === null) {
+        activeGeneration.value =
+          Number(data.activeGeneration || data.currentGeneration) ||
+          (list[0]?.generation ?? null);
+      }
+      return data;
+    } catch {
+      return null;
+    } finally {
+      sessionsLoading.value = false;
+    }
+  }
+
   async function ensureLoaded(currentOwnerKey = '') {
     const key = String(currentOwnerKey || '');
     if (key && ownerKey.value && ownerKey.value !== key) {
       reset();
     }
     ownerKey.value = key;
-    if (historyLoaded.value || historyLoading.value) return;
-    await loadHistory({ append: false });
+    if (historyLoaded.value) {
+      scrollBottomVersion.value += 1;
+      if (sessions.value.length === 0 && !sessionsLoading.value) {
+        void loadSessions();
+      }
+      return;
+    }
+    if (historyLoading.value) return;
+    await loadSessions();
+    await loadHistory({ append: false, generation: activeGeneration.value });
   }
 
-  async function loadHistory({ append = false } = {}) {
+  async function loadHistory({ append = false, generation = null } = {}) {
     if (historyLoading.value) return;
     historyLoading.value = true;
     error.value = '';
+    const targetGen =
+      generation !== null && generation !== undefined
+        ? Number(generation)
+        : activeGeneration.value;
+
     try {
       const params = { limit: 40 };
+      if (Number.isFinite(targetGen) && targetGen > 0) {
+        params.generation = targetGen;
+      }
       if (append && nextCursor.value) {
         params.beforeId = nextCursor.value;
       }
       const res = await aiAgentApi.getHistory(params);
       const data = res?.data ?? res ?? {};
       const rows = Array.isArray(data.messages) ? data.messages.map(normalizeMessage) : [];
+      if (data.generation) {
+        activeGeneration.value = Number(data.generation);
+      }
       if (append) {
         const existingIds = new Set(messages.value.map((m) => m.id));
         const older = rows.filter((m) => !existingIds.has(m.id));
         messages.value = [...older, ...messages.value];
       } else {
         messages.value = rows;
+        scrollBottomVersion.value += 1;
       }
       hasMore.value = Boolean(data.hasMore);
       nextCursor.value = data.nextCursor || null;
@@ -108,16 +178,100 @@ export const useAiAgentStore = defineStore('aiAgent', () => {
     }
   }
 
+  async function selectSession(generation) {
+    const target = Number(generation);
+    if (!Number.isFinite(target) || target <= 0) return;
+    if (target === activeGeneration.value && historyLoaded.value) {
+      scrollBottomVersion.value += 1;
+      return;
+    }
+    if (loading.value) {
+      stopGeneration();
+    }
+    activeGeneration.value = target;
+    error.value = '';
+    const matched = sessions.value.find((s) => s.generation === target);
+    if (matched?.isDraft && matched.messageCount === 0) {
+      messages.value = [];
+      hasMore.value = false;
+      nextCursor.value = null;
+      historyLoaded.value = true;
+      scrollBottomVersion.value += 1;
+      return;
+    }
+    await loadHistory({ append: false, generation: target });
+  }
+
+  async function startNewSession() {
+    if (loading.value) {
+      stopGeneration();
+    }
+    const res = await aiAgentApi.createSession();
+    const data = res?.data ?? res ?? {};
+    const nextGen =
+      Number(data.generation) ||
+      Math.max(0, ...sessions.value.map((s) => Number(s.generation || 0))) + 1;
+
+    const draftSession = normalizeSession({
+      generation: nextGen,
+      title: '新对话',
+      messageCount: 0,
+      isDraft: true,
+      startedAt: data.startedAt || new Date().toISOString(),
+      updatedAt: data.updatedAt || new Date().toISOString(),
+    });
+
+    sessions.value = [
+      draftSession,
+      ...sessions.value.filter((s) => s.generation !== nextGen && !(s.isDraft && s.messageCount === 0)),
+    ];
+    activeGeneration.value = nextGen;
+    messages.value = [];
+    hasMore.value = false;
+    nextCursor.value = null;
+    error.value = '';
+    historyLoaded.value = true;
+    scrollBottomVersion.value += 1;
+    return draftSession;
+  }
+
+  function touchSessionLocally(gen, firstText, deltaCount = 2) {
+    if (!Number.isFinite(gen) || gen <= 0) return;
+    const nowIso = new Date().toISOString();
+    const existing = sessions.value.find((s) => s.generation === gen);
+    const updated = existing
+      ? {
+          ...existing,
+          title:
+            existing.isDraft || existing.messageCount === 0 || existing.title === '新对话'
+              ? formatPreviewTitle(firstText)
+              : existing.title,
+          messageCount: existing.messageCount + deltaCount,
+          isDraft: false,
+          updatedAt: nowIso,
+        }
+      : normalizeSession({
+          generation: gen,
+          title: formatPreviewTitle(firstText),
+          messageCount: deltaCount,
+          isDraft: false,
+          startedAt: nowIso,
+          updatedAt: nowIso,
+        });
+    sessions.value = [updated, ...sessions.value.filter((s) => s.generation !== gen)];
+  }
+
   async function sendMessage(rawText) {
     const text = String(rawText || '').trim();
     if (!text || loading.value) return false;
 
     const clientMessageId = createLocalId();
+    const nowIso = new Date().toISOString();
     const userMsg = normalizeMessage({
       id: clientMessageId,
       role: 'user',
       content: text,
-      createdAt: new Date().toISOString(),
+      createdAt: nowIso,
     });
     const assistantMsg = normalizeMessage({
       id: createLocalId(),
@@ -127,12 +281,17 @@ export const useAiAgentStore = defineStore('aiAgent', () => {
       statusText: '正在思考分析…',
       toolSteps: [],
       pendingOperations: [],
-      createdAt: new Date().toISOString(),
+      createdAt: nowIso,
     });
 
     messages.value.push(userMsg, assistantMsg);
+    scrollBottomVersion.value += 1;
     const liveAssistant = messages.value[messages.value.length - 1];
     const liveUser = messages.value[messages.value.length - 2];
+    const targetGen = activeGeneration.value;
+    if (targetGen) {
+      touchSessionLocally(targetGen, text, 2);
+    }
 
     const controller = new AbortController();
     activeAbortController = controller;
@@ -140,42 +299,46 @@ export const useAiAgentStore = defineStore('aiAgent', () => {
     error.value = '';
 
     try {
-      const data = await aiAgentApi.chatStream(
-        { message: text, clientMessageId },
-        {
-          signal: controller.signal,
-          onEvent: (evt) => {
-            if (!evt || typeof evt !== 'object') return;
-            if (evt.type === 'round_start') {
-              liveAssistant.statusText =
-                evt.round > 1 ? `正在进行第 ${evt.round} 轮推理与数据核对…` : '正在思考分析…';
-            } else if (evt.type === 'tool_start' && evt.step) {
-              liveAssistant.statusText = `正在执行：${evt.step.title || evt.step.name}`;
-              liveAssistant.toolSteps = [
-                ...liveAssistant.toolSteps.filter((s) => s.id !== evt.step.id),
-                { ...evt.step, running: true, ok: true },
-              ];
-            } else if (evt.type === 'tool_end' && evt.step) {
-              const idx = liveAssistant.toolSteps.findIndex((s) => s.id === evt.step.id);
-              const finishedStep = { ...evt.step, running: false };
-              if (idx >= 0) {
-                const nextSteps = [...liveAssistant.toolSteps];
-                nextSteps[idx] = finishedStep;
-                liveAssistant.toolSteps = nextSteps;
-              } else {
-                liveAssistant.toolSteps = [...liveAssistant.toolSteps, finishedStep];
-              }
-              liveAssistant.statusText = '正在整理工具结果…';
-            } else if (evt.type === 'summarizing') {
-              liveAssistant.statusText = '正在汇总生成报告…';
-            } else if (evt.type === 'reply_chunk' && typeof evt.delta === 'string') {
-              liveAssistant.statusText = '';
-              liveAssistant.content += evt.delta;
+      const payload = { message: text, clientMessageId };
+      if (Number.isFinite(targetGen) && targetGen > 0) {
+        payload.generation = targetGen;
+      }
+      const data = await aiAgentApi.chatStream(payload, {
+        signal: controller.signal,
+        onEvent: (evt) => {
+          if (!evt || typeof evt !== 'object') return;
+          if (evt.type === 'round_start') {
+            liveAssistant.statusText =
+              evt.round > 1 ? `正在进行第 ${evt.round} 轮推理与数据核对…` : '正在思考分析…';
+          } else if (evt.type === 'tool_start' && evt.step) {
+            liveAssistant.statusText = `正在执行：${evt.step.title || evt.step.name}`;
+            liveAssistant.toolSteps = [
+              ...liveAssistant.toolSteps.filter((s) => s.id !== evt.step.id),
+              { ...evt.step, running: true, ok: true },
+            ];
+          } else if (evt.type === 'tool_end' && evt.step) {
+            const idx = liveAssistant.toolSteps.findIndex((s) => s.id === evt.step.id);
+            const finishedStep = { ...evt.step, running: false };
+            if (idx >= 0) {
+              const nextSteps = [...liveAssistant.toolSteps];
+              nextSteps[idx] = finishedStep;
+              liveAssistant.toolSteps = nextSteps;
+            } else {
+              liveAssistant.toolSteps = [...liveAssistant.toolSteps, finishedStep];
             }
-          },
-        }
-      );
+            liveAssistant.statusText = '正在整理工具结果…';
+          } else if (evt.type === 'summarizing') {
+            liveAssistant.statusText = '正在汇总生成报告…';
+          } else if (evt.type === 'reply_chunk' && typeof evt.delta === 'string') {
+            liveAssistant.statusText = '';
+            liveAssistant.content += evt.delta;
+          }
+        },
+      });
 
+      if (data?.generation) {
+        activeGeneration.value = Number(data.generation);
+      }
       if (data?.userMessageId) {
         liveUser.id = String(data.userMessageId);
       }
@@ -192,6 +355,7 @@ export const useAiAgentStore = defineStore('aiAgent', () => {
       }
       liveAssistant.streaming = false;
       liveAssistant.statusText = '';
+      void loadSessions();
       return true;
     } catch (err) {
       liveAssistant.streaming = false;
@@ -204,11 +368,13 @@ export const useAiAgentStore = defineStore('aiAgent', () => {
           ? `${liveAssistant.content}\n\n*（已手动停止生成）*`
           : '已停止本次生成。';
         liveAssistant.failed = true;
+        void loadSessions();
         return false;
       }
       const msg = extractErrorMessage(err, 'AI 服务暂时不可用，请稍后重试');
       liveAssistant.content = `处理异常：${msg}`;
       liveAssistant.failed = true;
+      void loadSessions();
       return false;
     } finally {
       if (activeAbortController === controller) {
@@ -219,15 +385,7 @@ export const useAiAgentStore = defineStore('aiAgent', () => {
   }
 
   async function clearChat() {
-    if (loading.value) {
-      stopGeneration();
-    }
-    await aiAgentApi.clearHistory();
-    messages.value = [];
-    hasMore.value = false;
-    nextCursor.value = null;
-    error.value = '';
-    return true;
+    return startNewSession();
   }
 
   function updateOperationInMessages(operationId, patch) {
@@ -281,6 +439,10 @@ export const useAiAgentStore = defineStore('aiAgent', () => {
 
   return {
     messages,
+    sessions,
+    sessionsLoading,
+    activeGeneration,
+    scrollBottomVersion,
     loading,
     historyLoading,
     historyLoaded,
@@ -291,8 +453,11 @@ export const useAiAgentStore = defineStore('aiAgent', () => {
     pendingActionIds,
     reset,
     stopGeneration,
+    loadSessions,
     ensureLoaded,
     loadHistory,
+    selectSession,
+    startNewSession,
     sendMessage,
     clearChat,
     confirmSqlOperation,

@@ -80,6 +80,18 @@ export const aiAgentApi = {
     return finalPayload
   },
 
+  listSessions(params = {}, options = {}) {
+    return api.get('/ai-agent/sessions', {
+      ...options,
+      params,
+      timeout: AI_HISTORY_TIMEOUT,
+    })
+  },
+
+  createSession(options = {}) {
+    return api.post('/ai-agent/sessions', {}, { ...options, timeout: AI_HISTORY_TIMEOUT })
+  },
+
   getHistory(params = {}, options = {}) {
     return api.get('/ai-agent/history', {
       ...options,

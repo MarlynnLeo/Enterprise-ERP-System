@@ -465,3 +465,80 @@ describe('AIAgentService parallel read-only batching, loop breaker & streaming e
     expect(result.reply).toContain('字段不存在');
   });
 });
+
+describe('AIChatHistoryService multi-session management', () => {
+  const AIChatHistoryService = require('../../src/services/ai/AIChatHistoryService');
+
+  test('listSessions aggregates conversations by generation and attaches first-question titles', async () => {
+    const mockDb = {
+      query: jest
+        .fn()
+        .mockResolvedValueOnce([{ affectedRows: 1 }]) // INSERT IGNORE timeline
+        .mockResolvedValueOnce([[{ generation: 3 }]]) // SELECT generation
+        .mockResolvedValueOnce([
+          [
+            {
+              generation: 3,
+              message_count: 4,
+              started_at: '2026-12-12T01:00:00Z',
+              updated_at: '2026-12-12T02:00:00Z',
+              first_user_msg_id: 101,
+            },
+            {
+              generation: 2,
+              message_count: 2,
+              started_at: '2026-12-11T01:00:00Z',
+              updated_at: '2026-12-11T02:00:00Z',
+              first_user_msg_id: 88,
+            },
+          ],
+        ])
+        .mockResolvedValueOnce([
+          [
+            { id: 101, title_preview: 'HRF-HD62YB MR 帮我看看销售和销售额' },
+            { id: 88, title_preview: '查一下库存预警物料' },
+          ],
+        ]),
+    };
+
+    const res = await AIChatHistoryService.listSessions({ user: { id: 1 } }, {}, mockDb);
+    expect(res.currentGeneration).toBe(3);
+    expect(res.sessions).toHaveLength(2);
+    expect(res.sessions[0]).toMatchObject({
+      generation: 3,
+      title: 'HRF-HD62YB MR 帮我看看销售和销售额',
+      messageCount: 4,
+      isDraft: false,
+    });
+    expect(res.sessions[1]).toMatchObject({
+      generation: 2,
+      title: '查一下库存预警物料',
+      messageCount: 2,
+    });
+  });
+
+  test('createSession increments generation when latest has messages and reuses empty draft idempotently', async () => {
+    const mockDb = {
+      query: jest
+        .fn()
+        // Call 1: latest generation (3) has messages -> allocate 4
+        .mockResolvedValueOnce([{ affectedRows: 1 }])
+        .mockResolvedValueOnce([[{ generation: 3 }]])
+        .mockResolvedValueOnce([[{ max_gen: 3 }]])
+        .mockResolvedValueOnce([[{ id: 101 }]]) // existing message in gen 3
+        .mockResolvedValueOnce([{ affectedRows: 1 }]) // upsert timeline -> 4
+        // Call 2: latest generation (4) is empty -> reuse 4
+        .mockResolvedValueOnce([{ affectedRows: 1 }])
+        .mockResolvedValueOnce([[{ generation: 4 }]])
+        .mockResolvedValueOnce([[{ max_gen: 3 }]])
+        .mockResolvedValueOnce([[]]) // no messages in gen 4
+        .mockResolvedValueOnce([{ affectedRows: 1 }]),
+    };
+
+    const created = await AIChatHistoryService.createSession({ user: { id: 1 } }, mockDb);
+    expect(created).toMatchObject({ generation: 4, isDraft: true, reusedEmpty: false });
+
+    const reused = await AIChatHistoryService.createSession({ user: { id: 1 } }, mockDb);
+    expect(reused).toMatchObject({ generation: 4, isDraft: true, reusedEmpty: true });
+  });
+});

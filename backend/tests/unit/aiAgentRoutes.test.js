@@ -25,6 +25,8 @@ jest.mock('../../src/services/ai/AIChatHistoryService', () => ({
   chat: jest.fn(),
   get: jest.fn(),
   clear: jest.fn(),
+  listSessions: jest.fn(),
+  createSession: jest.fn(),
 }));
 jest.mock('../../src/services/ai/KaconErpTools', () => ({
   confirmWriteSqlOperation: jest.fn(),
@@ -241,4 +243,30 @@ test('POST /ai-agent/chat rejects empty message with 400 and supports SSE stream
   expect(sseRes.text).toContain('"type":"tool_start"');
   expect(sseRes.text).toContain('"type":"reply_chunk"');
   expect(sseRes.text).toContain('"type":"done"');
+});
+
+test('GET and POST /ai-agent/sessions require auth, disable cache, and manage conversation sessions', async () => {
+  expect((await request(app).get('/ai-agent/sessions')).status).toBe(401);
+  expect((await request(app).post('/ai-agent/sessions')).status).toBe(401);
+
+  history.listSessions.mockResolvedValueOnce({
+    currentGeneration: 3,
+    activeGeneration: 3,
+    sessions: [{ generation: 3, title: '查排产', messageCount: 4, isDraft: false }],
+  });
+  const listRes = await request(app).get('/ai-agent/sessions').set('x-test-user', '7');
+  expect(listRes.status).toBe(200);
+  expect(listRes.headers['cache-control']).toBe('no-store');
+  expect(listRes.body.data.sessions).toHaveLength(1);
+
+  history.createSession.mockResolvedValueOnce({
+    generation: 4,
+    title: '新对话',
+    messageCount: 0,
+    isDraft: true,
+    reusedEmpty: false,
+  });
+  const createRes = await request(app).post('/ai-agent/sessions').set('x-test-user', '7');
+  expect(createRes.status).toBe(200);
+  expect(createRes.body.data).toMatchObject({ generation: 4, title: '新对话', isDraft: true });
 });

@@ -8,7 +8,7 @@
           type="primary"
           size="small"
           :loading="store.historyLoading"
-          @click="store.loadHistory({ append: true })"
+          @click="handleLoadMore"
         >
           加载更早的历史对话
         </el-button>
@@ -260,7 +260,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, nextTick, onActivated, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { useAiAgentStore } from '@/stores/aiAgent';
@@ -311,20 +311,66 @@ const starterPrompts = [
 ];
 
 function scrollToBottom() {
-  nextTick(() => {
+  const applyScroll = () => {
     const el = scrollContainerRef.value;
-    if (el) el.scrollTop = el.scrollHeight;
+    if (el) {
+      el.scrollTop = el.scrollHeight;
+    }
+  };
+  applyScroll();
+  nextTick(() => {
+    applyScroll();
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => {
+        applyScroll();
+        requestAnimationFrame(applyScroll);
+      });
+    }
   });
 }
 
-const latestStreamingSummary = computed(() => {
+async function handleLoadMore() {
+  const el = scrollContainerRef.value;
+  const prevHeight = el ? el.scrollHeight : 0;
+  const prevTop = el ? el.scrollTop : 0;
+  await store.loadHistory({ append: true });
+  nextTick(() => {
+    const container = scrollContainerRef.value;
+    if (container) {
+      container.scrollTop = Math.max(0, container.scrollHeight - prevHeight + prevTop);
+    }
+  });
+}
+
+const latestTailSignature = computed(() => {
   const last = store.messages[store.messages.length - 1];
   if (!last) return '';
-  return `${store.messages.length}:${last.toolSteps?.length || 0}:${last.content?.length || 0}:${last.streaming ? 1 : 0}`;
+  return `${last.id}:${last.toolSteps?.length || 0}:${last.content?.length || 0}:${last.streaming ? 1 : 0}`;
 });
 
-watch(latestStreamingSummary, () => {
-  scrollToBottom();
+onMounted(() => {
+  if (store.messages.length > 0) {
+    scrollToBottom();
+  }
+});
+
+onActivated(() => {
+  if (store.messages.length > 0) {
+    scrollToBottom();
+  }
+});
+
+watch(
+  () => store.scrollBottomVersion,
+  () => {
+    scrollToBottom();
+  }
+);
+
+watch(latestTailSignature, (nextSig, prevSig) => {
+  if (nextSig && nextSig !== prevSig) {
+    scrollToBottom();
+  }
 });
 
 function isTraceExpanded(msg) {

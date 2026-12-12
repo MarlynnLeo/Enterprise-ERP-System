@@ -16,10 +16,17 @@
           <button
             type="button"
             class="m-icon-btn"
-            :disabled="loading || messages.length === 0"
-            @click="handleClearChat"
+            @click="showSessionList = !showSessionList"
           >
-            清空
+            {{ showSessionList ? '返回对话' : `记录(${sessions.length})` }}
+          </button>
+          <button
+            type="button"
+            class="m-icon-btn"
+            :disabled="loading"
+            @click="handleNewChat"
+          >
+            + 新建
           </button>
           <button type="button" class="m-icon-btn" @click="emit('update:visible', false)">
             关闭
@@ -27,13 +34,30 @@
         </div>
       </header>
 
-      <div ref="scrollRef" class="m-thread-scroll">
+      <div v-if="showSessionList" class="m-session-panel">
+        <div v-if="sessions.length === 0" class="m-session-empty">暂无历史对话记录</div>
+        <button
+          v-for="item in sessions"
+          :key="item.generation"
+          type="button"
+          class="m-session-item"
+          :class="{ 'is-active': item.generation === activeGeneration }"
+          @click="handleSelectSession(item.generation)"
+        >
+          <span class="m-session-title">{{ item.title }}</span>
+          <span class="m-session-meta">
+            {{ item.messageCount > 0 ? `${item.messageCount} 条` : '新会话' }}
+          </span>
+        </button>
+      </div>
+
+      <div v-show="!showSessionList" ref="scrollRef" class="m-thread-scroll">
         <div v-if="hasMore" class="m-load-more">
           <button
             type="button"
             class="m-link-btn"
             :disabled="historyLoading"
-            @click="loadHistory(true)"
+            @click="handleLoadMore"
           >
             {{ historyLoading ? '加载中…' : '加载更早记录' }}
           </button>
@@ -188,7 +212,7 @@
 <script setup>
 import { nextTick, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { Popup, showConfirmDialog, showFailToast, showSuccessToast } from 'vant'
+import { Popup, showFailToast, showSuccessToast } from 'vant'
 import { aiAgentApi } from '@/api/modules/aiAgent'
 import { useAuthStore } from '@/stores/auth'
 import parseMarkdownToHtml from '@/utils/markdownRenderer'
@@ -206,6 +230,9 @@ const router = useRouter()
 const authStore = useAuthStore()
 const scrollRef = ref(null)
 const messages = ref([])
+const sessions = ref([])
+const activeGeneration = ref(null)
+const showSessionList = ref(false)
 const draft = ref('')
 const loading = ref(false)
 const historyLoading = ref(false)
@@ -254,9 +281,19 @@ function normalizeMessage(raw) {
 }
 
 function scrollToBottom() {
-  nextTick(() => {
+  const applyScroll = () => {
     const el = scrollRef.value
     if (el) el.scrollTop = el.scrollHeight
+  }
+  applyScroll()
+  nextTick(() => {
+    applyScroll()
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => {
+        applyScroll()
+        requestAnimationFrame(applyScroll)
+      })
+    }
   })
 }
 
@@ -306,15 +343,46 @@ function handleMarkdownClick(event) {
   }
 }
 
-async function loadHistory(append = false) {
+async function loadSessions() {
+  try {
+    const res = await aiAgentApi.listSessions({ limit: 50 })
+    const data = res?.data ?? res ?? {}
+    const list = Array.isArray(data.sessions) ? data.sessions : []
+    sessions.value = list
+    if (activeGeneration.value === null) {
+      activeGeneration.value =
+        Number(data.activeGeneration || data.currentGeneration) || (list[0]?.generation ?? null)
+    }
+  } catch {
+    // ignore transient list failure
+  }
+}
+
+async function handleLoadMore() {
+  const el = scrollRef.value
+  const prevHeight = el ? el.scrollHeight : 0
+  const prevTop = el ? el.scrollTop : 0
+  await loadHistory(true)
+  nextTick(() => {
+    const container = scrollRef.value
+    if (container) {
+      container.scrollTop = Math.max(0, container.scrollHeight - prevHeight + prevTop)
+    }
+  })
+}
+
+async function loadHistory(append = false, generation = null) {
   if (historyLoading.value) return
   historyLoading.value = true
   historyError.value = ''
+  const targetGen = generation !== null ? Number(generation) : activeGeneration.value
   try {
     const params = { limit: 30 }
+    if (Number.isFinite(targetGen) && targetGen > 0) params.generation = targetGen
     if (append && nextCursor.value) params.beforeId = nextCursor.value
     const res = await aiAgentApi.getHistory(params)
     const data = res?.data ?? res ?? {}
+    if (data.generation) activeGeneration.value = Number(data.generation)
     const rows = Array.isArray(data.messages) ? data.messages.map(normalizeMessage) : []
     if (append) {
       const seen = new Set(messages.value.map((m) => m.id))
@@ -331,6 +399,27 @@ async function loadHistory(append = false) {
   } finally {
     historyLoading.value = false
   }
+}
+
+async function handleSelectSession(gen) {
+  const target = Number(gen)
+  if (!Number.isFinite(target) || target <= 0) return
+  showSessionList.value = false
+  if (target === activeGeneration.value && historyLoaded.value) {
+    scrollToBottom()
+    return
+  }
+  stopGeneration()
+  activeGeneration.value = target
+  const matched = sessions.value.find((s) => s.generation === target)
+  if (matched?.isDraft && Number(matched.messageCount || 0) === 0) {
+    messages.value = []
+    hasMore.value = false
+    nextCursor.value = null
+    historyLoaded.value = true
+    return
+  }
+  await loadHistory(false, target)
 }
 
 async function handleSend(customText) {
@@ -357,8 +446,12 @@ async function handleSend(customText) {
   scrollToBottom()
 
   try {
+    const payload = { message: text, clientMessageId }
+    if (Number.isFinite(activeGeneration.value) && activeGeneration.value > 0) {
+      payload.generation = activeGeneration.value
+    }
     const data = await aiAgentApi.chatStream(
-      { message: text, clientMessageId },
+      payload,
       {
         signal: controller.signal,
         onEvent: (evt) => {
@@ -389,6 +482,7 @@ async function handleSend(customText) {
       }
     )
 
+    if (data?.generation) activeGeneration.value = Number(data.generation)
     if (data?.userMessageId) liveUser.id = String(data.userMessageId)
     if (data?.assistantMessageId) liveAssistant.id = String(data.assistantMessageId)
     liveAssistant.content = data?.reply || liveAssistant.content || '已完成查询。'
@@ -397,6 +491,7 @@ async function handleSend(customText) {
     if (Array.isArray(data?.pendingOperations)) liveAssistant.pendingOperations = data.pendingOperations
     liveAssistant.streaming = false
     liveAssistant.statusText = ''
+    void loadSessions()
   } catch (err) {
     liveAssistant.streaming = false
     liveAssistant.statusText = ''
@@ -420,21 +515,27 @@ async function handleSend(customText) {
   }
 }
 
-async function handleClearChat() {
-  try {
-    await showConfirmDialog({ title: '清空对话', message: '确定清空当前账号的 AI 对话记录吗？' })
-  } catch {
-    return
-  }
+async function handleNewChat() {
   stopGeneration()
+  showSessionList.value = false
   try {
-    await aiAgentApi.clearHistory()
+    const res = await aiAgentApi.createSession()
+    const data = res?.data ?? res ?? {}
+    const nextGen = Number(data.generation) || 1
+    activeGeneration.value = nextGen
     messages.value = []
     hasMore.value = false
     nextCursor.value = null
-    showSuccessToast('已清空')
+    historyLoaded.value = true
+    sessions.value = [
+      { generation: nextGen, title: '新对话', messageCount: 0, isDraft: true },
+      ...sessions.value.filter(
+        (s) => s.generation !== nextGen && !(s.isDraft && Number(s.messageCount || 0) === 0)
+      ),
+    ]
+    showSuccessToast('已开启新对话')
   } catch (err) {
-    showFailToast(err?.response?.data?.message || err?.message || '清空失败')
+    showFailToast(err?.response?.data?.message || err?.message || '新建对话失败')
   }
 }
 
@@ -485,9 +586,15 @@ async function handleCancelSql(op) {
 
 watch(
   () => props.visible,
-  (open) => {
-    if (open && !historyLoaded.value) {
-      void loadHistory(false)
+  async (open) => {
+    if (!open) return
+    showSessionList.value = false
+    if (!historyLoaded.value) {
+      await loadSessions()
+      await loadHistory(false, activeGeneration.value)
+    } else {
+      void loadSessions()
+      scrollToBottom()
     }
   },
   { immediate: true }
@@ -498,6 +605,9 @@ watch(
   () => {
     stopGeneration()
     messages.value = []
+    sessions.value = []
+    activeGeneration.value = null
+    showSessionList.value = false
     historyLoaded.value = false
     hasMore.value = false
     nextCursor.value = null
@@ -561,6 +671,56 @@ watch(
   min-height: 0;
   overflow-y: auto;
   padding: 12px 14px;
+}
+
+.m-session-panel {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.m-session-empty {
+  padding: 24px 0;
+  text-align: center;
+  font-size: 13px;
+  color: var(--color-text-secondary, #6b7280);
+}
+
+.m-session-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--color-border-base, #e5e7eb);
+  background: var(--color-bg-base, #ffffff);
+  color: var(--color-text-primary, #1f2937);
+  text-align: left;
+}
+
+.m-session-item.is-active {
+  border-color: var(--color-primary, #2563eb);
+}
+
+.m-session-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.m-session-meta {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--color-text-secondary, #6b7280);
 }
 
 .m-load-more {

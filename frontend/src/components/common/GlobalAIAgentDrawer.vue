@@ -24,17 +24,17 @@
             <el-tag size="small" type="success" effect="plain">MES 直连</el-tag>
           </div>
           <div class="drawer-actions">
-            <el-tooltip content="清空当前账号 AI 对话" placement="bottom">
+            <el-tooltip content="新建对话" placement="bottom">
               <el-button
                 link
                 size="small"
-                :disabled="store.loading || store.messages.length === 0"
-                @click="handleClearChat"
+                :disabled="store.loading"
+                @click="handleNewChat"
               >
-                <el-icon><Delete /></el-icon>
+                <el-icon><Plus /></el-icon>
               </el-button>
             </el-tooltip>
-            <el-tooltip content="展开独立工作台" placement="bottom">
+            <el-tooltip content="展开独立工作台（查看历史对话记录）" placement="bottom">
               <el-button link size="small" @click="handleOpenFullScreen">
                 <el-icon><FullScreen /></el-icon>
               </el-button>
@@ -58,8 +58,8 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { ElMessage, ElMessageBox } from 'element-plus';
-import { Close, Delete, FullScreen } from '@element-plus/icons-vue';
+import { ElMessage } from 'element-plus';
+import { Close, FullScreen, Plus } from '@element-plus/icons-vue';
 import CutePetCopilotTrigger from './CutePetCopilotTrigger.vue';
 import KaconAgentThread from './KaconAgentThread.vue';
 import { KOPILOT_TOGGLE_EVENT } from '@/utils/cutePets';
@@ -89,6 +89,7 @@ watch(
     if (visible) {
       drawerEverOpened.value = true;
       void store.ensureLoaded(ownerKey.value);
+      store.scrollBottomVersion += 1;
     }
   },
   { flush: 'sync' }
@@ -119,21 +120,12 @@ function handleOpenFullScreen() {
   router.push('/basedata/ai-agent');
 }
 
-async function handleClearChat() {
+async function handleNewChat() {
   try {
-    await ElMessageBox.confirm('确定清空当前账号的 AI 对话历史吗？', '清空对话', {
-      confirmButtonText: '清空',
-      cancelButtonText: '取消',
-      type: 'warning',
-    });
-  } catch {
-    return;
-  }
-  try {
-    await store.clearChat();
-    ElMessage.success('已清空对话历史');
+    await store.startNewSession();
+    ElMessage.success('已开启新对话');
   } catch (err) {
-    ElMessage.error(err?.response?.data?.message || err?.message || '清空失败');
+    ElMessage.error(err?.response?.data?.message || err?.message || '新建对话失败');
   }
 }
 

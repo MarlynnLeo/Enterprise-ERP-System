@@ -10,13 +10,15 @@ const { authenticateToken } = require('../middleware/authEnhanced');
 const { requirePermission } = require('../middleware/requirePermission');
 const { aiLimiter } = require('../middleware/rateLimiter');
 
-router.use(['/chat', '/history', '/operations'], (_req, res, next) => {
+router.use(['/chat', '/history', '/sessions', '/operations'], (_req, res, next) => {
   res.set('Cache-Control', 'no-store');
   next();
 });
 
-// 对话与历史
+// 对话、会话列表与历史
 router.post('/chat', authenticateToken, aiLimiter, aiAgentController.chat);
+router.get('/sessions', authenticateToken, aiAgentController.listSessions);
+router.post('/sessions', authenticateToken, aiAgentController.createSession);
 router.get('/history', authenticateToken, aiAgentController.getHistory);
 router.delete('/history', authenticateToken, aiAgentController.clearHistory);
 

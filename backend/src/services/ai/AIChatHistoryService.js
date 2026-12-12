@@ -16,7 +16,20 @@ const AIAgentService = require('./AIAgentService');
 
 const DEFAULT_LIMIT = 40;
 const MAX_LIMIT = 100;
+const DEFAULT_SESSION_LIMIT = 50;
+const MAX_SESSION_LIMIT = 100;
 const CONTEXT_TURNS = 12;
+
+function buildSessionTitle(rawText, fallbackGeneration = null) {
+  const cleaned = String(rawText || '')
+    .replace(/[`#*>\r\n\t]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) {
+    return fallbackGeneration ? `历史对话 #${fallbackGeneration}` : '新对话';
+  }
+  return cleaned.length > 36 ? `${cleaned.slice(0, 36)}…` : cleaned;
+}
 
 function getOwnerId(req) {
   const id = normalizeId(req?.user?.id ?? req?.user?.userId);
@@ -35,6 +48,28 @@ async function getCurrentGeneration(userId, dbPool = pool) {
     [userId]
   );
   return Number(rows?.[0]?.generation || 1);
+}
+
+async function getMaxMessageGeneration(userId, dbPool = pool) {
+  const [rows] = await dbPool.query(
+    'SELECT COALESCE(MAX(generation), 0) AS max_gen FROM ai_chat_messages WHERE user_id = ?',
+    [userId]
+  );
+  return Number(rows?.[0]?.max_gen || 0);
+}
+
+async function resolveTargetGeneration(userId, rawGeneration, dbPool = pool) {
+  const currentGen = await getCurrentGeneration(userId, dbPool);
+  const requested = normalizeId(rawGeneration);
+  if (requested === null) {
+    return currentGen;
+  }
+  const maxMsgGen = await getMaxMessageGeneration(userId, dbPool);
+  const upperBound = Math.max(currentGen, maxMsgGen);
+  if (requested >= 1 && requested <= upperBound) {
+    return requested;
+  }
+  return currentGen;
 }
 
 function stripSensitiveOperationFields(pendingOperations = []) {
@@ -146,9 +181,127 @@ function enrichContextMessages(hydratedMessages) {
 }
 
 class AIChatHistoryService {
+  static async listSessions(req, query = {}, dbPool = pool) {
+    const userId = getOwnerId(req);
+    const currentGen = await getCurrentGeneration(userId, dbPool);
+    const rawLimit = Number(query.limit);
+    const limit = Number.isFinite(rawLimit)
+      ? Math.min(Math.max(1, Math.trunc(rawLimit)), MAX_SESSION_LIMIT)
+      : DEFAULT_SESSION_LIMIT;
+
+    const [groupRows] = await dbPool.query(
+      `SELECT
+         generation,
+         COUNT(id) AS message_count,
+         MIN(created_at) AS started_at,
+         MAX(created_at) AS updated_at,
+         MIN(CASE WHEN role = 'user' THEN id ELSE NULL END) AS first_user_msg_id
+       FROM ai_chat_messages
+       WHERE user_id = ?
+       GROUP BY generation
+       ORDER BY MAX(created_at) DESC, generation DESC
+       LIMIT ?`,
+      [userId, limit]
+    );
+
+    const firstMsgIds = (groupRows || [])
+      .map((row) => normalizeId(row.first_user_msg_id))
+      .filter((id) => id !== null);
+
+    const titleByMsgId = new Map();
+    if (firstMsgIds.length > 0) {
+      const placeholders = firstMsgIds.map(() => '?').join(', ');
+      const [titleRows] = await dbPool.query(
+        `SELECT id, SUBSTRING(content, 1, 100) AS title_preview
+         FROM ai_chat_messages
+         WHERE user_id = ? AND id IN (${placeholders})`,
+        [userId, ...firstMsgIds]
+      );
+      for (const row of titleRows || []) {
+        titleByMsgId.set(Number(row.id), row.title_preview || '');
+      }
+    }
+
+    const sessions = (groupRows || []).map((row) => {
+      const gen = Number(row.generation);
+      const firstId = normalizeId(row.first_user_msg_id);
+      const rawPreview = firstId !== null ? titleByMsgId.get(firstId) : '';
+      return {
+        generation: gen,
+        title: buildSessionTitle(rawPreview, gen),
+        messageCount: Number(row.message_count || 0),
+        isDraft: false,
+        startedAt: row.started_at,
+        updatedAt: row.updated_at,
+      };
+    });
+
+    const hasCurrentInMessages = sessions.some((s) => s.generation === currentGen);
+    if (!hasCurrentInMessages) {
+      const [[timelineRow]] = await dbPool.query(
+        'SELECT updated_at FROM ai_chat_timelines WHERE user_id = ? LIMIT 1',
+        [userId]
+      );
+      const [[currentCountRow]] = await dbPool.query(
+        'SELECT COUNT(id) AS cnt FROM ai_chat_messages WHERE user_id = ? AND generation = ?',
+        [userId, currentGen]
+      );
+      if (Number(currentCountRow?.cnt || 0) === 0) {
+        const nowIso = timelineRow?.updated_at || new Date().toISOString();
+        sessions.unshift({
+          generation: currentGen,
+          title: '新对话',
+          messageCount: 0,
+          isDraft: true,
+          startedAt: nowIso,
+          updatedAt: nowIso,
+        });
+      }
+    }
+
+    const activeGeneration = sessions.length > 0 ? sessions[0].generation : currentGen;
+    return {
+      currentGeneration: currentGen,
+      activeGeneration,
+      sessions,
+    };
+  }
+
+  static async createSession(req, dbPool = pool) {
+    const userId = getOwnerId(req);
+    const currentGen = await getCurrentGeneration(userId, dbPool);
+    const maxMsgGen = await getMaxMessageGeneration(userId, dbPool);
+    const topGen = Math.max(currentGen, maxMsgGen);
+
+    const [existingRows] = await dbPool.query(
+      'SELECT id FROM ai_chat_messages WHERE user_id = ? AND generation = ? LIMIT 1',
+      [userId, topGen]
+    );
+
+    const hasMessages = Array.isArray(existingRows) && existingRows.length > 0;
+    const nextGen = hasMessages ? topGen + 1 : topGen;
+
+    await dbPool.query(
+      `INSERT INTO ai_chat_timelines (user_id, generation) VALUES (?, ?)
+       ON DUPLICATE KEY UPDATE generation = VALUES(generation), updated_at = NOW()`,
+      [userId, nextGen]
+    );
+
+    const nowIso = new Date().toISOString();
+    return {
+      generation: nextGen,
+      title: '新对话',
+      messageCount: 0,
+      isDraft: true,
+      reusedEmpty: !hasMessages,
+      startedAt: nowIso,
+      updatedAt: nowIso,
+    };
+  }
+
   static async get(req, query = {}, dbPool = pool) {
     const userId = getOwnerId(req);
-    const generation = await getCurrentGeneration(userId, dbPool);
+    const generation = await resolveTargetGeneration(userId, query.generation, dbPool);
     const rawLimit = Number(query.limit);
     const limit = Number.isFinite(rawLimit)
       ? Math.min(Math.max(1, Math.trunc(rawLimit)), MAX_LIMIT)
@@ -217,7 +370,7 @@ class AIChatHistoryService {
       throw operationError('单次提问内容不能超过 8000 字符', 400, 'VALIDATION_ERROR');
     }
 
-    const generation = await getCurrentGeneration(userId, dbPool);
+    const generation = await resolveTargetGeneration(userId, body.generation, dbPool);
 
     // 加载最近对话轮次并补充待确认 SQL 卡片的实时执行状态
     const [recentRows] = await dbPool.query(

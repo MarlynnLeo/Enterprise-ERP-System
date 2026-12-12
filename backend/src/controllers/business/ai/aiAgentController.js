@@ -171,6 +171,26 @@ const aiAgentController = {
     }
   },
 
+  async listSessions(req, res) {
+    try {
+      return ResponseHandler.success(res, await AIChatHistoryService.listSessions(req, req.query));
+    } catch (error) {
+      return respondError(res, error, 'AI 对话列表暂时无法加载，请稍后重试');
+    }
+  },
+
+  async createSession(req, res) {
+    try {
+      return ResponseHandler.success(
+        res,
+        await AIChatHistoryService.createSession(req),
+        '已新建对话'
+      );
+    } catch (error) {
+      return respondError(res, error, '新建 AI 对话失败，请稍后重试');
+    }
+  },
+
   async clearHistory(req, res) {
     try {
       return ResponseHandler.success(res, await AIChatHistoryService.clear(req));
