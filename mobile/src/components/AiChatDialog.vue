@@ -95,6 +95,7 @@
                     <span class="m-step-name">{{ step.title || step.name }}</span>
                   </div>
                   <div v-if="step.summary" class="m-step-summary">{{ step.summary }}</div>
+                  <pre v-if="step.preview?.sql" class="m-sql-code"><code>{{ step.preview.sql }}</code></pre>
                 </div>
               </div>
             </div>
@@ -509,8 +510,8 @@ watch(
   display: flex;
   flex-direction: column;
   height: 100%;
-  background: var(--bg-page, #f7f8fa);
-  color: var(--text-primary, #1f2937);
+  background: var(--color-bg-page, #f7f8fa);
+  color: var(--color-text-primary, #1f2937);
 }
 
 .m-agent-header {
@@ -518,8 +519,8 @@ watch(
   align-items: center;
   justify-content: space-between;
   padding: 12px 14px;
-  border-bottom: 1px solid var(--border-color, #e5e7eb);
-  background: var(--bg-card, #ffffff);
+  border-bottom: 1px solid var(--color-border-base, #e5e7eb);
+  background: var(--color-bg-base, #ffffff);
 }
 
 .m-header-left {
@@ -547,7 +548,7 @@ watch(
 }
 
 .m-icon-btn {
-  border: 1px solid var(--border-color, #d1d5db);
+  border: 1px solid var(--color-border-base, #d1d5db);
   background: transparent;
   color: inherit;
   border-radius: 6px;
@@ -615,8 +616,9 @@ watch(
   gap: 4px;
   padding: 12px;
   border-radius: 8px;
-  border: 1px solid var(--border-color, #e5e7eb);
-  background: var(--bg-card, #ffffff);
+  border: 1px solid var(--color-border-base, #e5e7eb);
+  background: var(--color-bg-base, #ffffff);
+  color: var(--color-text-primary, #1f2937);
   text-align: left;
 }
 
@@ -661,21 +663,22 @@ watch(
 }
 
 .is-assistant .m-bubble {
-  background: var(--bg-card, #ffffff);
-  border: 1px solid var(--border-color, #e5e7eb);
+  background: var(--color-bg-base, #ffffff);
+  color: var(--color-text-primary, #1f2937);
+  border: 1px solid var(--color-border-base, #e5e7eb);
 }
 
 .is-failed .m-bubble {
-  border-color: #fca5a5;
-  background: #fef2f2;
-  color: #dc2626;
+  border-color: var(--color-danger, #fca5a5);
+  background: var(--color-danger-bg, #fef2f2);
+  color: var(--color-danger, #dc2626);
 }
 
 .m-trace-box {
   max-width: 92%;
   border-radius: 8px;
-  border: 1px solid var(--border-color, #e5e7eb);
-  background: var(--bg-card, #ffffff);
+  border: 1px solid var(--color-border-base, #e5e7eb);
+  background: var(--color-bg-base, #ffffff);
   font-size: 12px;
 }
 
@@ -687,17 +690,17 @@ watch(
   padding: 6px 10px;
   border: none;
   background: transparent;
-  color: var(--text-secondary, #6b7280);
+  color: var(--color-text-secondary, #6b7280);
   text-align: left;
 }
 
 .m-trace-arrow {
-  color: #2563eb;
+  color: var(--color-primary, #2563eb);
   flex-shrink: 0;
 }
 
 .m-trace-steps {
-  border-top: 1px solid var(--border-color, #e5e7eb);
+  border-top: 1px solid var(--color-border-base, #e5e7eb);
   padding: 6px 10px;
   display: flex;
   flex-direction: column;
@@ -741,8 +744,9 @@ watch(
   max-width: 96%;
   padding: 10px 12px;
   border-radius: 8px;
-  border: 1px solid #f59e0b;
-  background: var(--bg-card, #ffffff);
+  border: 1px solid var(--color-warning, #f59e0b);
+  background: var(--color-bg-base, #ffffff);
+  color: var(--color-text-primary, #1f2937);
   font-size: 12px;
 }
 
@@ -757,7 +761,7 @@ watch(
   padding: 1px 6px;
   border-radius: 4px;
   background: rgba(245, 158, 11, 0.16);
-  color: #b45309;
+  color: var(--color-warning, #b45309);
   font-weight: 600;
 }
 
@@ -767,13 +771,25 @@ watch(
 }
 
 .m-sql-code {
-  margin: 6px 0;
+  margin: 6px 0 0;
   padding: 8px;
   border-radius: 6px;
-  background: rgba(15, 23, 42, 0.06);
+  border: 1px solid var(--color-border-base, #e2e8f0);
+  background: var(--color-bg-page, #f1f5f9);
+  color: var(--color-text-primary, #1f2937);
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  font-size: 12px;
+  line-height: 1.5;
   overflow-x: auto;
   white-space: pre-wrap;
   word-break: break-all;
+}
+
+.m-sql-code code {
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  padding: 0;
 }
 
 .m-sql-actions {
@@ -815,8 +831,8 @@ watch(
   display: flex;
   gap: 8px;
   padding: 10px 12px calc(10px + env(safe-area-inset-bottom, 0px));
-  border-top: 1px solid var(--border-color, #e5e7eb);
-  background: var(--bg-card, #ffffff);
+  border-top: 1px solid var(--color-border-base, #e5e7eb);
+  background: var(--color-bg-base, #ffffff);
 }
 
 .m-input {
@@ -824,9 +840,9 @@ watch(
   height: 38px;
   padding: 0 12px;
   border-radius: 8px;
-  border: 1px solid var(--border-color, #d1d5db);
-  background: var(--bg-page, #f9fafb);
-  color: inherit;
+  border: 1px solid var(--color-border-base, #d1d5db);
+  background: var(--color-bg-page, #f9fafb);
+  color: var(--color-text-primary, #1f2937);
   font-size: 14px;
 }
 
@@ -856,6 +872,23 @@ watch(
   font-weight: 500;
 }
 
+.m-md-body :deep(pre) {
+  margin: 8px 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--color-border-base, #e2e8f0);
+  background: var(--color-bg-page, #f1f5f9);
+  color: var(--color-text-primary, #1f2937);
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  font-size: 12px;
+  overflow-x: auto;
+}
+
+.m-md-body :deep(pre code) {
+  background: transparent;
+  color: inherit;
+}
+
 .m-md-body :deep(table) {
   width: 100%;
   border-collapse: collapse;
@@ -865,7 +898,7 @@ watch(
 
 .m-md-body :deep(th),
 .m-md-body :deep(td) {
-  border: 1px solid var(--border-color, #d1d5db);
+  border: 1px solid var(--color-border-base, #d1d5db);
   padding: 4px 6px;
 }
 </style>

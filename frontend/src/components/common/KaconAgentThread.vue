@@ -744,13 +744,30 @@ function handleMarkdownClick(event) {
   margin: 6px 0 0;
   padding: 8px 10px;
   border-radius: 6px;
-  background: var(--el-fill-color-darker);
-  color: var(--el-text-color-primary);
+  border: 1px solid var(--color-border-base, var(--el-border-color));
+  background: var(--color-bg-page, var(--el-bg-color-page));
+  color: var(--color-text-primary, var(--el-text-color-primary));
+  font-family: var(
+    --font-family-mono,
+    ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    Consolas,
+    monospace
+  );
   font-size: 12px;
-  line-height: 1.5;
+  line-height: 1.55;
   overflow-x: auto;
   white-space: pre-wrap;
   word-break: break-all;
+}
+
+.step-sql-block code,
+.sql-code-block code {
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  padding: 0;
 }
 
 .sql-confirm-list {
@@ -937,15 +954,42 @@ function handleMarkdownClick(event) {
 .markdown-body :deep(pre) {
   padding: 10px 12px;
   border-radius: 6px;
-  background: var(--el-fill-color-darker);
+  border: 1px solid var(--color-border-base, var(--el-border-color));
+  background: var(--color-bg-page, var(--el-bg-color-page));
+  color: var(--color-text-primary, var(--el-text-color-primary));
+  font-family: var(
+    --font-family-mono,
+    ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    Consolas,
+    monospace
+  );
   overflow-x: auto;
   margin: 8px 0;
+}
+
+.markdown-body :deep(pre code) {
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  padding: 0;
 }
 
 .markdown-body :deep(.md-inline-code) {
   padding: 1px 5px;
   border-radius: 4px;
-  background: var(--el-fill-color-dark);
+  border: 1px solid var(--color-border-lighter, var(--el-border-color-lighter));
+  background: var(--color-bg-hover, var(--el-fill-color-light));
+  color: var(--color-text-primary, var(--el-text-color-primary));
+  font-family: var(
+    --font-family-mono,
+    ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    Consolas,
+    monospace
+  );
   font-size: 12px;
 }
 

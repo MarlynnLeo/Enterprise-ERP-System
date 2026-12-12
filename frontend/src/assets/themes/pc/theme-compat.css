@@ -35,6 +35,7 @@
   --el-fill-color-light: var(--color-bg-hover);
   --el-fill-color-lighter: var(--color-bg-hover);
   --el-fill-color-extra-light: var(--color-border-extra-light);
+  --el-fill-color-darker: var(--color-bg-page);
   --el-text-color-primary: var(--color-text-primary);
   --el-text-color-placeholder: var(--color-text-placeholder);
   --el-color-white: #ffffff;
@@ -275,6 +276,7 @@
   --el-mask-color-extra-light: color-mix(in srgb, var(--color-bg-base) 72%, transparent);
   --el-fill-color: var(--color-bg-section);
   --el-fill-color-dark: var(--color-bg-light);
+  --el-fill-color-darker: var(--color-bg-page);
   --el-text-color-regular: var(--color-text-regular);
   --el-text-color-secondary: var(--color-text-secondary);
 }
