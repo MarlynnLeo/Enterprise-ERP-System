@@ -522,7 +522,8 @@ function handleMarkdownClick(event) {
   width: 100%;
   min-height: 0;
   overflow: hidden;
-  background: var(--el-bg-color);
+  background: var(--color-bg-base, var(--el-bg-color));
+  color: var(--color-text-primary, var(--el-text-color-primary));
 }
 
 .thread-scroll {
@@ -567,13 +568,13 @@ function handleMarkdownClick(event) {
 .welcome-title {
   font-size: 22px;
   font-weight: 600;
-  color: var(--el-text-color-primary);
+  color: var(--color-text-primary, var(--el-text-color-primary));
   margin-bottom: 8px;
 }
 
 .welcome-desc {
   font-size: 14px;
-  color: var(--el-text-color-secondary);
+  color: var(--color-text-secondary, var(--el-text-color-secondary));
   margin: 0 0 24px;
   line-height: 1.6;
 }
@@ -616,12 +617,12 @@ function handleMarkdownClick(event) {
 .starter-title {
   font-size: 14px;
   font-weight: 600;
-  color: var(--el-text-color-primary);
+  color: var(--color-text-primary, var(--el-text-color-primary));
 }
 
 .starter-text {
   font-size: 12px;
-  color: var(--el-text-color-secondary);
+  color: var(--color-text-secondary, var(--el-text-color-secondary));
   line-height: 1.45;
 }
 
@@ -688,6 +689,10 @@ function handleMarkdownClick(event) {
 
 .is-user .message-bubble {
   background: var(--color-primary, #18181b);
+  color: var(--color-on-primary, #ffffff);
+}
+
+.is-user .user-text {
   color: var(--color-on-primary, #ffffff);
 }
 
@@ -1007,8 +1012,8 @@ function handleMarkdownClick(event) {
 .composer-bar {
   flex-shrink: 0;
   padding: 10px 20px 14px;
-  border-top: 1px solid var(--el-border-color-lighter);
-  background: var(--el-bg-color);
+  border-top: 1px solid var(--color-border-lighter, var(--el-border-color-lighter));
+  background: var(--color-bg-base, var(--el-bg-color));
 }
 
 .is-compact .composer-bar {
@@ -1024,8 +1029,8 @@ function handleMarkdownClick(event) {
   margin: 0 auto;
   padding: 6px 8px 6px 12px;
   border-radius: 10px;
-  border: 1px solid var(--el-border-color);
-  background: var(--el-fill-color-blank);
+  border: 1px solid var(--color-border-base, var(--el-border-color));
+  background: var(--color-bg-section, var(--el-fill-color-blank));
   transition: border-color 0.15s ease;
 }
 
@@ -1041,7 +1046,9 @@ function handleMarkdownClick(event) {
 .composer-input :deep(.el-textarea__inner) {
   box-shadow: none !important;
   border: none !important;
-  background: transparent;
+  background: transparent !important;
+  color: var(--color-text-primary, var(--el-text-color-primary)) !important;
+  caret-color: var(--color-text-primary, var(--el-text-color-primary));
   padding: 4px 0;
   line-height: 1.5;
   min-height: 28px !important;
@@ -1053,6 +1060,11 @@ function handleMarkdownClick(event) {
   height: 30px;
   padding: 0 14px;
   border-radius: 6px;
+}
+
+.markdown-body :deep(a) {
+  color: var(--color-primary-text, var(--color-text-primary));
+  text-decoration: underline;
 }
 
 .markdown-body :deep(p) {

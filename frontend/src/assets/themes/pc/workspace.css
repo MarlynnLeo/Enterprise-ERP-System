@@ -217,7 +217,7 @@
   --theme-button-secondary-active-bg: #09090B;
   --theme-button-secondary-active-border: #09090B;
   --theme-button-secondary-active-text: var(--color-on-primary);
-  --theme-button-secondary-disabled-bg: color-mix(in srgb, var(--color-primary) 44%, var(--color-bg-base));
+  --theme-button-secondary-disabled-bg: color-mix(in srgb, var(--color-primary) 56%, var(--color-bg-base));
   --theme-button-secondary-disabled-text: #FFFFFF;
   --theme-button-primary-image: none;
   --theme-button-primary-hover-image: none;

@@ -179,6 +179,11 @@
   color: var(--color-on-primary) !important;
 }
 
+:root[data-theme="workspace"] .van-dialog__footer .van-dialog__cancel + .van-dialog__confirm,
+:root[data-theme="dark"] .van-dialog__footer .van-dialog__cancel + .van-dialog__confirm {
+  border-left: 1px solid color-mix(in srgb, var(--color-on-primary) 22%, var(--color-primary)) !important;
+}
+
 :root[data-theme="workspace"] .van-button.van-button--danger,
 :root[data-theme="dark"] .van-button.van-button--danger {
   background: var(--color-error) !important;

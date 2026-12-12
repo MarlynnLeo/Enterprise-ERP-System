@@ -303,6 +303,26 @@
   color: var(--el-button-disabled-text-color) !important;
 }
 
+/* 保障所有 text / link 按钮在懒加载 el-button.css 注入后仍严格使用高对比表面文字色 */
+[data-theme] .el-button.is-text:not(.is-disabled),
+[data-theme] .el-button.is-link:not(.is-disabled) {
+  color: var(--el-button-text-color, var(--color-text-regular)) !important;
+}
+
+[data-theme] .el-button.is-text:not(.is-disabled):hover {
+  color: var(--el-button-hover-text-color, var(--color-text-primary)) !important;
+  background-color: var(--el-button-hover-bg-color, var(--color-bg-hover)) !important;
+}
+
+[data-theme] .el-button.is-link:not(.is-disabled):hover {
+  color: var(--el-button-hover-link-text-color, var(--el-button-hover-text-color, var(--color-text-primary))) !important;
+}
+
+[data-theme] .el-button.is-text.is-disabled,
+[data-theme] .el-button.is-link.is-disabled {
+  color: var(--el-button-disabled-text-color, var(--color-text-disabled, var(--color-text-placeholder))) !important;
+}
+
 [data-theme] .el-button.is-disabled,
 [data-theme] .el-button.is-disabled:hover {
   transform: none !important;

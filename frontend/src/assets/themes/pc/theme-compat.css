@@ -656,7 +656,7 @@
   --theme-button-secondary-disabled-text: var(--color-text-disabled, var(--color-text-placeholder));
 }
 
-:root[data-theme] .el-button {
+:root[data-theme] .el-button:not(.is-text):not(.is-link) {
   --el-button-text-color: var(--theme-button-secondary-text);
   --el-button-bg-color: var(--theme-button-secondary-bg);
   --el-button-border-color: var(--theme-button-secondary-border);
@@ -666,14 +666,28 @@
   --el-button-active-text-color: var(--theme-button-secondary-active-text, var(--theme-button-secondary-text));
   --el-button-active-bg-color: var(--theme-button-secondary-active-bg);
   --el-button-active-border-color: var(--theme-button-secondary-active-border, var(--theme-button-secondary-hover-border));
-  --el-button-hover-link-text-color: var(--color-primary-text);
-  --el-button-active-color: var(--color-primary-text);
   --el-button-disabled-text-color: var(--theme-button-secondary-disabled-text, var(--color-text-disabled, var(--color-text-placeholder)));
   --el-button-disabled-bg-color: var(--theme-button-secondary-disabled-bg, color-mix(in srgb, var(--theme-button-secondary-bg) 55%, var(--color-bg-base)));
   --el-button-disabled-border-color: var(--el-button-disabled-bg-color);
   --theme-button-image: none;
   --theme-button-hover-image: none;
   --theme-button-active-image: none;
+}
+
+/* 透明底面的 text / link 按钮（如“列设置”、“字段设置”、AI对话顶栏图标与“加载更早的历史对话”）
+ * 直接承载在卡片/抽屉表面上，必须使用页面正文色（深色主题白字、浅色主题黑字），不可继承实底按钮的反色文字 */
+:root[data-theme] .el-button.is-text,
+:root[data-theme] .el-button.is-link {
+  --el-button-text-color: var(--color-text-regular);
+  --el-button-hover-text-color: var(--color-text-primary);
+  --el-button-hover-link-text-color: var(--color-text-primary);
+  --el-button-active-text-color: var(--color-text-primary);
+  --el-button-active-color: var(--color-text-primary);
+  --el-button-disabled-text-color: var(--color-text-disabled, var(--color-text-placeholder));
+  --el-button-bg-color: transparent;
+  --el-button-border-color: transparent;
+  --el-button-hover-bg-color: var(--color-bg-hover);
+  --el-button-active-bg-color: var(--color-bg-section);
 }
 
 :root[data-theme] .el-button--primary {
