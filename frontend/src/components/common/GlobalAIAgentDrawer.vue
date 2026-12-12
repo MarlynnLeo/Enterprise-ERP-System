@@ -21,7 +21,7 @@
         <div class="drawer-header">
           <div class="drawer-title-group">
             <span class="drawer-title">Kacon ERP 智能助手</span>
-            <el-tag size="small" type="success" effect="plain">MES 直连</el-tag>
+            <span class="drawer-meta-badge">MES 直连</span>
           </div>
           <div class="drawer-actions">
             <el-tooltip content="新建对话" placement="bottom">
@@ -156,7 +156,20 @@ onBeforeUnmount(() => {
 .drawer-title {
   font-size: 15px;
   font-weight: 600;
-  color: var(--el-text-color-primary);
+  color: var(--color-text-primary, var(--el-text-color-primary));
+}
+
+.drawer-meta-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 4px;
+  border: 1px solid var(--color-border-base, var(--el-border-color));
+  background: var(--color-bg-section, var(--el-fill-color));
+  color: var(--color-text-secondary, var(--el-text-color-secondary));
+  font-size: 11px;
+  font-weight: 500;
 }
 
 .drawer-actions {

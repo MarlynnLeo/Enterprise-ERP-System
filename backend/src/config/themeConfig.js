@@ -39,7 +39,7 @@ const THEME_PRESETS = Object.freeze({
   dark: Object.freeze({
     id: 'dark',
     name: '深色主题',
-    primaryColor: '#60A5FA',
+    primaryColor: '#F4F4F5',
     mode: 'dark',
   }),
   premium: Object.freeze({
@@ -63,7 +63,7 @@ const THEME_PRESETS = Object.freeze({
   workspace: Object.freeze({
     id: 'workspace',
     name: '经典主题',
-    primaryColor: '#2563EB',
+    primaryColor: '#18181B',
     mode: 'light',
   }),
 });

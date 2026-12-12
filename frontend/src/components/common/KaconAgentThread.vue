@@ -5,8 +5,8 @@
       <div v-if="store.hasMore" class="load-more-row">
         <el-button
           link
-          type="primary"
           size="small"
+          class="load-more-btn"
           :loading="store.historyLoading"
           @click="handleLoadMore"
         >
@@ -238,8 +238,6 @@
         />
         <el-button
           v-if="store.loading"
-          type="danger"
-          plain
           size="small"
           class="send-btn"
           @click="store.stopGeneration()"
@@ -597,22 +595,22 @@ function handleMarkdownClick(event) {
   gap: 6px;
   padding: 14px 16px;
   border-radius: 8px;
-  border: 1px solid var(--el-border-color);
-  background: var(--el-fill-color-blank);
+  border: 1px solid var(--color-border-base, var(--el-border-color));
+  background: var(--color-bg-base, var(--el-fill-color-blank));
   cursor: pointer;
   transition: border-color 0.15s ease, background-color 0.15s ease;
   text-align: left;
 }
 
 .starter-card:hover:not(:disabled) {
-  border-color: var(--el-color-primary);
-  background: var(--el-color-primary-light-9);
+  border-color: var(--color-border-darker, var(--el-border-color));
+  background: var(--color-bg-hover, var(--el-fill-color-light));
 }
 
 .starter-tag {
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 500;
-  color: var(--el-color-primary);
+  color: var(--color-text-secondary, var(--el-text-color-secondary));
 }
 
 .starter-title {
@@ -658,14 +656,14 @@ function handleMarkdownClick(event) {
 }
 
 .avatar-user {
-  background: var(--el-color-primary);
-  color: #ffffff;
+  background: var(--color-primary, #18181b);
+  color: var(--color-on-primary, #ffffff);
 }
 
 .avatar-bot {
-  background: var(--el-fill-color-dark);
-  color: var(--el-text-color-primary);
-  border: 1px solid var(--el-border-color);
+  background: var(--color-bg-section, var(--el-fill-color-dark));
+  color: var(--color-text-primary, var(--el-text-color-primary));
+  border: 1px solid var(--color-border-base, var(--el-border-color));
 }
 
 .message-main {
@@ -689,14 +687,14 @@ function handleMarkdownClick(event) {
 }
 
 .is-user .message-bubble {
-  background: var(--el-color-primary);
-  color: #ffffff;
+  background: var(--color-primary, #18181b);
+  color: var(--color-on-primary, #ffffff);
 }
 
 .is-assistant .message-bubble {
-  background: var(--el-fill-color-light);
-  color: var(--el-text-color-primary);
-  border: 1px solid var(--el-border-color-lighter);
+  background: var(--color-bg-section, var(--el-fill-color-light));
+  color: var(--color-text-primary, var(--el-text-color-primary));
+  border: 1px solid var(--color-border-base, var(--el-border-color-lighter));
 }
 
 .is-failed .message-bubble {
@@ -752,15 +750,15 @@ function handleMarkdownClick(event) {
 }
 
 .trace-dot {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
-  background: var(--el-color-success);
+  background: var(--color-text-primary, var(--el-text-color-primary));
   flex-shrink: 0;
 }
 
 .trace-dot.has-error {
-  background: var(--el-color-warning);
+  background: var(--color-danger, var(--el-color-danger));
 }
 
 .trace-ticker-viewport {
@@ -799,9 +797,13 @@ function handleMarkdownClick(event) {
 }
 
 .trace-chevron {
-  color: var(--color-primary, var(--el-color-primary));
+  color: var(--color-text-secondary, var(--el-text-color-secondary));
   flex-shrink: 0;
   font-size: 12px;
+}
+
+.tool-trace-toggle:hover .trace-chevron {
+  color: var(--color-text-primary, var(--el-text-color-primary));
 }
 
 .tool-step-list {
@@ -837,13 +839,15 @@ function handleMarkdownClick(event) {
 }
 
 .step-status-tag.running {
-  background: var(--el-color-primary-light-9);
-  color: var(--el-color-primary);
+  background: var(--color-bg-hover, var(--el-fill-color));
+  color: var(--color-text-primary, var(--el-text-color-primary));
+  border: 1px solid var(--color-border-base, var(--el-border-color));
 }
 
 .step-status-tag.ok {
-  background: var(--el-color-success-light-9);
-  color: var(--el-color-success);
+  background: var(--color-bg-section, var(--el-fill-color-light));
+  color: var(--color-text-regular, var(--el-text-color-regular));
+  border: 1px solid var(--color-border-base, var(--el-border-color-lighter));
 }
 
 .step-status-tag.fail {
@@ -989,8 +993,8 @@ function handleMarkdownClick(event) {
   width: 14px;
   height: 14px;
   border-radius: 50%;
-  border: 2px solid var(--el-border-color);
-  border-top-color: var(--el-color-primary);
+  border: 2px solid var(--color-border-base, var(--el-border-color));
+  border-top-color: var(--color-text-primary, var(--el-text-color-primary));
   animation: kacon-spin 0.8s linear infinite;
 }
 
@@ -1026,7 +1030,7 @@ function handleMarkdownClick(event) {
 }
 
 .composer-inner:focus-within {
-  border-color: var(--el-color-primary);
+  border-color: var(--color-border-darker, var(--el-border-color));
 }
 
 .composer-input {

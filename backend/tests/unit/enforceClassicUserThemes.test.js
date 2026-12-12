@@ -1,6 +1,6 @@
 const { enforceClassicThemes, parseArguments, buildPlan } = require('../../scripts/enforce-classic-user-themes');
 
-const classic = fontSize => ({ theme: 'light', preset: 'workspace', primaryColor: '#2563EB', fontSize });
+const classic = fontSize => ({ theme: 'light', preset: 'workspace', primaryColor: '#18181B', fontSize });
 const initialRows = () => [
   { id: 1, theme_settings: JSON.stringify({ theme: 'dark', preset: 'tech', primaryColor: '#00C3FF', fontSize: 16 }) },
   { id: 2, theme_settings: null },

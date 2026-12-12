@@ -211,6 +211,7 @@
   --color-on-primary: #ffffff;
 }
 
+:root[data-theme="workspace"],
 :root[data-theme="business"],
 :root[data-theme="professional"] {
   --color-on-primary: #ffffff;
@@ -559,14 +560,14 @@
 
 :root[data-theme="dark"] {
   --theme-dialog-bg: var(--color-bg-base);
-  --theme-dialog-border: var(--color-border-extra-light);
+  --theme-dialog-border: var(--color-border-base);
   --theme-dialog-shadow: 0 16px 36px color-mix(in srgb, var(--ds-black) 42%, transparent);
   --theme-dialog-header-bg: transparent;
   --theme-dialog-footer-bg: transparent;
-  --theme-feature-card-bg: linear-gradient(135deg, color-mix(in srgb, var(--color-primary) 18%, var(--color-bg-base)), var(--color-bg-page));
+  --theme-feature-card-bg: var(--color-bg-base);
   --theme-feature-card-color: var(--color-text-primary);
-  --theme-feature-card-border: color-mix(in srgb, var(--color-primary) 32%, var(--color-border-base));
-  --theme-feature-card-decor: radial-gradient(circle, color-mix(in srgb, var(--color-primary) 14%, transparent) 0%, transparent 70%);
+  --theme-feature-card-border: var(--color-border-base);
+  --theme-feature-card-decor: none;
 }
 
 :root[data-theme="tech"] {

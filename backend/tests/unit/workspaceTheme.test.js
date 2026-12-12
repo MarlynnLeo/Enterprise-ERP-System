@@ -19,7 +19,7 @@ describe('workspace theme persistence', () => {
     expect(THEME_PRESETS.workspace).toMatchObject({ id: 'workspace', name: '经典主题' });
   });
   test('saves and reads the mandatory classic theme with its fixed primary color', async () => {
-    const theme = { preset: 'workspace', theme: 'light', primaryColor: '#2563EB', fontSize: 14 };
+    const theme = { preset: 'workspace', theme: 'light', primaryColor: '#18181B', fontSize: 14 };
     const saveResponse = createResponse();
     await saveUserTheme({ user: { id: 7 }, body: theme }, saveResponse);
 
@@ -40,7 +40,7 @@ describe('workspace theme persistence', () => {
     await resetUserTheme({ user: { id: 7 } }, response);
 
     expect(response.json).toHaveBeenCalledWith(expect.objectContaining({
-      data: { preset: 'workspace', theme: 'light', primaryColor: '#2563EB', fontSize: 14 },
+      data: { preset: 'workspace', theme: 'light', primaryColor: '#18181B', fontSize: 14 },
     }));
   });
 
@@ -54,7 +54,7 @@ describe('workspace theme persistence', () => {
       preset: 'workspace', theme: 'dark', primaryColor: '#abc', fontSize: 16,
     } }, response);
     expect(response.json).toHaveBeenCalledWith(expect.objectContaining({
-      data: { preset: 'workspace', theme: 'light', primaryColor: '#2563EB', fontSize: 16 },
+      data: { preset: 'workspace', theme: 'light', primaryColor: '#18181B', fontSize: 16 },
     }));
   });
 
@@ -65,7 +65,7 @@ describe('workspace theme persistence', () => {
       expect(isThemePreset(preset)).toBe(ENABLED_THEME_PRESET_IDS.includes(preset));
     }
     expect(normalizeThemeSettings({ preset: 'premium', primaryColor: '#FFFFFF', fontSize: 14 })).toEqual({
-      preset: 'workspace', theme: 'light', primaryColor: '#2563EB', fontSize: 14,
+      preset: 'workspace', theme: 'light', primaryColor: '#18181B', fontSize: 14,
     });
   });
 
@@ -105,6 +105,6 @@ describe('workspace theme persistence', () => {
     ThemeService.getUserThemeSettings.mockResolvedValueOnce(JSON.stringify({ preset: 'tech', theme: 'dark', primaryColor: '#00C3FF', fontSize: 25 }));
     const response = createResponse();
     await getUserTheme({ user: { id: 7 } }, response);
-    expect(response.json).toHaveBeenCalledWith(expect.objectContaining({ data: { preset: 'workspace', theme: 'light', primaryColor: '#2563EB', fontSize: 18 } }));
+    expect(response.json).toHaveBeenCalledWith(expect.objectContaining({ data: { preset: 'workspace', theme: 'light', primaryColor: '#18181B', fontSize: 18 } }));
   });
 });

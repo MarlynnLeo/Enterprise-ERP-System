@@ -736,8 +736,9 @@ watch(
   font-size: 11px;
   padding: 2px 6px;
   border-radius: 4px;
-  background: rgba(16, 185, 129, 0.14);
-  color: #059669;
+  border: 1px solid var(--color-border-base, #e4e4e7);
+  background: var(--color-bg-page, #f4f4f5);
+  color: var(--color-text-secondary, #52525b);
 }
 
 .m-header-actions {
@@ -792,7 +793,8 @@ watch(
 }
 
 .m-session-item.is-active {
-  border-color: var(--color-primary, #2563eb);
+  border-color: var(--color-primary, #18181b);
+  background: var(--color-bg-hover, #f4f4f5);
 }
 
 .m-session-main {
@@ -834,7 +836,7 @@ watch(
 .m-link-btn {
   border: none;
   background: transparent;
-  color: #2563eb;
+  color: var(--color-text-secondary, #52525b);
   font-size: 12px;
 }
 
@@ -921,8 +923,8 @@ watch(
 }
 
 .is-user .m-bubble {
-  background: #2563eb;
-  color: #ffffff;
+  background: var(--color-primary, #18181b);
+  color: var(--color-on-primary, #ffffff);
 }
 
 .is-assistant .m-bubble {
@@ -1000,7 +1002,7 @@ watch(
 }
 
 .m-trace-arrow {
-  color: var(--color-primary, #2563eb);
+  color: var(--color-text-secondary, #52525b);
   flex-shrink: 0;
 }
 
@@ -1028,13 +1030,15 @@ watch(
 }
 
 .m-step-tag.running {
-  background: rgba(37, 99, 235, 0.14);
-  color: #2563eb;
+  background: var(--color-bg-hover, #f4f4f5);
+  color: var(--color-text-primary, #171717);
+  border: 1px solid var(--color-border-base, #e4e4e7);
 }
 
 .m-step-tag.ok {
-  background: rgba(16, 185, 129, 0.14);
-  color: #059669;
+  background: var(--color-bg-page, #fafafa);
+  color: var(--color-text-secondary, #52525b);
+  border: 1px solid var(--color-border-base, #e4e4e7);
 }
 
 .m-step-tag.fail {
@@ -1107,15 +1111,15 @@ watch(
 
 .m-btn-primary {
   border: none;
-  background: #2563eb;
-  color: #ffffff;
+  background: var(--color-primary, #18181b);
+  color: var(--color-on-primary, #ffffff);
   border-radius: 6px;
   padding: 6px 12px;
   font-size: 12px;
 }
 
 .m-btn-plain {
-  border: 1px solid var(--border-color, #d1d5db);
+  border: 1px solid var(--color-border-base, #e4e4e7);
   background: transparent;
   color: inherit;
   border-radius: 6px;
@@ -1124,7 +1128,7 @@ watch(
 }
 
 .m-sql-receipt {
-  color: #059669;
+  color: var(--color-text-secondary, #52525b);
   margin-top: 6px;
 }
 
@@ -1158,23 +1162,23 @@ watch(
   padding: 0 16px;
   border: none;
   border-radius: 8px;
-  background: #2563eb;
-  color: #ffffff;
+  background: var(--color-primary, #18181b);
+  color: var(--color-on-primary, #ffffff);
   font-size: 14px;
   font-weight: 500;
 }
 
 .m-send-btn:disabled {
-  opacity: 0.5;
+  opacity: 0.45;
 }
 
 .m-stop-btn {
   height: 38px;
   padding: 0 16px;
-  border: 1px solid #ef4444;
+  border: 1px solid var(--color-border-base, #d4d4d8);
   border-radius: 8px;
-  background: rgba(239, 68, 68, 0.08);
-  color: #dc2626;
+  background: var(--color-bg-hover, #f4f4f5);
+  color: var(--color-text-primary, #171717);
   font-size: 14px;
   font-weight: 500;
 }

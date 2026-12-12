@@ -7,20 +7,20 @@
   --module-panel-padding: 16px;
   color-scheme: dark;
 
-  /* ==================== 颜色系统 ==================== */
-  --color-primary: #60A5FA;
-  --color-primary-light-3: #4B7BC0;
-  --color-primary-light-5: #3D6090;
-  --color-primary-light-7: #2F4460;
-  --color-primary-light-8: #283B4D;
-  --color-primary-light-9: #213040;
-  --color-primary-dark-2: #2563EB;
-  --color-primary-active: #2563EB;
+  /* ==================== 颜色系统（纯黑白石墨色阶，白色交互主色） ==================== */
+  --color-primary: #F4F4F5;
+  --color-primary-light-3: #D4D4D8;
+  --color-primary-light-5: #A1A1AA;
+  --color-primary-light-7: #52525B;
+  --color-primary-light-8: #3F3F46;
+  --color-primary-light-9: #27272A;
+  --color-primary-dark-2: #FFFFFF;
+  --color-primary-active: #D4D4D8;
   --color-on-primary: #000000;
 
-  /* 功能色（仅业务状态与提示） */
-  --color-success: #4ADE80;
-  --color-success-light: rgba(74, 222, 128, 0.14);
+  /* 功能色（仅业务状态与告警，克制融入深灰底） */
+  --color-success: #4CC38A;
+  --color-success-light: rgba(76, 195, 138, 0.14);
   --color-success-dark: #16A34A;
   --color-success-gradient-end: #16A34A;
   --color-on-success: #000000;
@@ -31,17 +31,17 @@
   --color-warning-gradient-end: #D97706;
   --color-on-warning: #000000;
 
-  --color-danger: #F87171;
-  --color-danger-light: rgba(248, 113, 113, 0.14);
+  --color-danger: #E5484D;
+  --color-danger-light: rgba(229, 72, 77, 0.14);
   --color-danger-dark: #DC2626;
-  --color-danger-hover: #FCA5A5;
+  --color-danger-hover: #F87171;
   --color-danger-gradient-end: #DC2626;
   --color-on-danger: #000000;
 
-  --color-info: #94A3B8;
-  --color-info-light: rgba(148, 163, 184, 0.14);
-  --color-info-dark: #64748B;
-  --color-info-gradient-end: #64748B;
+  --color-info: #A1A1AA;
+  --color-info-light: rgba(161, 161, 170, 0.14);
+  --color-info-dark: #71717A;
+  --color-info-gradient-end: #71717A;
   --color-on-info: #000000;
 
   --ds-indigo: var(--color-primary);
@@ -50,30 +50,30 @@
   --ds-purple: var(--color-primary);
   --ds-pink: var(--color-primary);
 
-  /* 文本颜色（深色表面高对比） */
-  --color-text-primary: #E5EAF3;
-  --color-text-regular: #CFD3DC;
-  --color-text-secondary: #A3A6AD;
-  --color-text-placeholder: #A3A6AD;
-  --color-text-muted: #A3A6AD;
-  --color-text-disabled: #6C6E72;
+  /* 文本颜色（纯中性石墨白/灰，零蓝偏） */
+  --color-text-primary: #EDEDED;
+  --color-text-regular: #D4D4D8;
+  --color-text-secondary: #A1A1AA;
+  --color-text-placeholder: #85858B;
+  --color-text-muted: #85858B;
+  --color-text-disabled: #52525B;
 
-  /* 细描边 */
-  --color-border-darker: #5A5B5E;
-  --color-border-dark: #4F5052;
-  --color-border-base: #2C3038;
-  --color-border-light: #242830;
-  --color-border-lighter: #1F232A;
-  --color-border-extra-light: #1A1D24;
+  /* 细描边（纯中性石墨细线） */
+  --color-border-darker: #52525B;
+  --color-border-dark: #3F3F46;
+  --color-border-base: #27272A;
+  --color-border-light: #222225;
+  --color-border-lighter: #1E1E21;
+  --color-border-extra-light: #19191B;
   --color-border: var(--color-border-base);
 
-  /* 表面步进（无发光、靠表面层级与细线区分深度） */
-  --color-bg-page: #121418;
-  --color-bg-base: #181B20;
-  --color-bg-section: #1F232B;
-  --color-bg-light: #1D2028;
-  --color-bg-hover: #252A34;
-  --color-bg-overlay: rgba(0, 0, 0, 0.72);
+  /* 表面步进（Graphite #0F0F10 -> #141415 -> #19191B -> #202023 -> #26262A） */
+  --color-bg-page: #141415;
+  --color-bg-base: #19191B;
+  --color-bg-section: #202023;
+  --color-bg-light: #1C1C1F;
+  --color-bg-hover: #26262A;
+  --color-bg-overlay: rgba(0, 0, 0, 0.74);
 
   /* 外壳与双栏导航 Token */
   --shell-sidebar-bg: var(--color-bg-base);
@@ -83,7 +83,7 @@
   --shell-sidebar-title: var(--color-text-primary);
   --shell-sidebar-hover-bg: var(--color-bg-hover);
   --shell-sidebar-active-bg: var(--color-primary-light-9);
-  --shell-sidebar-active-text: var(--color-primary);
+  --shell-sidebar-active-text: #FFFFFF;
   --shell-sidebar-accent: var(--color-primary);
   --shell-sidebar-indicator-width: 0px;
   --shell-sidebar-active-shadow: none;
@@ -92,8 +92,8 @@
   --shell-control-hover-bg: var(--color-bg-hover);
   --shell-control-border: var(--color-border-base);
   --shell-radius-md: var(--radius-sm);
-  --workspace-rail-bg: #111317;
-  --workspace-rail-text: #A3A6AD;
+  --workspace-rail-bg: #0F0F10;
+  --workspace-rail-text: #A1A1AA;
   --workspace-floating-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
 
   /* 4px 间距栅格 */

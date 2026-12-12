@@ -65,12 +65,12 @@ describe('mobile theme runtime', () => {
   test('uses the workspace palette color for state, DOM, cache and server settings', async () => {
     const theme = themeModule.useTheme()
     expect(await theme.setTheme('workspace')).toBe(true)
-    expect(theme.currentTheme.value.preview.primary).toBe('#2563EB')
+    expect(theme.currentTheme.value.preview.primary).toBe('#18181B')
     expect(document.documentElement.dataset.theme).toBe('workspace')
-    expect(document.documentElement.style.getPropertyValue('--color-primary')).toBe('#2563EB')
-    expect(JSON.parse(localStorage.getItem('theme_settings')).primaryColor).toBe('#2563EB')
+    expect(document.documentElement.style.getPropertyValue('--color-primary')).toBe('#18181B')
+    expect(JSON.parse(localStorage.getItem('theme_settings')).primaryColor).toBe('#18181B')
     expect(api.post).toHaveBeenCalledWith('/auth/theme', {
-      preset: 'workspace', theme: 'light', primaryColor: '#2563EB', fontSize: 14
+      preset: 'workspace', theme: 'light', primaryColor: '#18181B', fontSize: 14
     }, { signal: expect.any(AbortSignal) })
     expect(theme.availableThemes.value.map(preset => preset.name)).toEqual(['workspace', 'kacon', 'dark'])
     expect(theme.isDark.value).toBe(false)
@@ -86,7 +86,7 @@ describe('mobile theme runtime', () => {
     expect(document.documentElement.classList.contains('van-theme-dark')).toBe(true)
     expect(document.documentElement.classList.contains('van-theme-light')).toBe(false)
     expect(document.documentElement.style.colorScheme).toBe('dark')
-    expect(document.documentElement.style.getPropertyValue('--color-primary')).toBe('#60A5FA')
+    expect(document.documentElement.style.getPropertyValue('--color-primary')).toBe('#F4F4F5')
 
     expect(await theme.setTheme('kacon', { settings: { fontSize: 16 } })).toBe(true)
     expect(theme.isDark.value).toBe(false)
@@ -110,7 +110,7 @@ describe('mobile theme runtime', () => {
     expect(document.documentElement.classList.contains('van-theme-dark')).toBe(false)
     expect(document.documentElement.classList.contains('van-theme-light')).toBe(true)
     expect(JSON.parse(localStorage.getItem('theme_settings'))).toEqual({
-      preset: 'workspace', theme: 'light', primaryColor: '#2563EB', fontSize: 16
+      preset: 'workspace', theme: 'light', primaryColor: '#18181B', fontSize: 16
     })
   })
 
@@ -181,7 +181,7 @@ describe('mobile theme runtime', () => {
     await flushPromises()
     themeModule.resetThemeForSession()
     expect(document.documentElement.classList.contains('dark')).toBe(false)
-    expect(document.documentElement.style.getPropertyValue('--color-primary')).toBe('#2563EB')
+    expect(document.documentElement.style.getPropertyValue('--color-primary')).toBe('#18181B')
     expect(document.documentElement.style.getPropertyValue('--font-size-base')).toBe('14px')
     api.get.mockResolvedValueOnce({ data: { preset: 'workspace' } })
     expect(await themeModule.loadThemeFromServer()).toBe(true)
@@ -194,7 +194,7 @@ describe('mobile theme runtime', () => {
     localStorage.setItem('theme_settings', JSON.stringify({ preset: 'workspace', primaryColor: '#abc', fontSize: 16 }))
     themeModule.initTheme()
     expect(themeModule.useTheme().currentThemeName.value).toBe('workspace')
-    expect(document.documentElement.style.getPropertyValue('--color-primary')).toBe('#2563EB')
+    expect(document.documentElement.style.getPropertyValue('--color-primary')).toBe('#18181B')
     expect(document.documentElement.style.getPropertyValue('--font-size-base')).toBe('16px')
   })
 
@@ -238,14 +238,14 @@ describe('mobile theme runtime', () => {
     expect(await themeModule.loadThemeFromServer()).toBe(true)
     expect(themeModule.useTheme().isDark.value).toBe(false)
     expect(document.documentElement.classList.contains('dark')).toBe(false)
-    expect(document.documentElement.style.getPropertyValue('--color-primary')).toBe('#2563EB')
+    expect(document.documentElement.style.getPropertyValue('--color-primary')).toBe('#18181B')
     expect(document.documentElement.style.getPropertyValue('--font-size-base')).toBe('16px')
     expect(document.documentElement.style.getPropertyValue('--color-on-primary')).toBe('#FFFFFF')
   })
 
   test('cannot change the fixed classic primary color through custom settings', async () => {
     await themeModule.useTheme().setTheme('workspace', { settings: { primaryColor: '#fff' } })
-    expect(document.documentElement.style.getPropertyValue('--color-primary')).toBe('#2563EB')
+    expect(document.documentElement.style.getPropertyValue('--color-primary')).toBe('#18181B')
     expect(document.documentElement.style.getPropertyValue('--color-on-primary')).toBe('#FFFFFF')
   })
 
@@ -309,7 +309,7 @@ describe('mobile theme runtime', () => {
     const style = document.documentElement.style
     supportCustomPropertyPriorities(style)
     style.setProperty('--font-size-base', '14px', 'important')
-    style.setProperty('--color-primary', '#2563EB', 'important')
+    style.setProperty('--color-primary', '#18181B', 'important')
     style.setProperty('--color-on-primary', style.getPropertyValue('--color-on-primary'), 'important')
     style.setProperty('color-scheme', 'light', 'important')
     expect(style.getPropertyPriority('--font-size-base')).toBe('important')

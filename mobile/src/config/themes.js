@@ -72,14 +72,14 @@ const themePresets = Object.freeze([
   {
     name: 'dark',
     label: '深色主题',
-    description: '低亮度深色界面，适合夜间和弱光环境',
+    description: '纯黑白深色界面，白色高亮，适合夜间和弱光环境',
     icon: 'closed-eye',
     dataTheme: 'dark',
     isDark: true,
     preview: {
-      primary: '#60A5FA',
-      accent: '#60A5FA',
-      bg: '#0F172A'
+      primary: '#F4F4F5',
+      accent: '#F4F4F5',
+      bg: '#141415'
     }
   },
   {
@@ -125,14 +125,14 @@ const themePresets = Object.freeze([
   {
     name: 'workspace',
     label: '经典主题',
-    description: '清晰紧凑的表格布局，适合日常业务操作',
+    description: '黑白极简浅色界面，紧凑表格布局，适合日常业务操作',
     icon: 'desktop-o',
     dataTheme: 'workspace',
     isDark: false,
     preview: {
-      primary: '#2563EB',
-      accent: '#2563EB',
-      bg: '#F8FAFC'
+      primary: '#18181B',
+      accent: '#18181B',
+      bg: '#FAFAFA'
     }
   }
 ])

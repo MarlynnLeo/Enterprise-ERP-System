@@ -130,7 +130,7 @@ describe('theme runtime', () => {
     expect(html.style.getPropertyValue('--color-primary')).toBe('')
     expect(html.style.getPropertyValue('--el-color-primary')).toBe('')
     expect(html.style.getPropertyValue('--color-primary-light-9')).toBe('')
-    expect(store.appearance.primaryColor).toBe('#2563EB')
+    expect(store.appearance.primaryColor).toBe('#18181B')
     expect(setStyle).not.toHaveBeenCalled()
     expect(setAttribute).not.toHaveBeenCalled()
     expect(toggleClass).not.toHaveBeenCalled()
@@ -371,7 +371,7 @@ describe('theme runtime', () => {
     const overrides = ['--color-primary', '--color-primary-light-9', '--el-color-primary-light-9']
     for (const key of overrides) html.style.setProperty(key, '#AABBCC')
     await store.updateAppearance({ primaryColor: '#AABBCC' })
-    expect(store.appearance.primaryColor).toBe('#2563EB')
+    expect(store.appearance.primaryColor).toBe('#18181B')
     for (const key of overrides) expect(html.style.getPropertyValue(key)).toBe('')
   })
 
@@ -395,9 +395,9 @@ describe('theme runtime', () => {
   })
 
   test.each([
-    ['dark', 'dark', '#60A5FA'],
+    ['dark', 'dark', '#F4F4F5'],
     ['kacon', 'light', '#15803D'],
-    ['workspace', 'light', '#2563EB']
+    ['workspace', 'light', '#18181B']
   ])('switches to enabled preset %s and syncs mode and primary color', async (presetId, mode, primaryColor) => {
     ensureThemeCss.mockResolvedValueOnce(presetId)
     expect(await store.applyPreset(presetId)).toBe(true)

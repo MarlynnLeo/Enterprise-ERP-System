@@ -12,7 +12,7 @@
             {{ sidebarCollapsed ? '展开记录' : '收起记录' }}
           </el-button>
           <h1 class="page-title">Kacon ERP 智能助手</h1>
-          <el-tag size="small" type="success" effect="plain">MES 直连</el-tag>
+          <span class="meta-badge">MES 直连</span>
         </div>
         <p class="page-subtitle">
           原生多轮工具调用引擎：实时查表、只读 SQL 统计分析、受控业务接口调用与管理员写 SQL 二次确认
@@ -28,8 +28,8 @@
           AI 模型设置
         </el-button>
         <el-button
+          v-if="sidebarCollapsed"
           type="primary"
-          plain
           size="small"
           :loading="creatingSession"
           @click="handleNewSession"
@@ -276,6 +276,19 @@ async function handleDeleteSession(item) {
   color: var(--color-text-primary, var(--el-text-color-primary));
 }
 
+.meta-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 4px;
+  border: 1px solid var(--color-border-base, var(--el-border-color));
+  background: var(--color-bg-section, var(--el-fill-color));
+  color: var(--color-text-secondary, var(--el-text-color-secondary));
+  font-size: 11px;
+  font-weight: 500;
+}
+
 .page-subtitle {
   margin: 4px 0 0;
   font-size: 12px;
@@ -376,7 +389,7 @@ async function handleDeleteSession(item) {
 
 .session-item.is-active {
   background: var(--color-primary-light-9, var(--el-color-primary-light-9));
-  border-color: color-mix(in srgb, var(--color-primary, #409eff) 35%, transparent);
+  border-color: color-mix(in srgb, var(--color-primary, #18181b) 24%, transparent);
 }
 
 .session-item-top {
@@ -433,7 +446,7 @@ async function handleDeleteSession(item) {
 }
 
 .session-item.is-active .session-item-title {
-  color: var(--color-primary, var(--el-color-primary));
+  color: var(--color-text-primary, var(--el-text-color-primary));
   font-weight: 600;
 }
 

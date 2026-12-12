@@ -10,21 +10,21 @@
 
   /* 颜色 */
 
-  /* 主色：克制工业钴蓝 */
-  --color-primary: #2563EB;
-  --color-primary-light-3: #6692F1;
-  --color-primary-light-5: #92B1F5;
-  --color-primary-light-7: #DBEAFE;
-  --color-primary-light-8: #EFF6FF;
-  --color-primary-light-9: #EFF6FF;
-  --color-primary-dark-2: #1E4FBC;
+  /* 主色：纯中性墨黑（去除蓝色装饰感，保持极简黑白对比） */
+  --color-primary: #18181B;
+  --color-primary-light-3: #52525B;
+  --color-primary-light-5: #A1A1AA;
+  --color-primary-light-7: #D4D4D8;
+  --color-primary-light-8: #E4E4E7;
+  --color-primary-light-9: #F4F4F5;
+  --color-primary-dark-2: #09090B;
   --color-primary-active: var(--color-primary-dark-2);
   --color-on-primary: #FFFFFF;
 
   /* 功能色系统（仅用于业务状态与告警，不装饰壳层） */
-  --color-success: #047857;
-  --color-success-light: #ECFDF5;
-  --color-success-dark: #065F46;
+  --color-success: #16A34A;
+  --color-success-light: #F0FDF4;
+  --color-success-dark: #15803D;
   --color-success-gradient-end: var(--color-success-dark);
   --color-on-success: #FFFFFF;
 
@@ -41,45 +41,45 @@
   --color-danger-gradient-end: var(--color-danger-dark);
   --color-on-danger: #FFFFFF;
 
-  --color-info: #475569;
-  --color-info-light: #F1F5F9;
-  --color-info-dark: #334155;
+  --color-info: #52525B;
+  --color-info-light: #F4F4F5;
+  --color-info-dark: #3F3F46;
   --color-info-gradient-end: var(--color-info);
   --color-on-info: #FFFFFF;
 
   --color-accent-light: var(--color-primary-light-9);
   --color-accent-dark: var(--color-primary-dark-2);
 
-  /* 收敛装饰性彩虹模块色，保持壳层单一主色克制一致 */
+  /* 收敛装饰性彩虹模块色，保持壳层单一黑白中性克制一致 */
   --ds-indigo: var(--color-primary);
   --ds-cyan: var(--color-primary);
   --ds-teal: var(--color-primary);
   --ds-purple: var(--color-primary);
   --ds-pink: var(--color-primary);
 
-  /* 文本颜色（三层清晰对比角色） */
-  --color-text-primary: #0F172A;
-  --color-text-regular: #334155;
-  --color-text-secondary: #475569;
-  --color-text-placeholder: #64748B;
-  --color-text-muted: #64748B;
-  --color-text-disabled: #94A3B8;
+  /* 文本颜色（纯中性石墨色阶，零蓝偏） */
+  --color-text-primary: #171717;
+  --color-text-regular: #3F3F46;
+  --color-text-secondary: #52525B;
+  --color-text-placeholder: #71717A;
+  --color-text-muted: #71717A;
+  --color-text-disabled: #A1A1AA;
 
-  /* 边框（低对比冷灰细描边） */
-  --color-border-darker: #CBD5E1;
-  --color-border-dark: #CBD5E1;
-  --color-border-base: #E2E8F0;
-  --color-border-light: #EDF2F7;
-  --color-border-lighter: #F1F5F9;
-  --color-border-extra-light: #F8FAFC;
+  /* 边框（低对比中性灰细描边） */
+  --color-border-darker: #D4D4D8;
+  --color-border-dark: #D4D4D8;
+  --color-border-base: #E4E4E7;
+  --color-border-light: #ECECEE;
+  --color-border-lighter: #F4F4F5;
+  --color-border-extra-light: #FAFAFA;
 
-  /* 背景（Cool Slate 冷调中性色阶） */
+  /* 背景（Graphite 纯净白/浅灰中性色阶） */
   --color-bg-base: #FFFFFF;
-  --color-bg-page: #F8FAFC;
-  --color-bg-overlay: rgba(15, 23, 42, 0.44);
-  --color-bg-hover: #F1F5F9;
-  --color-bg-light: #F8FAFC;
-  --color-bg-section: #F1F5F9;
+  --color-bg-page: #FAFAFA;
+  --color-bg-overlay: rgba(9, 9, 11, 0.44);
+  --color-bg-hover: #F4F4F5;
+  --color-bg-light: #FAFAFA;
+  --color-bg-section: #F4F4F5;
   --color-border: var(--color-border-base);
 
   /* 侧栏与顶栏差异；通用映射由 theme-compat 提供。 */
@@ -105,11 +105,11 @@
   --shell-shadow-hover: none;
 
   --erp-table-fixed-cell-bg: var(--color-bg-base);
-  --erp-table-fixed-header-bg: #F8FAFC;
+  --erp-table-fixed-header-bg: #FAFAFA;
   --erp-table-header-image: none;
-  --erp-table-fixed-hover-bg: #F8FAFC;
-  --erp-table-fixed-current-bg: #EFF6FF;
-  --erp-table-fixed-striped-bg: #FAFCFF;
+  --erp-table-fixed-hover-bg: #F4F4F5;
+  --erp-table-fixed-current-bg: #F4F4F5;
+  --erp-table-fixed-striped-bg: #FAFAFA;
   --theme-dialog-radius: var(--radius-lg);
   --theme-dialog-header-bg: transparent;
   --theme-dialog-footer-bg: transparent;
@@ -205,8 +205,8 @@
   --theme-status-warning-color: var(--color-warning-dark);
   --theme-status-danger-color: var(--color-danger-dark);
   --theme-status-info-color: var(--color-info-dark);
-  --workspace-rail-bg: #F1F5F9;
-  --workspace-rail-text: #475569;
+  --workspace-rail-bg: #F4F4F5;
+  --workspace-rail-text: #52525B;
   /* 纯色按钮沿用语义色及各交互状态。 */
   --theme-button-primary-image: none;
   --theme-button-primary-hover-image: none;
@@ -219,7 +219,7 @@
   --theme-button-info-image: none;
   --theme-button-info-hover-image: none;
   --el-dialog-padding-primary: 16px;
-  --workspace-floating-shadow: 0 8px 24px rgba(15, 23, 42, 0.06);
+  --workspace-floating-shadow: 0 8px 24px rgba(0, 0, 0, 0.06);
 }
 
 :root[data-theme="workspace"] body {

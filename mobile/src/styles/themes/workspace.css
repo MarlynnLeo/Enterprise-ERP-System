@@ -1,48 +1,48 @@
 /**
- * 经典主题，与桌面端保持一致的浅色配色。
+ * 经典浅色主题（黑白极简石墨色阶，与桌面端保持一致）。
  */
 
 :root,
 :root[data-theme='workspace'] {
-  --bg-primary: #f8fafc;
+  --bg-primary: #fafafa;
   --bg-secondary: #ffffff;
-  --bg-tertiary: #f1f5f9;
+  --bg-tertiary: #f4f4f5;
   --bg-header: #ffffff;
 
-  --border-subtle: #e2e8f0;
-  --surface-hover: #f1f5f9;
+  --border-subtle: #e4e4e7;
+  --surface-hover: #f4f4f5;
   --surface-active: var(--color-primary-bg);
 
   --surface-elevated: #ffffff;
   --surface-elevated-hover: var(--surface-hover);
   --surface-elevated-active: var(--surface-active);
   --surface-border: var(--border-subtle);
-  --surface-border-hover: #cbd5e1;
+  --surface-border-hover: #d4d4d8;
 
-  --text-primary: #0f172a;
-  --text-secondary: #475569;
-  --text-tertiary: #64748b;
-  --text-disabled: #94a3b8;
+  --text-primary: #171717;
+  --text-secondary: #52525b;
+  --text-tertiary: #71717a;
+  --text-disabled: #a1a1aa;
   --text-on-dark: #ffffff;
   --text-on-dark-secondary: rgba(255, 255, 255, 0.85);
 
-  --color-primary: #2563eb;
-  --color-primary-bg: #eff6ff;
-  --color-success: #047857;
-  --color-success-bg: #ecfdf5;
+  --color-primary: #18181b;
+  --color-primary-bg: #f4f4f5;
+  --color-success: #16a34a;
+  --color-success-bg: #f0fdf4;
   --color-warning: #b45309;
   --color-warning-bg: #fffbeb;
   --color-error: #dc2626;
   --color-error-bg: #fef2f2;
-  --color-info: #475569;
-  --color-info-bg: #f1f5f9;
-  --color-accent: #2563eb;
+  --color-info: #52525b;
+  --color-info-bg: #f4f4f5;
+  --color-accent: #18181b;
 
-  --module-blue: #2563eb;
-  --module-green: #047857;
+  --module-blue: #18181b;
+  --module-green: #16a34a;
   --module-red: #dc2626;
   --module-orange: #b45309;
-  --module-purple: #2563eb;
+  --module-purple: #18181b;
   --module-yellow: #b45309;
 
   --shadow-sm: none;
@@ -72,8 +72,8 @@
   --van-border-color: var(--border-subtle);
 
   --status-pending: #b45309;
-  --status-in-progress: #2563eb;
-  --status-completed: #047857;
+  --status-in-progress: #18181b;
+  --status-completed: #16a34a;
   --status-failed: #dc2626;
   --color-on-primary: #ffffff;
 }

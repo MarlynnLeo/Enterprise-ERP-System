@@ -1,59 +1,58 @@
 /**
- * Mobile dark theme.
- * @description Low-brightness palette aligned with the PC dark theme.
+ * Mobile dark theme (Monochrome Graphite + White primary, aligned with PC dark theme).
  */
 
 :root[data-theme="dark"] {
   /* Background */
-  --bg-primary: #0f172a;
-  --bg-secondary: #1e293b;
-  --bg-tertiary: #334155;
-  --bg-header: #1e293b;
+  --bg-primary: #141415;
+  --bg-secondary: #19191b;
+  --bg-tertiary: #232326;
+  --bg-header: #19191b;
 
   /* Border and surfaces */
   --border-subtle: rgba(255, 255, 255, 0.08);
   --surface-hover: rgba(255, 255, 255, 0.05);
-  --surface-active: rgba(255, 255, 255, 0.08);
+  --surface-active: rgba(255, 255, 255, 0.09);
 
-  --surface-elevated: rgba(30, 41, 59, 0.95);
+  --surface-elevated: #1f1f22;
   --surface-elevated-hover: var(--surface-hover);
   --surface-elevated-active: var(--surface-active);
   --surface-border: var(--border-subtle);
-  --surface-border-hover: rgba(255, 255, 255, 0.12);
+  --surface-border-hover: rgba(255, 255, 255, 0.14);
 
   /* Text */
-  --text-primary: #e2e8f0;
-  --text-secondary: #94a3b8;
-  --text-tertiary: #64748b;
-  --text-disabled: #475569;
+  --text-primary: #ededed;
+  --text-secondary: #a1a1aa;
+  --text-tertiary: #85858b;
+  --text-disabled: #52525b;
   --text-on-dark: #ffffff;
   --text-on-dark-secondary: rgba(255, 255, 255, 0.8);
 
-  /* Functional colors */
-  --color-primary: #60a5fa;
-  --color-primary-bg: rgba(96, 165, 250, 0.15);
+  /* Functional colors (monochrome white primary) */
+  --color-primary: #f4f4f5;
+  --color-primary-bg: rgba(244, 244, 245, 0.12);
 
-  --color-success: #4ade80;
-  --color-success-bg: rgba(74, 222, 128, 0.15);
+  --color-success: #4cc38a;
+  --color-success-bg: rgba(76, 195, 138, 0.15);
 
   --color-warning: #fbbf24;
   --color-warning-bg: rgba(251, 191, 36, 0.15);
 
-  --color-error: #f87171;
-  --color-error-bg: rgba(248, 113, 113, 0.15);
+  --color-error: #e5484d;
+  --color-error-bg: rgba(229, 72, 77, 0.15);
 
-  --color-info: #38bdf8;
-  --color-info-bg: rgba(56, 189, 248, 0.15);
+  --color-info: #a1a1aa;
+  --color-info-bg: rgba(161, 161, 170, 0.14);
 
-  --color-accent: #60a5fa;
+  --color-accent: #f4f4f5;
 
   /* Module colors */
-  --module-blue: #60a5fa;
-  --module-green: #4ade80;
-  --module-red: #f87171;
-  --module-orange: #fb923c;
-  --module-purple: #60a5fa;
-  --module-yellow: #facc15;
+  --module-blue: #f4f4f5;
+  --module-green: #4cc38a;
+  --module-red: #e5484d;
+  --module-orange: #fbbf24;
+  --module-purple: #f4f4f5;
+  --module-yellow: #fbbf24;
 
   /* Shadows */
   --shadow-sm: none;
@@ -96,15 +95,15 @@
   --van-dialog-background: var(--bg-secondary);
   --van-dialog-header-color: var(--text-primary);
   --van-picker-background: var(--bg-secondary);
-  --van-toast-background: rgba(226, 232, 240, 0.95);
-  --van-toast-text-color: #0f172a;
+  --van-toast-background: rgba(244, 244, 245, 0.96);
+  --van-toast-text-color: #09090b;
   --van-tabbar-background: var(--bg-secondary);
   --van-tabbar-item-text-color: var(--text-secondary);
   --van-tabbar-item-active-color: var(--color-primary);
 
   --status-pending: #fbbf24;
-  --status-in-progress: #60a5fa;
-  --status-completed: #4ade80;
-  --status-failed: #f87171;
-  --color-on-primary: #09090b;
+  --status-in-progress: #f4f4f5;
+  --status-completed: #4cc38a;
+  --status-failed: #e5484d;
+  --color-on-primary: #000000;
 }

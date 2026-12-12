@@ -293,9 +293,9 @@ onBeforeUnmount(() => {
 }
 
 .copilot-capsule-btn:hover {
-  background: var(--color-bg-light, #f8fafc);
-  border-color: var(--color-border-darker, #cbd5e1);
-  color: var(--color-primary-dark-2, #1e4fbc);
+  background: var(--color-bg-hover, #f4f4f5);
+  border-color: var(--color-border-darker, #d4d4d8);
+  color: var(--color-text-primary, #171717);
 }
 
 .copilot-capsule-btn:active {
@@ -450,12 +450,12 @@ onBeforeUnmount(() => {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--color-success, #047857);
+  background: var(--color-text-primary, #171717);
   flex-shrink: 0;
 }
 
 .badge-dot.is-busy {
-  background: var(--color-warning, #b45309);
+  background: var(--color-text-secondary, #71717a);
 }
 
 .cute-pet-copilot-trigger.is-pet:hover .pet-pod-badge,

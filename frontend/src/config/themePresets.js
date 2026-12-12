@@ -47,8 +47,8 @@ export const ALL_THEME_PRESET_LIST = Object.freeze([
   {
     id: 'dark',
     name: '深色主题',
-    description: '低亮度深色界面，适合夜间和弱光环境',
-    primaryColor: '#60A5FA',
+    description: '纯黑白深色界面，白色高亮，适合夜间和弱光环境',
+    primaryColor: '#F4F4F5',
     mode: 'dark',
     icon: 'Moon',
     defaultPageSize: 25
@@ -82,8 +82,8 @@ export const ALL_THEME_PRESET_LIST = Object.freeze([
   {
     id: 'workspace',
     name: '经典主题',
-    description: '清晰紧凑的表格布局，适合日常业务操作',
-    primaryColor: '#2563EB',
+    description: '黑白极简浅色界面，紧凑表格布局，适合日常业务操作',
+    primaryColor: '#18181B',
     mode: 'light',
     icon: 'Briefcase',
     defaultPageSize: 25

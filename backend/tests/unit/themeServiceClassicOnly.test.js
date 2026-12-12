@@ -6,7 +6,7 @@ test('direct service writes also force classic settings without relying on contr
   pool.execute.mockResolvedValue([{ affectedRows: 1 }]);
   await ThemeService.saveUserThemeSettings(7, JSON.stringify({ preset: 'premium', theme: 'dark', primaryColor: '#FFFFFF', fontSize: 16 }));
   expect(pool.execute).toHaveBeenCalledWith(expect.stringContaining('UPDATE users SET theme_settings'), [
-    JSON.stringify({ theme: 'light', preset: 'workspace', primaryColor: '#2563EB', fontSize: 16 }), 7,
+    JSON.stringify({ theme: 'light', preset: 'workspace', primaryColor: '#18181B', fontSize: 16 }), 7,
   ]);
 });
 
@@ -15,5 +15,5 @@ test('invalid raw service settings cannot persist a disabled preset', async () =
   await ThemeService.saveUserThemeSettings(8, '{invalid');
   const [stored, id] = pool.execute.mock.calls.at(-1)[1];
   expect(id).toBe(8);
-  expect(JSON.parse(stored)).toEqual({ theme: 'light', preset: 'workspace', primaryColor: '#2563EB', fontSize: 14 });
+  expect(JSON.parse(stored)).toEqual({ theme: 'light', preset: 'workspace', primaryColor: '#18181B', fontSize: 14 });
 });
