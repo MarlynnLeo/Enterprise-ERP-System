@@ -31,12 +31,12 @@
   --color-warning-gradient-end: #D97706;
   --color-on-warning: #000000;
 
-  --color-danger: #E5484D;
-  --color-danger-light: rgba(229, 72, 77, 0.14);
-  --color-danger-dark: #DC2626;
-  --color-danger-hover: #F87171;
-  --color-danger-gradient-end: #DC2626;
-  --color-on-danger: #000000;
+  --color-danger: #DC2626;
+  --color-danger-light: rgba(220, 38, 38, 0.16);
+  --color-danger-dark: #B91C1C;
+  --color-danger-hover: #EF4444;
+  --color-danger-gradient-end: #B91C1C;
+  --color-on-danger: #FFFFFF;
 
   --color-info: #A1A1AA;
   --color-info-light: rgba(161, 161, 170, 0.14);
@@ -194,6 +194,12 @@
   --theme-feature-card-hover-shadow: none;
   --theme-feature-card-decor: none;
 
+  --theme-button-secondary-bg: #2A2A2E;
+  --theme-button-secondary-border: #3F3F46;
+  --theme-button-secondary-text: #EDEDED;
+  --theme-button-secondary-hover-bg: #35353B;
+  --theme-button-secondary-hover-border: #52525B;
+  --theme-button-secondary-active-bg: #3F3F46;
   --theme-button-primary-image: none;
   --theme-button-primary-hover-image: none;
   --theme-button-success-image: none;

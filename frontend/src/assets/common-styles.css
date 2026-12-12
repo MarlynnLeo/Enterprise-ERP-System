@@ -193,29 +193,32 @@
   margin-left: 0 !important;
 }
 
-/* Unslop 单主色页头动作区：仅首个 primary 保持实心强调，其余辅助彩色按钮收敛为白底细描边次按钮 */
-.module-page :is(.page-header-actions, .action-section) :is(.el-button--success, .el-button--warning, .el-button--info):not(.is-link):not(.is-text):not(.is-disabled),
+/* 统一页头动作区与搜索栏按钮底色：主按钮保持实心强调，辅助按钮统一为有底色的次级实心按钮，删除按钮统一为红底白字 */
+.module-page :is(.page-header-actions, .action-section, .finance-query-card__actions, .search-card, .query-card) :is(.el-button--success, .el-button--warning, .el-button--info):not(.is-link):not(.is-text):not(.is-disabled),
 .module-page :is(.page-header-actions, .action-section) > .el-button--primary ~ .el-button--primary:not(.is-link):not(.is-text):not(.is-disabled) {
-  --el-button-bg-color: var(--color-bg-base);
-  --el-button-border-color: var(--color-border-base);
-  --el-button-text-color: var(--color-text-regular);
-  --el-button-hover-bg-color: var(--color-bg-hover);
-  --el-button-hover-border-color: var(--color-border-darker, var(--color-border-base));
+  --el-button-bg-color: var(--theme-button-secondary-bg, var(--color-bg-section));
+  --el-button-border-color: var(--theme-button-secondary-border, var(--color-border-base));
+  --el-button-text-color: var(--theme-button-secondary-text, var(--color-text-primary));
+  --el-button-hover-bg-color: var(--theme-button-secondary-hover-bg, var(--color-bg-hover));
+  --el-button-hover-border-color: var(--theme-button-secondary-hover-border, var(--color-border-darker, var(--color-border-base)));
   --el-button-hover-text-color: var(--color-text-primary);
-  --el-button-active-bg-color: var(--color-bg-section);
-  --el-button-active-border-color: var(--color-border-darker, var(--color-border-base));
+  --el-button-active-bg-color: var(--theme-button-secondary-active-bg, var(--color-bg-hover));
+  --el-button-active-border-color: var(--theme-button-secondary-hover-border, var(--color-border-darker, var(--color-border-base)));
   --el-button-active-text-color: var(--color-text-primary);
   --theme-button-image: none;
   --theme-button-hover-image: none;
 }
 
-.module-page :is(.page-header-actions, .action-section) .el-button--danger:not(.is-link):not(.is-text):not(.is-disabled) {
-  --el-button-bg-color: var(--color-bg-base);
-  --el-button-border-color: color-mix(in srgb, var(--color-danger) 32%, var(--color-border-base));
-  --el-button-text-color: var(--color-danger-text, var(--color-danger));
-  --el-button-hover-bg-color: var(--color-danger-light);
-  --el-button-hover-border-color: var(--color-danger);
-  --el-button-hover-text-color: var(--color-danger-text, var(--color-danger));
+.module-page :is(.page-header-actions, .action-section, .finance-query-card__actions) .el-button--danger:not(.is-link):not(.is-text):not(.is-disabled) {
+  --el-button-bg-color: var(--color-danger);
+  --el-button-border-color: var(--color-danger);
+  --el-button-text-color: #ffffff;
+  --el-button-hover-bg-color: var(--color-danger-hover, #ef4444);
+  --el-button-hover-border-color: var(--color-danger-hover, #ef4444);
+  --el-button-hover-text-color: #ffffff;
+  --el-button-active-bg-color: var(--color-danger-dark, #b91c1c);
+  --el-button-active-border-color: var(--color-danger-dark, #b91c1c);
+  --el-button-active-text-color: #ffffff;
   --theme-button-image: none;
   --theme-button-hover-image: none;
 }
@@ -685,32 +688,35 @@
   box-shadow: none;
 }
 
-/* 2. Routine Record Edit & Secondary Actions (编辑 / 审核 / 辅助操作): Quiet raised surface with hairline */
+/* 2. Routine Record Edit & Secondary Actions (编辑 / 审核 / 取消 / 辅助操作): Unified solid secondary fill */
 :is(.module-page, .business-table) .journal-toolbar .business-table__actions .el-button--primary:not(.is-plain):not(.is-text):not(.is-link):not(.is-disabled),
 :is(.module-page, .business-table) .journal-toolbar .journal-actions .el-button--warning:not(.is-plain):not(.is-text):not(.is-link):not(.is-disabled),
 :is(.module-page, .business-table) .journal-toolbar .journal-actions .el-button--info:not(.is-plain):not(.is-text):not(.is-link):not(.is-disabled),
 :is(.module-page, .business-table) .journal-toolbar .batch-action-bar .el-button--primary ~ .el-button--primary:not(.is-plain):not(.is-text):not(.is-link):not(.is-disabled) {
-  --el-button-bg-color: var(--color-bg-base);
-  --el-button-border-color: var(--color-border-base);
-  --el-button-text-color: var(--color-text-regular);
-  --el-button-hover-bg-color: var(--color-bg-hover);
-  --el-button-hover-border-color: var(--color-border-darker, var(--color-border-base));
+  --el-button-bg-color: var(--theme-button-secondary-bg, var(--color-bg-section));
+  --el-button-border-color: var(--theme-button-secondary-border, var(--color-border-base));
+  --el-button-text-color: var(--theme-button-secondary-text, var(--color-text-primary));
+  --el-button-hover-bg-color: var(--theme-button-secondary-hover-bg, var(--color-bg-hover));
+  --el-button-hover-border-color: var(--theme-button-secondary-hover-border, var(--color-border-darker, var(--color-border-base)));
   --el-button-hover-text-color: var(--color-text-primary);
-  --el-button-active-bg-color: var(--color-bg-section);
-  --el-button-active-border-color: var(--color-border-darker, var(--color-border-base));
+  --el-button-active-bg-color: var(--theme-button-secondary-active-bg, var(--color-bg-hover));
+  --el-button-active-border-color: var(--theme-button-secondary-hover-border, var(--color-border-darker, var(--color-border-base)));
   --el-button-active-text-color: var(--color-text-primary);
   --theme-button-image: none;
   --theme-button-hover-image: none;
 }
 
-/* 3. Destructive Action (删除 / 作废): Restrained outline danger secondary button */
-:is(.module-page, .business-table) .journal-toolbar .journal-actions .el-button--danger:not(.is-plain):not(.is-text):not(.is-link):not(.is-disabled) {
-  --el-button-bg-color: var(--color-bg-base);
-  --el-button-border-color: color-mix(in srgb, var(--color-danger) 32%, var(--color-border-base));
-  --el-button-text-color: var(--color-danger-text, var(--color-danger));
-  --el-button-hover-bg-color: var(--color-danger-light);
-  --el-button-hover-border-color: var(--color-danger);
-  --el-button-hover-text-color: var(--color-danger-text, var(--color-danger));
+/* 3. Destructive Action (删除 / 批量删除 / 作废): Solid red button with pure white text */
+:is(.module-page, .business-table) .journal-toolbar .journal-actions .el-button--danger:not(.is-text):not(.is-link):not(.is-disabled) {
+  --el-button-bg-color: var(--color-danger);
+  --el-button-border-color: var(--color-danger);
+  --el-button-text-color: #ffffff;
+  --el-button-hover-bg-color: var(--color-danger-hover, #ef4444);
+  --el-button-hover-border-color: var(--color-danger-hover, #ef4444);
+  --el-button-hover-text-color: #ffffff;
+  --el-button-active-bg-color: var(--color-danger-dark, #b91c1c);
+  --el-button-active-border-color: var(--color-danger-dark, #b91c1c);
+  --el-button-active-text-color: #ffffff;
   --theme-button-image: none;
   --theme-button-hover-image: none;
 }

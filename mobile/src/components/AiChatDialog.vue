@@ -820,12 +820,13 @@ watch(
 
 .m-session-del {
   flex-shrink: 0;
-  border: 1px solid var(--color-danger, #ef4444);
-  background: transparent;
-  color: var(--color-danger, #dc2626);
+  border: 1px solid var(--color-danger, #dc2626);
+  background: var(--color-danger, #dc2626);
+  color: #ffffff;
   border-radius: 6px;
-  padding: 3px 8px;
+  padding: 4px 10px;
   font-size: 11px;
+  font-weight: 500;
 }
 
 .m-load-more {

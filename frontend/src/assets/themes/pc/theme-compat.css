@@ -641,22 +641,31 @@
   --theme-feature-card-decor: radial-gradient(circle, rgba(255, 255, 255, 0.10) 0%, transparent 70%);
 }
 
-/* Element Plus owns behavior; the theme supplies one palette for every state. */
+/* Element Plus owns behavior; the theme supplies one filled palette for every state. */
+:root[data-theme] {
+  --theme-button-secondary-bg: var(--color-bg-section);
+  --theme-button-secondary-border: var(--color-border-dark, var(--color-border-base));
+  --theme-button-secondary-text: var(--color-text-primary);
+  --theme-button-secondary-hover-bg: var(--color-bg-hover);
+  --theme-button-secondary-hover-border: var(--color-border-darker, var(--color-border-base));
+  --theme-button-secondary-active-bg: color-mix(in srgb, var(--color-text-primary) 12%, var(--color-bg-section));
+}
+
 :root[data-theme] .el-button {
-  --el-button-text-color: var(--color-text-regular);
-  --el-button-bg-color: var(--color-bg-base);
-  --el-button-border-color: var(--color-border-base);
-  --el-button-hover-text-color: var(--color-primary-text);
-  --el-button-hover-bg-color: var(--color-primary-light-9);
-  --el-button-hover-border-color: var(--color-primary-light-7);
-  --el-button-active-text-color: var(--color-primary-text);
-  --el-button-active-bg-color: var(--color-primary-light-9);
-  --el-button-active-border-color: var(--color-primary);
+  --el-button-text-color: var(--theme-button-secondary-text);
+  --el-button-bg-color: var(--theme-button-secondary-bg);
+  --el-button-border-color: var(--theme-button-secondary-border);
+  --el-button-hover-text-color: var(--color-text-primary);
+  --el-button-hover-bg-color: var(--theme-button-secondary-hover-bg);
+  --el-button-hover-border-color: var(--theme-button-secondary-hover-border);
+  --el-button-active-text-color: var(--color-text-primary);
+  --el-button-active-bg-color: var(--theme-button-secondary-active-bg);
+  --el-button-active-border-color: var(--theme-button-secondary-hover-border);
   --el-button-hover-link-text-color: var(--color-primary-text);
   --el-button-active-color: var(--color-primary-text);
-  --el-button-disabled-text-color: var(--color-text-placeholder);
-  --el-button-disabled-bg-color: var(--color-bg-base);
-  --el-button-disabled-border-color: var(--color-border-lighter);
+  --el-button-disabled-text-color: var(--color-text-disabled, var(--color-text-placeholder));
+  --el-button-disabled-bg-color: color-mix(in srgb, var(--theme-button-secondary-bg) 55%, var(--color-bg-base));
+  --el-button-disabled-border-color: var(--color-border-light, var(--color-border-lighter));
   --theme-button-image: none;
   --theme-button-hover-image: none;
   --theme-button-active-image: none;
@@ -785,15 +794,15 @@
 :root[data-theme] .el-button--danger {
   --el-button-bg-color: var(--color-danger);
   --el-button-border-color: var(--color-danger);
-  --el-button-text-color: var(--color-on-danger);
-  --el-button-hover-text-color: var(--color-on-danger);
-  --el-button-hover-bg-color: var(--color-danger-hover-fill);
-  --el-button-hover-border-color: var(--color-danger-hover-fill);
-  --el-button-active-text-color: var(--color-on-danger);
-  --el-button-active-bg-color: var(--color-danger-active-fill);
-  --el-button-active-border-color: var(--color-danger-active-fill);
-  --el-button-disabled-text-color: color-mix(in srgb, var(--color-on-danger) 70%, var(--color-danger));
-  --el-button-disabled-bg-color: color-mix(in srgb, var(--color-danger) 50%, var(--color-bg-base));
+  --el-button-text-color: #ffffff;
+  --el-button-hover-text-color: #ffffff;
+  --el-button-hover-bg-color: var(--color-danger-hover, var(--color-danger-hover-fill));
+  --el-button-hover-border-color: var(--color-danger-hover, var(--color-danger-hover-fill));
+  --el-button-active-text-color: #ffffff;
+  --el-button-active-bg-color: var(--color-danger-dark, var(--color-danger-active-fill));
+  --el-button-active-border-color: var(--color-danger-dark, var(--color-danger-active-fill));
+  --el-button-disabled-text-color: rgba(255, 255, 255, 0.65);
+  --el-button-disabled-bg-color: color-mix(in srgb, var(--color-danger) 45%, var(--color-bg-base));
   --el-button-disabled-border-color: var(--el-button-disabled-bg-color);
   --theme-button-image: var(--theme-button-danger-image, none);
   --theme-button-hover-image: var(--theme-button-danger-hover-image, none);

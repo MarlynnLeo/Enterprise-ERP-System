@@ -38,8 +38,8 @@
   --color-warning: #fbbf24;
   --color-warning-bg: rgba(251, 191, 36, 0.15);
 
-  --color-error: #e5484d;
-  --color-error-bg: rgba(229, 72, 77, 0.15);
+  --color-error: #dc2626;
+  --color-error-bg: rgba(220, 38, 38, 0.16);
 
   --color-info: #a1a1aa;
   --color-info-bg: rgba(161, 161, 170, 0.14);
@@ -49,7 +49,7 @@
   /* Module colors */
   --module-blue: #f4f4f5;
   --module-green: #4cc38a;
-  --module-red: #e5484d;
+  --module-red: #dc2626;
   --module-orange: #fbbf24;
   --module-purple: #f4f4f5;
   --module-yellow: #fbbf24;
@@ -104,6 +104,6 @@
   --status-pending: #fbbf24;
   --status-in-progress: #f4f4f5;
   --status-completed: #4cc38a;
-  --status-failed: #e5484d;
+  --status-failed: #dc2626;
   --color-on-primary: #000000;
 }

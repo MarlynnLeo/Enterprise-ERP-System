@@ -379,18 +379,18 @@ onBeforeUnmount(() => {
 }
 
 .advanced-search-btn {
-  --el-button-text-color: var(--color-text-regular);
-  --el-button-border-color: var(--color-border-base);
-  --el-button-bg-color: var(--color-bg-base);
+  --el-button-text-color: var(--theme-button-secondary-text, var(--color-text-primary));
+  --el-button-border-color: var(--theme-button-secondary-border, var(--color-border-base));
+  --el-button-bg-color: var(--theme-button-secondary-bg, var(--color-bg-section));
   --el-button-hover-text-color: var(--color-text-primary);
-  --el-button-hover-border-color: var(--color-border-darker, var(--color-border-base));
-  --el-button-hover-bg-color: var(--color-bg-hover);
+  --el-button-hover-border-color: var(--theme-button-secondary-hover-border, var(--color-border-darker, var(--color-border-base)));
+  --el-button-hover-bg-color: var(--theme-button-secondary-hover-bg, var(--color-bg-hover));
 }
 
 .advanced-search-btn.is-expanded {
   --el-button-text-color: var(--color-text-primary);
-  --el-button-border-color: var(--color-border-darker, var(--color-border-base));
-  --el-button-bg-color: var(--color-bg-section);
+  --el-button-border-color: var(--theme-button-secondary-hover-border, var(--color-border-darker, var(--color-border-base)));
+  --el-button-bg-color: var(--theme-button-secondary-hover-bg, var(--color-bg-hover));
 }
 
 .finance-query-card__toggle-icon {
