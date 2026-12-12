@@ -193,18 +193,18 @@
   margin-left: 0 !important;
 }
 
-/* 统一页头动作区与搜索栏按钮底色：主按钮保持实心强调，辅助按钮统一为有底色的次级实心按钮，删除按钮统一为红底白字 */
+/* 统一页头动作区与搜索栏按钮底色：非删除按钮统一使用主题实底按钮令牌，删除按钮统一为红底白字 */
 .module-page :is(.page-header-actions, .action-section, .finance-query-card__actions, .search-card, .query-card) :is(.el-button--success, .el-button--warning, .el-button--info):not(.is-link):not(.is-text):not(.is-disabled),
 .module-page :is(.page-header-actions, .action-section) > .el-button--primary ~ .el-button--primary:not(.is-link):not(.is-text):not(.is-disabled) {
-  --el-button-bg-color: var(--theme-button-secondary-bg, var(--color-bg-section));
-  --el-button-border-color: var(--theme-button-secondary-border, var(--color-border-base));
-  --el-button-text-color: var(--theme-button-secondary-text, var(--color-text-primary));
-  --el-button-hover-bg-color: var(--theme-button-secondary-hover-bg, var(--color-bg-hover));
-  --el-button-hover-border-color: var(--theme-button-secondary-hover-border, var(--color-border-darker, var(--color-border-base)));
-  --el-button-hover-text-color: var(--color-text-primary);
-  --el-button-active-bg-color: var(--theme-button-secondary-active-bg, var(--color-bg-hover));
-  --el-button-active-border-color: var(--theme-button-secondary-hover-border, var(--color-border-darker, var(--color-border-base)));
-  --el-button-active-text-color: var(--color-text-primary);
+  --el-button-bg-color: var(--theme-button-secondary-bg, var(--color-primary));
+  --el-button-border-color: var(--theme-button-secondary-border, var(--color-primary));
+  --el-button-text-color: var(--theme-button-secondary-text, var(--color-on-primary));
+  --el-button-hover-bg-color: var(--theme-button-secondary-hover-bg, var(--color-primary-hover-fill, var(--color-primary)));
+  --el-button-hover-border-color: var(--theme-button-secondary-hover-border, var(--color-primary-hover-fill, var(--color-primary)));
+  --el-button-hover-text-color: var(--theme-button-secondary-hover-text, var(--theme-button-secondary-text, var(--color-on-primary)));
+  --el-button-active-bg-color: var(--theme-button-secondary-active-bg, var(--color-primary-active-fill, var(--color-primary)));
+  --el-button-active-border-color: var(--theme-button-secondary-active-border, var(--theme-button-secondary-hover-border, var(--color-primary)));
+  --el-button-active-text-color: var(--theme-button-secondary-active-text, var(--theme-button-secondary-text, var(--color-on-primary)));
   --theme-button-image: none;
   --theme-button-hover-image: none;
 }
@@ -688,20 +688,20 @@
   box-shadow: none;
 }
 
-/* 2. Routine Record Edit & Secondary Actions (编辑 / 审核 / 取消 / 辅助操作): Unified solid secondary fill */
-:is(.module-page, .business-table) .journal-toolbar .business-table__actions .el-button--primary:not(.is-plain):not(.is-text):not(.is-link):not(.is-disabled),
-:is(.module-page, .business-table) .journal-toolbar .journal-actions .el-button--warning:not(.is-plain):not(.is-text):not(.is-link):not(.is-disabled),
-:is(.module-page, .business-table) .journal-toolbar .journal-actions .el-button--info:not(.is-plain):not(.is-text):not(.is-link):not(.is-disabled),
-:is(.module-page, .business-table) .journal-toolbar .batch-action-bar .el-button--primary ~ .el-button--primary:not(.is-plain):not(.is-text):not(.is-link):not(.is-disabled) {
-  --el-button-bg-color: var(--theme-button-secondary-bg, var(--color-bg-section));
-  --el-button-border-color: var(--theme-button-secondary-border, var(--color-border-base));
-  --el-button-text-color: var(--theme-button-secondary-text, var(--color-text-primary));
-  --el-button-hover-bg-color: var(--theme-button-secondary-hover-bg, var(--color-bg-hover));
-  --el-button-hover-border-color: var(--theme-button-secondary-hover-border, var(--color-border-darker, var(--color-border-base)));
-  --el-button-hover-text-color: var(--color-text-primary);
-  --el-button-active-bg-color: var(--theme-button-secondary-active-bg, var(--color-bg-hover));
-  --el-button-active-border-color: var(--theme-button-secondary-hover-border, var(--color-border-darker, var(--color-border-base)));
-  --el-button-active-text-color: var(--color-text-primary);
+/* 2. Routine Record Edit & Secondary Actions (编辑 / 审核 / 取消 / 辅助操作): Unified solid theme fill */
+:is(.module-page, .business-table) .journal-toolbar .business-table__actions .el-button--primary:not(.is-text):not(.is-link):not(.is-disabled),
+:is(.module-page, .business-table) .journal-toolbar .journal-actions .el-button--warning:not(.is-text):not(.is-link):not(.is-disabled),
+:is(.module-page, .business-table) .journal-toolbar .journal-actions .el-button--info:not(.is-text):not(.is-link):not(.is-disabled),
+:is(.module-page, .business-table) .journal-toolbar .batch-action-bar .el-button--primary ~ .el-button--primary:not(.is-text):not(.is-link):not(.is-disabled) {
+  --el-button-bg-color: var(--theme-button-secondary-bg, var(--color-primary));
+  --el-button-border-color: var(--theme-button-secondary-border, var(--color-primary));
+  --el-button-text-color: var(--theme-button-secondary-text, var(--color-on-primary));
+  --el-button-hover-bg-color: var(--theme-button-secondary-hover-bg, var(--color-primary-hover-fill, var(--color-primary)));
+  --el-button-hover-border-color: var(--theme-button-secondary-hover-border, var(--color-primary-hover-fill, var(--color-primary)));
+  --el-button-hover-text-color: var(--theme-button-secondary-hover-text, var(--theme-button-secondary-text, var(--color-on-primary)));
+  --el-button-active-bg-color: var(--theme-button-secondary-active-bg, var(--color-primary-active-fill, var(--color-primary)));
+  --el-button-active-border-color: var(--theme-button-secondary-active-border, var(--theme-button-secondary-hover-border, var(--color-primary)));
+  --el-button-active-text-color: var(--theme-button-secondary-active-text, var(--theme-button-secondary-text, var(--color-on-primary)));
   --theme-button-image: none;
   --theme-button-hover-image: none;
 }

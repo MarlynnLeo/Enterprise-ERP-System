@@ -1387,11 +1387,12 @@
   }
 
   .result-actions :deep(.van-button--plain) {
-    background: transparent;
-    border: 1px solid var(--van-border-color);
-    color: var(--text-primary);
+    background: var(--color-primary);
+    border: 1px solid var(--color-primary);
+    color: var(--color-on-primary);
     height: 2.75rem;
     font-size: 1rem;
+    font-weight: 600;
   }
 
   /* 盘点模式 - 选择盘点单区域 */

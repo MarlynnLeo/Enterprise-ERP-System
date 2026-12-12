@@ -170,3 +170,18 @@
 .van-tab--card:not(.van-tab--active):not(.van-tab--disabled) {
   color: var(--color-primary-text);
 }
+
+/* 黑白主题（workspace / dark）全站按钮统一实底：非危险按钮统一主题实底（深色白底黑字、浅色黑底白字），危险按钮红底白字 */
+:root[data-theme="workspace"] .van-button:not(.van-button--danger),
+:root[data-theme="dark"] .van-button:not(.van-button--danger) {
+  background: var(--color-primary) !important;
+  border-color: var(--color-primary) !important;
+  color: var(--color-on-primary) !important;
+}
+
+:root[data-theme="workspace"] .van-button.van-button--danger,
+:root[data-theme="dark"] .van-button.van-button--danger {
+  background: var(--color-error) !important;
+  border-color: var(--color-error) !important;
+  color: #ffffff !important;
+}

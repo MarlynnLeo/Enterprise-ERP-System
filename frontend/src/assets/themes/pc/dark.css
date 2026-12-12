@@ -194,12 +194,17 @@
   --theme-feature-card-hover-shadow: none;
   --theme-feature-card-decor: none;
 
-  --theme-button-secondary-bg: #2A2A2E;
-  --theme-button-secondary-border: #3F3F46;
-  --theme-button-secondary-text: #EDEDED;
-  --theme-button-secondary-hover-bg: #35353B;
-  --theme-button-secondary-hover-border: #52525B;
-  --theme-button-secondary-active-bg: #3F3F46;
+  --theme-button-secondary-bg: var(--color-primary);
+  --theme-button-secondary-border: var(--color-primary);
+  --theme-button-secondary-text: var(--color-on-primary);
+  --theme-button-secondary-hover-bg: #FFFFFF;
+  --theme-button-secondary-hover-border: #FFFFFF;
+  --theme-button-secondary-hover-text: var(--color-on-primary);
+  --theme-button-secondary-active-bg: #D4D4D8;
+  --theme-button-secondary-active-border: #D4D4D8;
+  --theme-button-secondary-active-text: var(--color-on-primary);
+  --theme-button-secondary-disabled-bg: color-mix(in srgb, var(--color-primary) 46%, var(--color-bg-base));
+  --theme-button-secondary-disabled-text: #18181B;
   --theme-button-primary-image: none;
   --theme-button-primary-hover-image: none;
   --theme-button-success-image: none;

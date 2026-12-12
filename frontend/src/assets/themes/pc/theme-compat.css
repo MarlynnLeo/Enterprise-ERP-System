@@ -642,30 +642,35 @@
 }
 
 /* Element Plus owns behavior; the theme supplies one filled palette for every state. */
-:root[data-theme] {
+:root {
   --theme-button-secondary-bg: var(--color-bg-section);
   --theme-button-secondary-border: var(--color-border-dark, var(--color-border-base));
   --theme-button-secondary-text: var(--color-text-primary);
   --theme-button-secondary-hover-bg: var(--color-bg-hover);
   --theme-button-secondary-hover-border: var(--color-border-darker, var(--color-border-base));
+  --theme-button-secondary-hover-text: var(--color-text-primary);
   --theme-button-secondary-active-bg: color-mix(in srgb, var(--color-text-primary) 12%, var(--color-bg-section));
+  --theme-button-secondary-active-border: var(--theme-button-secondary-hover-border);
+  --theme-button-secondary-active-text: var(--color-text-primary);
+  --theme-button-secondary-disabled-bg: color-mix(in srgb, var(--theme-button-secondary-bg) 55%, var(--color-bg-base));
+  --theme-button-secondary-disabled-text: var(--color-text-disabled, var(--color-text-placeholder));
 }
 
 :root[data-theme] .el-button {
   --el-button-text-color: var(--theme-button-secondary-text);
   --el-button-bg-color: var(--theme-button-secondary-bg);
   --el-button-border-color: var(--theme-button-secondary-border);
-  --el-button-hover-text-color: var(--color-text-primary);
+  --el-button-hover-text-color: var(--theme-button-secondary-hover-text, var(--theme-button-secondary-text));
   --el-button-hover-bg-color: var(--theme-button-secondary-hover-bg);
   --el-button-hover-border-color: var(--theme-button-secondary-hover-border);
-  --el-button-active-text-color: var(--color-text-primary);
+  --el-button-active-text-color: var(--theme-button-secondary-active-text, var(--theme-button-secondary-text));
   --el-button-active-bg-color: var(--theme-button-secondary-active-bg);
-  --el-button-active-border-color: var(--theme-button-secondary-hover-border);
+  --el-button-active-border-color: var(--theme-button-secondary-active-border, var(--theme-button-secondary-hover-border));
   --el-button-hover-link-text-color: var(--color-primary-text);
   --el-button-active-color: var(--color-primary-text);
-  --el-button-disabled-text-color: var(--color-text-disabled, var(--color-text-placeholder));
-  --el-button-disabled-bg-color: color-mix(in srgb, var(--theme-button-secondary-bg) 55%, var(--color-bg-base));
-  --el-button-disabled-border-color: var(--color-border-light, var(--color-border-lighter));
+  --el-button-disabled-text-color: var(--theme-button-secondary-disabled-text, var(--color-text-disabled, var(--color-text-placeholder)));
+  --el-button-disabled-bg-color: var(--theme-button-secondary-disabled-bg, color-mix(in srgb, var(--theme-button-secondary-bg) 55%, var(--color-bg-base)));
+  --el-button-disabled-border-color: var(--el-button-disabled-bg-color);
   --theme-button-image: none;
   --theme-button-hover-image: none;
   --theme-button-active-image: none;
@@ -869,6 +874,48 @@
   --el-button-hover-text-color: var(--color-info-text);
   --el-button-active-text-color: var(--color-info-text);
   --el-button-disabled-text-color: color-mix(in srgb, var(--color-info) 50%, var(--color-bg-base));
+}
+
+/* 黑白主题（经典浅色 workspace / 深色 dark）全站按钮统一实底：
+ * - 除删除/危险按钮外，所有实体/朴素按钮统一使用主题主色实底（深色主题白底黑字，浅色主题黑底白字）
+ * - 所有删除/危险按钮（含 plain）统一使用红底（#DC2626）配纯白字（#FFFFFF）
+ */
+:root[data-theme="workspace"] .el-button:not(.el-button--danger):not(.is-link):not(.is-text),
+:root[data-theme="dark"] .el-button:not(.el-button--danger):not(.is-link):not(.is-text) {
+  --el-button-bg-color: var(--theme-button-secondary-bg);
+  --el-button-border-color: var(--theme-button-secondary-border);
+  --el-button-text-color: var(--theme-button-secondary-text);
+  --el-button-hover-bg-color: var(--theme-button-secondary-hover-bg);
+  --el-button-hover-border-color: var(--theme-button-secondary-hover-border);
+  --el-button-hover-text-color: var(--theme-button-secondary-hover-text);
+  --el-button-active-bg-color: var(--theme-button-secondary-active-bg);
+  --el-button-active-border-color: var(--theme-button-secondary-active-border);
+  --el-button-active-text-color: var(--theme-button-secondary-active-text);
+  --el-button-disabled-bg-color: var(--theme-button-secondary-disabled-bg);
+  --el-button-disabled-border-color: var(--theme-button-secondary-disabled-bg);
+  --el-button-disabled-text-color: var(--theme-button-secondary-disabled-text);
+  --theme-button-image: none;
+  --theme-button-hover-image: none;
+  --theme-button-active-image: none;
+}
+
+:root[data-theme="workspace"] .el-button--danger:not(.is-link):not(.is-text),
+:root[data-theme="dark"] .el-button--danger:not(.is-link):not(.is-text) {
+  --el-button-bg-color: var(--color-danger);
+  --el-button-border-color: var(--color-danger);
+  --el-button-text-color: #ffffff;
+  --el-button-hover-bg-color: var(--color-danger-hover, #ef4444);
+  --el-button-hover-border-color: var(--color-danger-hover, #ef4444);
+  --el-button-hover-text-color: #ffffff;
+  --el-button-active-bg-color: var(--color-danger-dark, #b91c1c);
+  --el-button-active-border-color: var(--color-danger-dark, #b91c1c);
+  --el-button-active-text-color: #ffffff;
+  --el-button-disabled-bg-color: color-mix(in srgb, var(--color-danger) 48%, var(--color-bg-base));
+  --el-button-disabled-border-color: color-mix(in srgb, var(--color-danger) 48%, var(--color-bg-base));
+  --el-button-disabled-text-color: rgba(255, 255, 255, 0.78);
+  --theme-button-image: none;
+  --theme-button-hover-image: none;
+  --theme-button-active-image: none;
 }
 
 /* 对话框视觉 token：不写 max-height/width/margin（布局由 dialog-system.css 负责） */

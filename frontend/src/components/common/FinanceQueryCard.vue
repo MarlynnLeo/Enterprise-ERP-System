@@ -382,13 +382,16 @@ onBeforeUnmount(() => {
   --el-button-text-color: var(--theme-button-secondary-text, var(--color-text-primary));
   --el-button-border-color: var(--theme-button-secondary-border, var(--color-border-base));
   --el-button-bg-color: var(--theme-button-secondary-bg, var(--color-bg-section));
-  --el-button-hover-text-color: var(--color-text-primary);
+  --el-button-hover-text-color: var(--theme-button-secondary-hover-text, var(--theme-button-secondary-text, var(--color-text-primary)));
   --el-button-hover-border-color: var(--theme-button-secondary-hover-border, var(--color-border-darker, var(--color-border-base)));
   --el-button-hover-bg-color: var(--theme-button-secondary-hover-bg, var(--color-bg-hover));
+  --el-button-active-text-color: var(--theme-button-secondary-active-text, var(--theme-button-secondary-text, var(--color-text-primary)));
+  --el-button-active-border-color: var(--theme-button-secondary-active-border, var(--theme-button-secondary-hover-border, var(--color-border-base)));
+  --el-button-active-bg-color: var(--theme-button-secondary-active-bg, var(--color-bg-hover));
 }
 
 .advanced-search-btn.is-expanded {
-  --el-button-text-color: var(--color-text-primary);
+  --el-button-text-color: var(--theme-button-secondary-hover-text, var(--theme-button-secondary-text, var(--color-text-primary)));
   --el-button-border-color: var(--theme-button-secondary-hover-border, var(--color-border-darker, var(--color-border-base)));
   --el-button-bg-color: var(--theme-button-secondary-hover-bg, var(--color-bg-hover));
 }

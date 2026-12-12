@@ -37,7 +37,7 @@
   --color-danger: #DC2626;
   --color-danger-light: #FEF2F2;
   --color-danger-dark: #B91C1C;
-  --color-danger-hover: var(--color-danger-dark);
+  --color-danger-hover: #EF4444;
   --color-danger-gradient-end: var(--color-danger-dark);
   --color-on-danger: #FFFFFF;
 
@@ -208,12 +208,17 @@
   --workspace-rail-bg: #F4F4F5;
   --workspace-rail-text: #52525B;
   /* 纯色按钮沿用语义色及各交互状态。 */
-  --theme-button-secondary-bg: #F1F1F4;
-  --theme-button-secondary-border: #D4D4D8;
-  --theme-button-secondary-text: #18181B;
-  --theme-button-secondary-hover-bg: #E4E4E7;
-  --theme-button-secondary-hover-border: #A1A1AA;
-  --theme-button-secondary-active-bg: #D4D4D8;
+  --theme-button-secondary-bg: var(--color-primary);
+  --theme-button-secondary-border: var(--color-primary);
+  --theme-button-secondary-text: var(--color-on-primary);
+  --theme-button-secondary-hover-bg: #27272A;
+  --theme-button-secondary-hover-border: #27272A;
+  --theme-button-secondary-hover-text: var(--color-on-primary);
+  --theme-button-secondary-active-bg: #09090B;
+  --theme-button-secondary-active-border: #09090B;
+  --theme-button-secondary-active-text: var(--color-on-primary);
+  --theme-button-secondary-disabled-bg: color-mix(in srgb, var(--color-primary) 44%, var(--color-bg-base));
+  --theme-button-secondary-disabled-text: #FFFFFF;
   --theme-button-primary-image: none;
   --theme-button-primary-hover-image: none;
   --theme-button-success-image: none;

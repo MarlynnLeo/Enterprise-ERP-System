@@ -1120,9 +1120,9 @@ watch(
 }
 
 .m-btn-plain {
-  border: 1px solid var(--color-border-base, #e4e4e7);
-  background: transparent;
-  color: inherit;
+  border: 1px solid var(--color-primary, #18181b);
+  background: var(--color-primary, #18181b);
+  color: var(--color-on-primary, #ffffff);
   border-radius: 6px;
   padding: 6px 12px;
   font-size: 12px;
@@ -1176,10 +1176,10 @@ watch(
 .m-stop-btn {
   height: 38px;
   padding: 0 16px;
-  border: 1px solid var(--color-border-base, #d4d4d8);
+  border: 1px solid var(--color-primary, #18181b);
   border-radius: 8px;
-  background: var(--color-bg-hover, #f4f4f5);
-  color: var(--color-text-primary, #171717);
+  background: var(--color-primary, #18181b);
+  color: var(--color-on-primary, #ffffff);
   font-size: 14px;
   font-weight: 500;
 }
