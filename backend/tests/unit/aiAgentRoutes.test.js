@@ -27,6 +27,7 @@ jest.mock('../../src/services/ai/AIChatHistoryService', () => ({
   clear: jest.fn(),
   listSessions: jest.fn(),
   createSession: jest.fn(),
+  deleteSession: jest.fn(),
 }));
 jest.mock('../../src/services/ai/KaconErpTools', () => ({
   confirmWriteSqlOperation: jest.fn(),
@@ -269,4 +270,15 @@ test('GET and POST /ai-agent/sessions require auth, disable cache, and manage co
   const createRes = await request(app).post('/ai-agent/sessions').set('x-test-user', '7');
   expect(createRes.status).toBe(200);
   expect(createRes.body.data).toMatchObject({ generation: 4, title: '新对话', isDraft: true });
+
+  expect((await request(app).delete('/ai-agent/sessions/4')).status).toBe(401);
+  history.deleteSession.mockResolvedValueOnce({
+    deletedGeneration: 4,
+    deletedMessages: 2,
+    currentGeneration: 3,
+    activeGeneration: 3,
+  });
+  const delRes = await request(app).delete('/ai-agent/sessions/4').set('x-test-user', '7');
+  expect(delRes.status).toBe(200);
+  expect(delRes.body.data).toMatchObject({ deletedGeneration: 4, activeGeneration: 3 });
 });

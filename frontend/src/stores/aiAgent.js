@@ -75,6 +75,7 @@ export const useAiAgentStore = defineStore('aiAgent', () => {
   const drawerVisible = ref(false);
   const ownerKey = ref('');
   const pendingActionIds = ref({});
+  const deletingGenerations = ref({});
   let activeAbortController = null;
 
   function stopGeneration() {
@@ -98,6 +99,7 @@ export const useAiAgentStore = defineStore('aiAgent', () => {
     nextCursor.value = null;
     error.value = '';
     pendingActionIds.value = {};
+    deletingGenerations.value = {};
   }
 
   async function loadSessions() {
@@ -235,6 +237,51 @@ export const useAiAgentStore = defineStore('aiAgent', () => {
     historyLoaded.value = true;
     scrollBottomVersion.value += 1;
     return draftSession;
+  }
+
+  async function deleteSession(generation) {
+    const target = Number(generation);
+    if (!Number.isFinite(target) || target <= 0 || deletingGenerations.value[target]) {
+      return false;
+    }
+    if (loading.value && activeGeneration.value === target) {
+      stopGeneration();
+    }
+    deletingGenerations.value = { ...deletingGenerations.value, [target]: true };
+    try {
+      const res = await aiAgentApi.deleteSession(target);
+      const data = res?.data ?? res ?? {};
+      const wasActive = activeGeneration.value === target;
+      sessions.value = sessions.value.filter((s) => s.generation !== target);
+
+      if (wasActive) {
+        if (sessions.value.length > 0) {
+          const nextSession = sessions.value[0];
+          activeGeneration.value = nextSession.generation;
+          if (nextSession.isDraft && nextSession.messageCount === 0) {
+            messages.value = [];
+            hasMore.value = false;
+            nextCursor.value = null;
+            historyLoaded.value = true;
+            scrollBottomVersion.value += 1;
+          } else {
+            await loadHistory({ append: false, generation: nextSession.generation });
+          }
+        } else {
+          activeGeneration.value = Number(data.activeGeneration) || null;
+          messages.value = [];
+          hasMore.value = false;
+          nextCursor.value = null;
+          historyLoaded.value = true;
+          scrollBottomVersion.value += 1;
+        }
+      }
+      return true;
+    } finally {
+      const next = { ...deletingGenerations.value };
+      delete next[target];
+      deletingGenerations.value = next;
+    }
   }
 
   function touchSessionLocally(gen, firstText, deltaCount = 2) {
@@ -453,6 +500,7 @@ export const useAiAgentStore = defineStore('aiAgent', () => {
     error,
     drawerVisible,
     pendingActionIds,
+    deletingGenerations,
     reset,
     stopGeneration,
     loadSessions,
@@ -460,6 +508,7 @@ export const useAiAgentStore = defineStore('aiAgent', () => {
     loadHistory,
     selectSession,
     startNewSession,
+    deleteSession,
     sendMessage,
     clearChat,
     confirmSqlOperation,

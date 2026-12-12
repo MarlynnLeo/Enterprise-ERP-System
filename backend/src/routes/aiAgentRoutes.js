@@ -19,6 +19,7 @@ router.use(['/chat', '/history', '/sessions', '/operations'], (_req, res, next) 
 router.post('/chat', authenticateToken, aiLimiter, aiAgentController.chat);
 router.get('/sessions', authenticateToken, aiAgentController.listSessions);
 router.post('/sessions', authenticateToken, aiAgentController.createSession);
+router.delete('/sessions/:generation', authenticateToken, aiAgentController.deleteSession);
 router.get('/history', authenticateToken, aiAgentController.getHistory);
 router.delete('/history', authenticateToken, aiAgentController.clearHistory);
 

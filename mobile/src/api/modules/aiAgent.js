@@ -92,6 +92,13 @@ export const aiAgentApi = {
     return api.post('/ai-agent/sessions', {}, { ...options, timeout: AI_HISTORY_TIMEOUT })
   },
 
+  deleteSession(generation, options = {}) {
+    return api.delete(`/ai-agent/sessions/${encodeURIComponent(generation)}`, {
+      ...options,
+      timeout: AI_HISTORY_TIMEOUT,
+    })
+  },
+
   getHistory(params = {}, options = {}) {
     return api.get('/ai-agent/history', {
       ...options,

@@ -75,21 +75,34 @@
             暂无历史对话记录
           </div>
 
-          <button
+          <div
             v-for="item in store.sessions"
             :key="item.generation"
-            type="button"
+            role="button"
+            tabindex="0"
             class="session-item"
             :class="{ 'is-active': item.generation === store.activeGeneration }"
             :title="item.title"
             @click="handleSelectSession(item.generation)"
+            @keydown.enter.prevent="handleSelectSession(item.generation)"
           >
-            <div class="session-item-title">{{ item.title }}</div>
+            <div class="session-item-top">
+              <div class="session-item-title">{{ item.title }}</div>
+              <button
+                type="button"
+                class="session-delete-btn"
+                title="删除该条对话记录"
+                :disabled="Boolean(store.deletingGenerations[item.generation])"
+                @click.stop="handleDeleteSession(item)"
+              >
+                <el-icon><Delete /></el-icon>
+              </button>
+            </div>
             <div class="session-item-meta">
               <span>{{ formatSessionTime(item.updatedAt) }}</span>
               <span>{{ item.messageCount > 0 ? `${item.messageCount} 条` : '新会话' }}</span>
             </div>
-          </button>
+          </div>
         </div>
       </aside>
 
@@ -104,7 +117,8 @@
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
-import { ElMessage } from 'element-plus';
+import { ElMessage, ElMessageBox } from 'element-plus';
+import { Delete } from '@element-plus/icons-vue';
 import KaconAgentThread from '@/components/common/KaconAgentThread.vue';
 import { useAiAgentStore } from '@/stores/aiAgent';
 import { useAuthStore } from '@/stores/auth';
@@ -188,6 +202,31 @@ async function handleNewSession() {
 
 async function handleSelectSession(generation) {
   await store.selectSession(generation);
+}
+
+async function handleDeleteSession(item) {
+  if (!item?.generation || store.deletingGenerations[item.generation]) return;
+  if (Number(item.messageCount || 0) > 0) {
+    try {
+      await ElMessageBox.confirm(
+        `确定删除对话「${item.title}」吗？删除后不可恢复。`,
+        '删除对话记录',
+        {
+          confirmButtonText: '删除',
+          cancelButtonText: '取消',
+          type: 'warning',
+        }
+      );
+    } catch {
+      return;
+    }
+  }
+  try {
+    await store.deleteSession(item.generation);
+    ElMessage.success('已删除对话记录');
+  } catch (err) {
+    ElMessage.error(err?.response?.data?.message || err?.message || '删除对话记录失败');
+  }
 }
 </script>
 
@@ -340,7 +379,16 @@ async function handleSelectSession(generation) {
   border-color: color-mix(in srgb, var(--color-primary, #409eff) 35%, transparent);
 }
 
+.session-item-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
 .session-item-title {
+  flex: 1;
+  min-width: 0;
   font-size: 13px;
   font-weight: 500;
   line-height: 1.4;
@@ -348,6 +396,40 @@ async function handleSelectSession(generation) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.session-delete-btn {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--color-text-secondary, var(--el-text-color-secondary));
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s ease, color 0.15s ease, background-color 0.15s ease;
+}
+
+.session-item:hover .session-delete-btn,
+.session-item:focus-within .session-delete-btn,
+.session-item.is-active .session-delete-btn {
+  opacity: 0.78;
+}
+
+.session-delete-btn:hover:not(:disabled) {
+  opacity: 1 !important;
+  color: var(--color-danger, var(--el-color-danger));
+  background: var(--color-danger-light, rgba(239, 68, 68, 0.14));
+}
+
+.session-delete-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
 }
 
 .session-item.is-active .session-item-title {

@@ -36,19 +36,27 @@
 
       <div v-if="showSessionList" class="m-session-panel">
         <div v-if="sessions.length === 0" class="m-session-empty">暂无历史对话记录</div>
-        <button
+        <div
           v-for="item in sessions"
           :key="item.generation"
-          type="button"
           class="m-session-item"
           :class="{ 'is-active': item.generation === activeGeneration }"
           @click="handleSelectSession(item.generation)"
         >
-          <span class="m-session-title">{{ item.title }}</span>
-          <span class="m-session-meta">
-            {{ item.messageCount > 0 ? `${item.messageCount} 条` : '新会话' }}
-          </span>
-        </button>
+          <div class="m-session-main">
+            <span class="m-session-title">{{ item.title }}</span>
+            <span class="m-session-meta">
+              {{ item.messageCount > 0 ? `${item.messageCount} 条` : '新会话' }}
+            </span>
+          </div>
+          <button
+            type="button"
+            class="m-session-del"
+            @click.stop="handleDeleteSession(item)"
+          >
+            删除
+          </button>
+        </div>
       </div>
 
       <div v-show="!showSessionList" ref="scrollRef" class="m-thread-scroll">
@@ -218,7 +226,7 @@
 <script setup>
 import { nextTick, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { Popup, showFailToast, showSuccessToast } from 'vant'
+import { Popup, showConfirmDialog, showFailToast, showSuccessToast } from 'vant'
 import { aiAgentApi } from '@/api/modules/aiAgent'
 import { useAuthStore } from '@/stores/auth'
 import parseMarkdownToHtml from '@/utils/markdownRenderer'
@@ -575,6 +583,50 @@ async function handleNewChat() {
   }
 }
 
+async function handleDeleteSession(item) {
+  if (!item?.generation) return
+  if (Number(item.messageCount || 0) > 0) {
+    try {
+      await showConfirmDialog({
+        title: '删除对话记录',
+        message: `确定删除「${item.title}」吗？删除后不可恢复。`,
+      })
+    } catch {
+      return
+    }
+  }
+  if (loading.value && activeGeneration.value === item.generation) {
+    stopGeneration()
+  }
+  try {
+    const res = await aiAgentApi.deleteSession(item.generation)
+    const data = res?.data ?? res ?? {}
+    const wasActive = activeGeneration.value === item.generation
+    sessions.value = sessions.value.filter((s) => s.generation !== item.generation)
+    if (wasActive) {
+      if (sessions.value.length > 0) {
+        const next = sessions.value[0]
+        activeGeneration.value = next.generation
+        if (next.isDraft && Number(next.messageCount || 0) === 0) {
+          messages.value = []
+          hasMore.value = false
+          nextCursor.value = null
+        } else {
+          await loadHistory(false, next.generation)
+        }
+      } else {
+        activeGeneration.value = Number(data.activeGeneration) || null
+        messages.value = []
+        hasMore.value = false
+        nextCursor.value = null
+      }
+    }
+    showSuccessToast('已删除')
+  } catch (err) {
+    showFailToast(err?.response?.data?.message || err?.message || '删除失败')
+  }
+}
+
 function patchOperation(opId, patch) {
   for (const msg of messages.value) {
     for (const op of msg.pendingOperations || []) {
@@ -743,9 +795,15 @@ watch(
   border-color: var(--color-primary, #2563eb);
 }
 
-.m-session-title {
+.m-session-main {
   flex: 1;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.m-session-title {
   font-size: 13px;
   font-weight: 500;
   overflow: hidden;
@@ -754,9 +812,18 @@ watch(
 }
 
 .m-session-meta {
-  flex-shrink: 0;
   font-size: 11px;
   color: var(--color-text-secondary, #6b7280);
+}
+
+.m-session-del {
+  flex-shrink: 0;
+  border: 1px solid var(--color-danger, #ef4444);
+  background: transparent;
+  color: var(--color-danger, #dc2626);
+  border-radius: 6px;
+  padding: 3px 8px;
+  font-size: 11px;
 }
 
 .m-load-more {

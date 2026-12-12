@@ -191,6 +191,18 @@ const aiAgentController = {
     }
   },
 
+  async deleteSession(req, res) {
+    try {
+      return ResponseHandler.success(
+        res,
+        await AIChatHistoryService.deleteSession(req, req.params.generation),
+        '已删除对话记录'
+      );
+    } catch (error) {
+      return respondError(res, error, '删除对话记录失败，请稍后重试');
+    }
+  },
+
   async clearHistory(req, res) {
     try {
       return ResponseHandler.success(res, await AIChatHistoryService.clear(req));

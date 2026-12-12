@@ -541,4 +541,45 @@ describe('AIChatHistoryService multi-session management', () => {
     const reused = await AIChatHistoryService.createSession({ user: { id: 1 } }, mockDb);
     expect(reused).toMatchObject({ generation: 4, isDraft: true, reusedEmpty: true });
   });
+
+  test('deleteSession removes user generation messages and converges timeline to latest remaining session', async () => {
+    const mockDb = {
+      query: jest
+        .fn()
+        // Delete active generation 4 while generation 3 still exists
+        .mockResolvedValueOnce([{ affectedRows: 1 }]) // INSERT IGNORE timeline
+        .mockResolvedValueOnce([[{ generation: 4 }]]) // SELECT current generation
+        .mockResolvedValueOnce([{ affectedRows: 6 }]) // DELETE FROM ai_chat_messages WHERE user_id=1 AND generation=4
+        .mockResolvedValueOnce([[{ generation: 3 }]]) // latest remaining generation
+        .mockResolvedValueOnce([[{ max_gen: 3 }]]) // max remaining generation
+        .mockResolvedValueOnce([{ affectedRows: 1 }]) // UPDATE timeline -> 3
+        // Delete last remaining generation 3 -> timeline advances to 4 without reusing 3
+        .mockResolvedValueOnce([{ affectedRows: 1 }])
+        .mockResolvedValueOnce([[{ generation: 3 }]])
+        .mockResolvedValueOnce([{ affectedRows: 4 }])
+        .mockResolvedValueOnce([[]]) // no remaining messages
+        .mockResolvedValueOnce([[{ max_gen: 0 }]])
+        .mockResolvedValueOnce([{ affectedRows: 1 }]),
+    };
+
+    const res1 = await AIChatHistoryService.deleteSession({ user: { id: 1 } }, '4', mockDb);
+    expect(res1).toEqual({
+      deletedGeneration: 4,
+      deletedMessages: 6,
+      currentGeneration: 3,
+      activeGeneration: 3,
+    });
+    expect(mockDb.query.mock.calls[2][0]).toContain(
+      'DELETE FROM ai_chat_messages WHERE user_id = ? AND generation = ?'
+    );
+    expect(mockDb.query.mock.calls[2][1]).toEqual([1, 4]);
+
+    const res2 = await AIChatHistoryService.deleteSession({ user: { id: 1 } }, '3', mockDb);
+    expect(res2).toEqual({
+      deletedGeneration: 3,
+      deletedMessages: 4,
+      currentGeneration: 4,
+      activeGeneration: 4,
+    });
+  });
 });

@@ -237,7 +237,7 @@ class AIChatHistoryService {
     });
 
     const hasCurrentInMessages = sessions.some((s) => s.generation === currentGen);
-    if (!hasCurrentInMessages) {
+    if (!hasCurrentInMessages && sessions.length > 0) {
       const [[timelineRow]] = await dbPool.query(
         'SELECT updated_at FROM ai_chat_timelines WHERE user_id = ? LIMIT 1',
         [userId]
@@ -296,6 +296,58 @@ class AIChatHistoryService {
       reusedEmpty: !hasMessages,
       startedAt: nowIso,
       updatedAt: nowIso,
+    };
+  }
+
+  static async deleteSession(req, rawGeneration, dbPool = pool) {
+    const userId = getOwnerId(req);
+    const targetGen = normalizeId(rawGeneration);
+    if (targetGen === null || targetGen <= 0) {
+      throw operationError('对话记录编号无效', 400, 'VALIDATION_ERROR');
+    }
+
+    const currentGen = await getCurrentGeneration(userId, dbPool);
+    const [delHeader] = await dbPool.query(
+      'DELETE FROM ai_chat_messages WHERE user_id = ? AND generation = ?',
+      [userId, targetGen]
+    );
+
+    const [latestRemainingRows] = await dbPool.query(
+      `SELECT generation
+       FROM ai_chat_messages
+       WHERE user_id = ?
+       ORDER BY created_at DESC, id DESC
+       LIMIT 1`,
+      [userId]
+    );
+    const latestRemainingGen = Number(latestRemainingRows?.[0]?.generation || 0);
+    const maxRemainingGen = await getMaxMessageGeneration(userId, dbPool);
+
+    let nextTimelineGen = currentGen;
+    let nextActiveGeneration = latestRemainingGen || currentGen;
+
+    if (maxRemainingGen === 0) {
+      nextTimelineGen = Math.max(currentGen, targetGen) + 1;
+      nextActiveGeneration = nextTimelineGen;
+      await dbPool.query(
+        `INSERT INTO ai_chat_timelines (user_id, generation) VALUES (?, ?)
+         ON DUPLICATE KEY UPDATE generation = VALUES(generation), updated_at = NOW()`,
+        [userId, nextTimelineGen]
+      );
+    } else if (targetGen === currentGen) {
+      nextTimelineGen = maxRemainingGen;
+      nextActiveGeneration = latestRemainingGen || maxRemainingGen;
+      await dbPool.query(
+        'UPDATE ai_chat_timelines SET generation = ?, updated_at = NOW() WHERE user_id = ?',
+        [nextTimelineGen, userId]
+      );
+    }
+
+    return {
+      deletedGeneration: targetGen,
+      deletedMessages: Number(delHeader?.affectedRows || 0),
+      currentGeneration: nextTimelineGen,
+      activeGeneration: nextActiveGeneration,
     };
   }
 
