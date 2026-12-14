@@ -1081,7 +1081,8 @@ const getStatistics = async (req, res) => {
         COUNT(CASE WHEN po.status = '${PURCHASE_STATUS.CANCELLED}' THEN 1 END) as cancelled_orders
       FROM purchase_orders po
       ${scopeClause.join}
-      WHERE po.deleted_at IS NULL${scopeClause.where}${dateRange.sql}
+      WHERE po.deleted_at IS NULL
+        AND (po.order_no IS NULL OR po.order_no NOT LIKE 'NG-%')${scopeClause.where}${dateRange.sql}
     `;
     const [countRows] = await pool.query(ordersCountQuery, [
       ...scopeClause.params,
@@ -1097,7 +1098,8 @@ const getStatistics = async (req, res) => {
       SELECT COALESCE(SUM(po.total_amount), 0) as monthly_amount
       FROM purchase_orders po
       ${scopeClause.join}
-      WHERE po.deleted_at IS NULL${scopeClause.where}
+      WHERE po.deleted_at IS NULL
+        AND (po.order_no IS NULL OR po.order_no NOT LIKE 'NG-%')${scopeClause.where}
         AND po.order_date BETWEEN ? AND ?
     `;
     const [amountRows] = await pool.query(monthlyAmountQuery, [
@@ -1110,7 +1112,8 @@ const getStatistics = async (req, res) => {
       SELECT po.supplier_id, po.supplier_name, COUNT(*) as order_count, SUM(po.total_amount) as total_spent
       FROM purchase_orders po
       ${scopeClause.join}
-      WHERE po.deleted_at IS NULL${scopeClause.where}
+      WHERE po.deleted_at IS NULL
+        AND (po.order_no IS NULL OR po.order_no NOT LIKE 'NG-%')${scopeClause.where}
         AND po.status IN ('${PURCHASE_STATUS.APPROVED}', '${PURCHASE_STATUS.COMPLETED}')${dateRange.sql}
       GROUP BY po.supplier_id, po.supplier_name
       ORDER BY total_spent DESC
