@@ -55,8 +55,14 @@ describe('inventoryDashboardController.getDashboardSummary alert thresholds', ()
 
     await getDashboardSummary({ query: {}, headers: {} }, res);
 
+    const totalStockSql = executedSqls.find((s) => s.includes('totalItems'));
     const alertCountSql = executedSqls.find((s) => s.includes('low_count') && s.includes('overstock_count'));
     const alertListSql = executedSqls.find((s) => s.includes('LIMIT 200'));
+
+    expect(totalStockSql).toContain('inventory_stock_balances');
+    expect(totalStockSql).toContain('inventory_posting_lines');
+    expect(totalStockSql).not.toContain('JOIN materials mat');
+    expect(alertCountSql).not.toContain('JOIN materials mat');
 
     expect(alertCountSql).toContain('m.deleted_at IS NULL');
     expect(alertCountSql).toContain('m.status = 1');

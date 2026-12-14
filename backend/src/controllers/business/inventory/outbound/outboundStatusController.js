@@ -710,13 +710,33 @@ const updateOutboundStatus = async (req, res) => {
           [id]
         );
 
+        const {
+          executeWithOperationalAndLedgerFallback,
+          operationalMaterialStockSubquery,
+        } = require('../../../../utils/operationalStockSql');
         for (const item of shortageItems) {
-          // 查询当前库存
-          const [stockResult] = await connection.execute(
-            `SELECT COALESCE(SUM(quantity), 0) as total_quantity
-             FROM inventory_ledger
-             WHERE material_id = ?`,
-            [item.material_id]
+          // 查询当前全仓实时业务库存（含待财务过账变动）
+          const [stockResult] = await executeWithOperationalAndLedgerFallback(
+            connection,
+            (includePending) => ({
+              sql: `SELECT COALESCE(SUM(quantity), 0) as total_quantity
+                    FROM ${operationalMaterialStockSubquery({
+                      includePending,
+                      respectMaterialLocation: false,
+                      balanceWhereSql: 'AND material_id = ?',
+                      pendingWhereSql: 'AND l.material_id = ?',
+                    })} op_shortage_stock`,
+              params: includePending
+                ? [item.material_id, item.material_id]
+                : [item.material_id],
+            }),
+            () => ({
+              sql: `SELECT COALESCE(SUM(quantity), 0) as total_quantity
+                    FROM inventory_ledger
+                    WHERE material_id = ?`,
+              params: [item.material_id],
+            }),
+            'execute'
           );
 
           const currentStock = parseFloat(stockResult[0].total_quantity) || 0;

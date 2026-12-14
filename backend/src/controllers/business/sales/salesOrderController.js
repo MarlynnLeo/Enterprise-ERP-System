@@ -358,13 +358,14 @@ exports.getSalesOrderStatistics = async (req, res) => {
         COUNT(*) as total,
         SUM(CASE WHEN so.status IN ('pending', 'draft') THEN 1 ELSE 0 END) as pending,
         SUM(CASE WHEN so.status = 'confirmed' THEN 1 ELSE 0 END) as confirmed,
-        SUM(CASE WHEN so.status IN ('in_production', 'processing') THEN 1 ELSE 0 END) as inProduction,
+        SUM(CASE WHEN so.status IN ('in_production', 'in_procurement', 'shortage', 'processing') THEN 1 ELSE 0 END) as inProduction,
         SUM(CASE WHEN so.status = 'ready_to_ship' THEN 1 ELSE 0 END) as readyToShip,
         SUM(CASE WHEN so.status IN ('shipped', 'completed', 'delivered') THEN 1 ELSE 0 END) as shipped,
         SUM(CASE WHEN so.status = 'cancelled' THEN 1 ELSE 0 END) as cancelled
       FROM sales_orders so
       ${scopeClause.join}
-      WHERE so.deleted_at IS NULL${scopeClause.where}${dateRange.sql}
+      WHERE so.deleted_at IS NULL
+        AND (so.order_no IS NULL OR so.order_no NOT LIKE 'NG-%')${scopeClause.where}${dateRange.sql}
     `,
       [...scopeClause.params, ...dateRange.params]
     );

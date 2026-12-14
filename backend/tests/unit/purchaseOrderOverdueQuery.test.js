@@ -425,3 +425,25 @@ test.each([
   expect(body).toMatchObject({ success: false, code: 'VALIDATION_ERROR' });
   expect(queries).toHaveLength(0);
 });
+
+test('legacy NG-* imported orders are excluded from top KPI statistics unless explicitly searched, while keeping exact pagination total', async () => {
+  seedOrder(1, { order_no: 'PO-20261201', status: 'completed', total_amount: 100 });
+  seedOrder(2, { order_no: 'NG-PO-20260101', status: 'completed', total_amount: 9999999 });
+
+  const { body } = await query({});
+  expect(body.success).toBe(true);
+  expect(body.data.total).toBe(2);
+  expect(body.data.statistics).toMatchObject({
+    total: 1,
+    totalAmount: 100,
+    completedCount: 1,
+  });
+
+  const { body: ngSearchBody } = await query({ keyword: 'NG-PO-' });
+  expect(ngSearchBody.data.total).toBe(1);
+  expect(ngSearchBody.data.statistics).toMatchObject({
+    total: 1,
+    totalAmount: 9999999,
+    completedCount: 1,
+  });
+});

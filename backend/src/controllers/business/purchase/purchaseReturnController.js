@@ -849,28 +849,73 @@ const updateReturnStatus = async (req, res) => {
       );
 
       // 完成采购退货必须真实扣减库存；库存不足时直接回滚，不能标记为已完成。
+      const {
+        executeWithOperationalAndLedgerFallback,
+      } = require('../../../utils/operationalStockSql');
+      const InventoryService = require('../../../services/InventoryService');
       for (const item of itemsResult) {
         const normalizedBatchNumber =
           item.batch_number && String(item.batch_number).trim()
             ? String(item.batch_number).trim()
             : null;
-        // 获取当前库存（优先按原收货批次锁定校验）
-        const stockQuery = normalizedBatchNumber
-          ? `
-            SELECT COALESCE(SUM(quantity), 0) as current_quantity
-            FROM inventory_ledger
-            WHERE material_id = ? AND location_id = ? AND batch_number = ? FOR UPDATE
-          `
-          : `
-            SELECT COALESCE(SUM(quantity), 0) as current_quantity
-            FROM inventory_ledger
-            WHERE material_id = ? AND location_id = ? FOR UPDATE
-          `;
-        const [stockResult] = await connection.query(
-          stockQuery,
-          normalizedBatchNumber
-            ? [item.material_id, warehouseId, normalizedBatchNumber]
-            : [item.material_id, warehouseId]
+        if (typeof InventoryService._lockStockLocation === 'function') {
+          await InventoryService._lockStockLocation(item.material_id, warehouseId, connection);
+        }
+        // 获取当前实时业务库存（含待财务过账变动；优先按原收货批次校验）
+        const [stockResult] = await executeWithOperationalAndLedgerFallback(
+          connection,
+          (includePending) => {
+            const batchBalanceCond = normalizedBatchNumber
+              ? 'AND batch_number = ?'
+              : "AND batch_number <> '__LOCATION_LOCK__'";
+            const batchPendingCond = normalizedBatchNumber ? 'AND l.batch_number = ?' : '';
+            const baseParams = normalizedBatchNumber
+              ? [item.material_id, warehouseId, normalizedBatchNumber]
+              : [item.material_id, warehouseId];
+            const pendingUnion = includePending
+              ? `
+                UNION ALL
+                SELECT l.signed_quantity AS quantity
+                FROM inventory_posting_lines l
+                JOIN inventory_posting_documents d ON d.id = l.posting_document_id
+                WHERE l.material_id = ?
+                  AND l.location_id = ?
+                  ${batchPendingCond}
+                  AND d.finance_status = 'pending'
+                  AND d.posting_kind = 'movement'
+                  AND l.posted_quantity IS NULL
+              `
+              : '';
+            return {
+              sql: `
+                SELECT COALESCE(SUM(quantity), 0) as current_quantity
+                FROM (
+                  SELECT quantity
+                  FROM inventory_stock_balances
+                  WHERE material_id = ? AND location_id = ? ${batchBalanceCond}
+                  ${pendingUnion}
+                ) op_return_stock
+              `,
+              params: includePending ? [...baseParams, ...baseParams] : baseParams,
+            };
+          },
+          () => ({
+            sql: normalizedBatchNumber
+              ? `
+                SELECT COALESCE(SUM(quantity), 0) as current_quantity
+                FROM inventory_ledger
+                WHERE material_id = ? AND location_id = ? AND batch_number = ?
+              `
+              : `
+                SELECT COALESCE(SUM(quantity), 0) as current_quantity
+                FROM inventory_ledger
+                WHERE material_id = ? AND location_id = ?
+              `,
+            params: normalizedBatchNumber
+              ? [item.material_id, warehouseId, normalizedBatchNumber]
+              : [item.material_id, warehouseId],
+          }),
+          'query'
         );
 
         const currentQuantity = parseFloat(stockResult[0].current_quantity) || 0;
@@ -889,7 +934,6 @@ const updateReturnStatus = async (req, res) => {
         const unitId = unitResult.length > 0 ? unitResult[0].unit_id : null;
 
         // 使用统一的 InventoryService 更新库存，存在原收货明细批次时精确透传 batchNumber
-        const InventoryService = require('../../../services/InventoryService');
         await InventoryService.updateStock(
           {
             materialId: item.material_id,

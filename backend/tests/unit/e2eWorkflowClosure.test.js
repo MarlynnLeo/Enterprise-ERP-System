@@ -25,13 +25,12 @@ const {
 const apMatchMigration = require('../../migrations/20261118000200_seed_ap_match_coding_rule_and_fix_ecn_template_name');
 
 describe('E2E live workflow closure regressions', () => {
-  test('allocateProductBatchesFIFO throws 400 INSUFFICIENT_STOCK with pending inbound hint instead of 500', async () => {
+  test('allocateProductBatchesFIFO throws 400 INSUFFICIENT_STOCK when operational batch stock is zero', async () => {
     const connection = {
       execute: jest
         .fn()
-        .mockResolvedValueOnce([[]]) // locationRows
-        .mockResolvedValueOnce([[]]) // availableBatches
-        .mockResolvedValueOnce([[{ pending_inbound_qty: 2 }]]),
+        .mockResolvedValueOnce([[]]) // locationRows (operational stock)
+        .mockResolvedValueOnce([[]]), // availableBatches (v_batch_stock already includes pending postings)
     };
 
     await expect(
@@ -39,7 +38,7 @@ describe('E2E live workflow closure regressions', () => {
     ).rejects.toMatchObject({
       statusCode: 400,
       code: 'INSUFFICIENT_STOCK',
-      message: expect.stringContaining('另有 2 件入库过账单待财务审核'),
+      message: expect.stringContaining('可用库存不足，缺少数量: 2'),
     });
   });
 

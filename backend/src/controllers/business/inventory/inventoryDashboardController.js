@@ -9,7 +9,7 @@ const {
 
 const getDashboardSummary = async (req, res) => {
   try {
-    const cacheKey = `dashboard:inv_summary:${appCache.getRequestDataYear(req)}`;
+    const cacheKey = `dashboard:inv_summary:v2:${appCache.getRequestDataYear(req)}`;
     const cachedSummary = await appCache.get(cacheKey);
     if (cachedSummary) {
       return ResponseHandler.success(res, cachedSummary);
@@ -32,7 +32,7 @@ const getDashboardSummary = async (req, res) => {
           COALESCE(SUM(current_stock.quantity * COALESCE(m.cost_price, 0)), 0) as totalValue
         FROM ${operationalMaterialStockSubquery({
           includePending,
-          respectMaterialLocation: true,
+          respectMaterialLocation: false,
           havingClause: 'HAVING SUM(op_mat_loc.quantity) > 0',
         })} current_stock
         LEFT JOIN materials m ON current_stock.material_id = m.id
@@ -114,7 +114,7 @@ const getDashboardSummary = async (req, res) => {
       LEFT JOIN locations l ON m.location_id = l.id
       LEFT JOIN ${operationalMaterialStockSubquery({
         includePending,
-        respectMaterialLocation: true,
+        respectMaterialLocation: false,
       })} s ON m.id = s.material_id
       WHERE m.deleted_at IS NULL
         AND m.status = 1

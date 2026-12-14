@@ -190,19 +190,23 @@ exports.getProductionPlans = async (req, res) => {
     const scopedWhereClause = `${whereClause}${scopeClause.where || ''}`;
     const scopedParams = [...params, ...(scopeClause.params || [])];
 
-    // 查询总数
-    // 查询各状态的统计数据（复用 COUNT(*) as total，消除冗余 countQuery，并与主分页查询并行执行）
+    // 顶部统计卡片默认排除老系统 NG-* 导入计划（若用户主动搜索 NG- 则纳入统计），列表分页总数保持精确匹配
+    const includeLegacyNg = [keyword, code].some((v) => /^NG-/i.test(String(v || '').trim()));
+    const nonLegacyPlanCond = includeLegacyNg
+      ? '1 = 1'
+      : "(pp.code IS NULL OR pp.code NOT LIKE 'NG-%')";
     const statsQuery = `
       SELECT
-        COUNT(*) as total,
-        SUM(CASE WHEN pp.status = '${PRODUCTION_STATUS_KEYS.DRAFT}' THEN 1 ELSE 0 END) as draft,
-        SUM(CASE WHEN pp.status = '${PRODUCTION_STATUS_KEYS.PREPARING}' THEN 1 ELSE 0 END) as preparing,
-        SUM(CASE WHEN pp.status = '${PRODUCTION_STATUS_KEYS.MATERIAL_ISSUED}' THEN 1 ELSE 0 END) as materialIssued,
-        SUM(CASE WHEN pp.status = '${PRODUCTION_STATUS_KEYS.IN_PROGRESS}' THEN 1 ELSE 0 END) as inProgress,
-        SUM(CASE WHEN pp.status = '${PRODUCTION_STATUS_KEYS.INSPECTION}' THEN 1 ELSE 0 END) as inspection,
-        SUM(CASE WHEN pp.status = '${PRODUCTION_STATUS_KEYS.WAREHOUSING}' THEN 1 ELSE 0 END) as warehousing,
-        SUM(CASE WHEN pp.status = '${PRODUCTION_STATUS_KEYS.COMPLETED}' THEN 1 ELSE 0 END) as completed,
-        SUM(CASE WHEN pp.status = '${PRODUCTION_STATUS_KEYS.CANCELLED}' THEN 1 ELSE 0 END) as cancelled
+        COUNT(*) as matched_total,
+        COALESCE(SUM(CASE WHEN ${nonLegacyPlanCond} THEN 1 ELSE 0 END), 0) as total,
+        COALESCE(SUM(CASE WHEN (${nonLegacyPlanCond}) AND pp.status = '${PRODUCTION_STATUS_KEYS.DRAFT}' THEN 1 ELSE 0 END), 0) as draft,
+        COALESCE(SUM(CASE WHEN (${nonLegacyPlanCond}) AND pp.status = '${PRODUCTION_STATUS_KEYS.PREPARING}' THEN 1 ELSE 0 END), 0) as preparing,
+        COALESCE(SUM(CASE WHEN (${nonLegacyPlanCond}) AND pp.status = '${PRODUCTION_STATUS_KEYS.MATERIAL_ISSUED}' THEN 1 ELSE 0 END), 0) as materialIssued,
+        COALESCE(SUM(CASE WHEN (${nonLegacyPlanCond}) AND pp.status = '${PRODUCTION_STATUS_KEYS.IN_PROGRESS}' THEN 1 ELSE 0 END), 0) as inProgress,
+        COALESCE(SUM(CASE WHEN (${nonLegacyPlanCond}) AND pp.status = '${PRODUCTION_STATUS_KEYS.INSPECTION}' THEN 1 ELSE 0 END), 0) as inspection,
+        COALESCE(SUM(CASE WHEN (${nonLegacyPlanCond}) AND pp.status = '${PRODUCTION_STATUS_KEYS.WAREHOUSING}' THEN 1 ELSE 0 END), 0) as warehousing,
+        COALESCE(SUM(CASE WHEN (${nonLegacyPlanCond}) AND pp.status = '${PRODUCTION_STATUS_KEYS.COMPLETED}' THEN 1 ELSE 0 END), 0) as completed,
+        COALESCE(SUM(CASE WHEN (${nonLegacyPlanCond}) AND pp.status = '${PRODUCTION_STATUS_KEYS.CANCELLED}' THEN 1 ELSE 0 END), 0) as cancelled
       FROM production_plans pp
       LEFT JOIN materials m ON pp.product_id = m.id
       ${scopeClause.join || ''}
@@ -239,18 +243,19 @@ exports.getProductionPlans = async (req, res) => {
       pool.query(baseQuery, scopedParams),
     ]);
 
-    const statistics = statsResult[0] || {
-      total: 0,
-      draft: 0,
-      preparing: 0,
-      materialIssued: 0,
-      inProgress: 0,
-      inspection: 0,
-      warehousing: 0,
-      completed: 0,
-      cancelled: 0,
+    const rawPlanStats = statsResult[0] || {};
+    const total = Number(rawPlanStats.matched_total ?? rawPlanStats.total) || 0;
+    const statistics = {
+      total: Number(rawPlanStats.total) || 0,
+      draft: Number(rawPlanStats.draft) || 0,
+      preparing: Number(rawPlanStats.preparing) || 0,
+      materialIssued: Number(rawPlanStats.materialIssued) || 0,
+      inProgress: Number(rawPlanStats.inProgress) || 0,
+      inspection: Number(rawPlanStats.inspection) || 0,
+      warehousing: Number(rawPlanStats.warehousing) || 0,
+      completed: Number(rawPlanStats.completed) || 0,
+      cancelled: Number(rawPlanStats.cancelled) || 0,
     };
-    const total = Number(statistics.total) || 0;
 
     // 仅对当前页命中的 planIds 批量聚合任务进度与齐套库存（基于 inventory_stock_balances）
     const taskStatsMap = new Map();
@@ -284,7 +289,7 @@ exports.getProductionPlans = async (req, res) => {
                SELECT s.material_id, s.quantity as stock_qty
                FROM ${operationalMaterialStockSubquery({
                  includePending,
-                 respectMaterialLocation: true,
+                 respectMaterialLocation: false,
                })} s
              ) inv ON inv.material_id = ppm.material_id
              WHERE ppm.plan_id IN (?)

@@ -133,6 +133,25 @@
           @click="handleIssueMaterials"
           >生产发料</VanButton
         >
+        <VanButton
+          v-if="isSchedulableTask"
+          v-permission="'production:tasks:update'"
+          type="success"
+          plain
+          block
+          round
+          :loading="scheduling"
+          @click="openSchedulePopup"
+          >{{ task.startDate ? '调整排程' : '安排排程' }}</VanButton
+        >
+        <VanButton
+          v-if="isRunningTask"
+          type="default"
+          block
+          round
+          @click="openTaskProcess"
+          >生产工序</VanButton
+        >
         <!-- in_progress状态可报工 -->
         <VanButton
           v-if="canApplyMaterial && isRunningTask"
@@ -205,12 +224,19 @@
           @click="openMaterialPicker('to')"
         />
         <Field v-model="requestForm.quantity" :disabled="requestSaving || Boolean(pendingMaterialRequest)" type="number" label="数量" placeholder="请输入数量" />
+        <Cell v-if="requestType === 'supplement'" title="来料不良退回隔离仓" center>
+          <VanSwitch
+            v-model="requestForm.defectiveReturn"
+            size="20px"
+            :disabled="requestSaving || Boolean(pendingMaterialRequest)"
+          />
+        </Cell>
         <Field
-          v-if="requestType === 'exchange'"
+          v-if="requestType === 'exchange' || requestForm.defectiveReturn"
           v-model="requestForm.locationName"
           is-link
           readonly
-          label="退回仓库"
+          :label="requestType === 'exchange' ? '退回仓库' : '退回隔离仓'"
           placeholder="选择仓库"
           @click="!requestSaving && !pendingMaterialRequest && (showLocationPicker = true)"
         />
@@ -243,6 +269,18 @@
     <Popup v-model:show="showLocationPicker" position="bottom" round>
       <Picker :columns="locationColumns" @confirm="onLocationConfirm" @cancel="showLocationPicker = false" />
     </Popup>
+    <Popup v-model:show="showSchedulePopup" position="bottom" round>
+      <div class="request-sheet">
+        <div class="request-title">{{ task?.startDate ? '调整排程' : '安排排程' }}</div>
+        <Field :model-value="task?.code || task?.taskCode || ''" label="任务编号" readonly />
+        <Field :model-value="task?.manager || '未分配'" label="生产组" readonly />
+        <Field v-model="scheduleStartTime" :disabled="scheduling" label="起始时间" placeholder="YYYY-MM-DD HH:mm" />
+        <div class="request-actions">
+          <VanButton block round plain :disabled="scheduling" @click="showSchedulePopup = false">取消</VanButton>
+          <VanButton block round type="primary" :loading="scheduling" @click="submitSchedule">确认排程</VanButton>
+        </div>
+      </div>
+    </Popup>
   </div>
 </template>
 
@@ -261,6 +299,7 @@
     Search,
     Cell,
     Picker,
+    Switch as VanSwitch,
     showToast,
     showConfirmDialog
   } from 'vant'
@@ -297,6 +336,58 @@
   const isRunningTask = computed(() =>
     ['material_issued', 'material_partial_issued', 'in_progress'].includes(task.value?.status)
   )
+  const isSchedulableTask = computed(() =>
+    [
+      'pending',
+      'allocated',
+      'preparing',
+      'material_issuing',
+      'material_partial_issued',
+      'material_issued'
+    ].includes(task.value?.status)
+  )
+  const showSchedulePopup = ref(false)
+  const scheduleStartTime = ref('')
+  const scheduling = ref(false)
+  const openTaskProcess = () => {
+    const code = task.value?.code || task.value?.taskCode
+    if (!code) return
+    router.push({ path: '/production/process', query: { keyword: code } })
+  }
+  const openSchedulePopup = () => {
+    if (!isSchedulableTask.value || scheduling.value || !task.value) return
+    scheduleStartTime.value = task.value.startDate
+      ? `${String(task.value.startDate).slice(0, 10)} 08:00`
+      : `${dayjs().format('YYYY-MM-DD')} 08:00`
+    showSchedulePopup.value = true
+  }
+  const submitSchedule = async () => {
+    if (scheduling.value || !task.value) return
+    const start = String(scheduleStartTime.value || '').trim()
+    if (!start) {
+      showToast('请输入排程起始时间')
+      return
+    }
+    scheduling.value = true
+    try {
+      await productionApi.batchSchedule({
+        groups: [
+          {
+            name: task.value.manager || '未分配',
+            taskIds: [task.value.id]
+          }
+        ],
+        startTime: start
+      })
+      showToast('排程已更新')
+      showSchedulePopup.value = false
+      await loadTaskDetail()
+    } catch (err) {
+      showToast(getApiErrorMessage(err, '安排排程失败'))
+    } finally {
+      scheduling.value = false
+    }
+  }
   const canShowIssue = computed(() => {
     const s = task.value?.status
     const issued = Number(task.value?.hasOutboundDocument) === 1
@@ -315,6 +406,8 @@
       s === 'allocated' ||
       s === 'preparing' ||
       s === 'in_progress' ||
+      isSchedulableTask.value ||
+      isRunningTask.value ||
       canShowIssue.value ||
       (canApplyMaterial.value && isRunningTask.value)
     )
@@ -402,6 +495,7 @@
     toMaterialName: '',
     toUnitId: null,
     quantity: '1',
+    defectiveReturn: false,
     locationId: null,
     locationName: '',
     reason: '',
@@ -432,6 +526,7 @@
       toMaterialName: '',
       toUnitId: null,
       quantity: '1',
+      defectiveReturn: false,
       locationId: null,
       locationName: '',
       reason: type === 'exchange' ? '规格替换' : '补料',
@@ -515,6 +610,7 @@
       toMaterialId: pending.payload.toMaterialId,
       fromUnitId: pending.payload.fromUnitId,
       toUnitId: pending.payload.toUnitId,
+      defectiveReturn: Boolean(pending.payload.defectiveReturn),
       locationId: pending.payload.returnLocationId,
       quantity: String(pending.payload.quantity),
       reason: pending.payload.reason,
@@ -553,15 +649,28 @@
             Number(form.fromMaterialId) <= 0 || !Number.isSafeInteger(Number(form.locationId)) || Number(form.locationId) <= 0)) {
           throw new Error('换料请选择原物料和退回仓库')
         }
+        const isDefectiveSupplement = requestType.value === 'supplement' && Boolean(form.defectiveReturn)
+        if (isDefectiveSupplement && (!Number.isSafeInteger(Number(form.locationId)) || Number(form.locationId) <= 0)) {
+          throw new Error('来料不良补料请选择退回隔离仓库')
+        }
+        const payload = {
+          requestType: requestType.value,
+          toMaterialId: Number(form.toMaterialId),
+          fromMaterialId: requestType.value === 'exchange' ? Number(form.fromMaterialId) : null,
+          toUnitId: form.toUnitId || null,
+          fromUnitId: form.fromUnitId || null,
+          quantity,
+          returnLocationId:
+            requestType.value === 'exchange' || isDefectiveSupplement ? Number(form.locationId) : null,
+          reason: String(form.reason).trim(),
+          remark: String(form.remark || '').trim()
+        }
+        if (isDefectiveSupplement) {
+          payload.defectiveReturn = true
+        }
         pending = {
           idempotencyKey: createIdempotencyKey('material-request'),
-          payload: {
-            requestType: requestType.value, toMaterialId: Number(form.toMaterialId),
-            fromMaterialId: requestType.value === 'exchange' ? Number(form.fromMaterialId) : null,
-            toUnitId: form.toUnitId || null, fromUnitId: form.fromUnitId || null, quantity,
-            returnLocationId: requestType.value === 'exchange' ? Number(form.locationId) : null,
-            reason: String(form.reason).trim(), remark: String(form.remark || '').trim()
-          },
+          payload,
           labels: { taskCode: form.taskCode, toMaterialName: form.toMaterialName,
             fromMaterialName: form.fromMaterialName, locationName: form.locationName }
         }
@@ -572,8 +681,10 @@
       const response = await productionApi.createMaterialRequest(taskId, pending.payload, pending.idempotencyKey, { signal: controller.signal })
       if (!isCurrent()) return
       const receipt = extractApiData(response, {})
+      const expectsInboundDraft =
+        pending.payload.requestType === 'exchange' || Boolean(pending.payload.defectiveReturn)
       if (receipt.status !== 'draft' || !Number.isSafeInteger(Number(receipt.outboundId)) || Number(receipt.outboundId) <= 0 ||
-          (pending.payload.requestType === 'exchange' && (!Number.isSafeInteger(Number(receipt.inboundId)) || Number(receipt.inboundId) <= 0))) {
+          (expectsInboundDraft && (!Number.isSafeInteger(Number(receipt.inboundId)) || Number(receipt.inboundId) <= 0))) {
         throw new Error('申请回执不完整，请沿用原申请核对结果')
       }
       clearPendingMaterialRequest(userId, taskId)

@@ -126,12 +126,26 @@
                   </div>
                   <div class="card-actions" @click.stop>
                     <div
-                      v-if="task.status === 'pending' || task.status === 'allocated'"
+                      v-if="canShowIssueAction(task)"
+                      class="action-btn issue"
+                      @click="viewTaskDetail(task.id)"
+                    >
+                      发料
+                    </div>
+                    <div
+                      v-if="isSchedulableTask(task)"
                       v-permission="'production:tasks:update'"
                       class="action-btn start"
-                      @click="startTask(task)"
+                      @click="openScheduleDialog(task)"
                     >
-                      开始
+                      {{ task.startDate ? '调排程' : '排程' }}
+                    </div>
+                    <div
+                      v-if="isProcessReadyTask(task)"
+                      class="action-btn process"
+                      @click="openTaskProcess(task)"
+                    >
+                      工序
                     </div>
                     <div
                       v-if="task.status === 'in_progress'"
@@ -149,6 +163,47 @@
         </PullRefresh>
       </div>
     </div>
+
+    <!-- 报工弹窗 -->
+    <Popup v-model:show="showScheduleDialog" position="bottom" :close-on-click-overlay="!scheduling" :close-on-popstate="!scheduling" round>
+      <div class="report-dialog">
+        <div class="dialog-header">
+          <div class="dialog-title">安排排程</div>
+          <Icon v-if="!scheduling" name="cross" size="18" @click="showScheduleDialog = false" />
+        </div>
+        <div class="dialog-content">
+          <div class="task-info-card" v-if="scheduleTask">
+            <div class="info-row">
+              <span class="info-label">任务编号</span>
+              <span class="info-value mono">{{ scheduleTask.code }}</span>
+            </div>
+            <div class="info-row">
+              <span class="info-label">产品名称</span>
+              <span class="info-value">{{ scheduleTask.productName }}</span>
+            </div>
+            <div class="info-row">
+              <span class="info-label">生产组</span>
+              <span class="info-value">{{ scheduleTask.manager || '未分配' }}</span>
+            </div>
+          </div>
+          <Field
+            v-model="scheduleStartTime"
+            label="起始时间"
+            placeholder="YYYY-MM-DD HH:mm"
+            :disabled="scheduling"
+          />
+          <div class="form-actions">
+            <VanButton type="default" :disabled="scheduling" @click="showScheduleDialog = false">取消</VanButton>
+            <VanButton
+              v-permission="'production:tasks:update'"
+              type="primary"
+              :loading="scheduling"
+              @click="submitSchedule"
+            >确认排程</VanButton>
+          </div>
+        </div>
+      </div>
+    </Popup>
 
     <!-- 报工弹窗 -->
     <Popup v-model:show="showReportDialog" position="bottom" :close-on-click-overlay="!submitting" :close-on-popstate="!submitting" :style="{ height: '65%' }" round>
@@ -241,7 +296,10 @@
   const showReportDialog = ref(false)
   const currentTask = ref(null)
   const submitting = ref(false)
-  const startingTaskIds = reactive(new Set())
+  const showScheduleDialog = ref(false)
+  const scheduleTask = ref(null)
+  const scheduleStartTime = ref('')
+  const scheduling = ref(false)
   const reportScope = ref({ ready: false, processId: null })
   const reportForm = reactive({ completedQuantity: '', defectiveQuantity: '', remarks: '' })
   const reportSession = ref(0)
@@ -259,6 +317,7 @@
     { label: '全部', value: 'all', icon: 'apps' },
     { label: '待开始', value: 'pending', icon: 'clipboard-check' },
     { label: '已分配', value: 'allocated', icon: 'clipboard-check' },
+    { label: '已发料', value: 'material_issued', icon: 'clipboard-check' },
     { label: '进行中', value: 'in_progress', icon: 'cog' },
     { label: '已完成', value: 'completed', icon: 'badge-check' },
     { label: '已取消', value: 'cancelled', icon: 'shield' }
@@ -283,8 +342,12 @@
   const completedCount = computed(() => Number(statistics.value.completed || 0))
   const getStatusCount = status => {
     if (status === 'all') return totalTaskCount.value
-    const key = status === 'in_progress' ? 'inProgress' : status
-    return Number(statistics.value[key] || 0)
+    const key = status === 'in_progress'
+      ? 'inProgress'
+      : status === 'material_issued'
+        ? 'materialIssued'
+        : status
+    return Number(statistics.value[key] ?? statistics.value[status] ?? 0)
   }
   const queryParams = () => ({
     ...handoffFilters,
@@ -373,18 +436,69 @@
   const createTask = () => router.push('/production/tasks/create')
   const viewTaskDetail = (id) => router.push(`/production/tasks/${id}`)
 
-  const startTask = async (task) => {
-    if (!task?.id || startingTaskIds.has(task.id)) return
-    startingTaskIds.add(task.id)
+  const schedulableStatuses = new Set([
+    'pending',
+    'allocated',
+    'preparing',
+    'material_issuing',
+    'material_partial_issued',
+    'material_issued'
+  ])
+  const canIssueMaterials = computed(
+    () =>
+      authStore.hasPermission?.('inventory:outbound:create') &&
+      (authStore.hasPermission?.('production:tasks:update') ||
+        authStore.hasPermission?.('production:tasks:view'))
+  )
+  const canShowIssueAction = (task) =>
+    Boolean(task) &&
+    canIssueMaterials.value &&
+    ['pending', 'allocated', 'preparing'].includes(task.status) &&
+    Number(task.hasOutboundDocument) !== 1
+  const isSchedulableTask = (task) => Boolean(task) && schedulableStatuses.has(task.status)
+  const isProcessReadyTask = (task) =>
+    Boolean(task) && ['material_issued', 'material_partial_issued', 'in_progress'].includes(task.status)
+
+  const openTaskProcess = (task) => {
+    if (!task?.code) return
+    router.push({ path: '/production/process', query: { keyword: task.code } })
+  }
+
+  const openScheduleDialog = (task) => {
+    if (!isSchedulableTask(task) || scheduling.value) return
+    scheduleTask.value = { ...task }
+    scheduleStartTime.value = task.startDate
+      ? `${String(task.startDate).slice(0, 10)} 08:00`
+      : `${dayjs().format('YYYY-MM-DD')} 08:00`
+    showScheduleDialog.value = true
+  }
+
+  const submitSchedule = async () => {
+    if (scheduling.value || !scheduleTask.value || !authStore.hasPermission?.('production:tasks:update')) return
+    const start = String(scheduleStartTime.value || '').trim()
+    if (!start) {
+      showToast('请输入排程起始时间')
+      return
+    }
+    scheduling.value = true
     try {
-      await productionApi.startProductionTask(task.id)
-      showToast('任务已开始')
+      await productionApi.batchSchedule({
+        groups: [
+          {
+            name: scheduleTask.value.manager || '未分配',
+            taskIds: [scheduleTask.value.id]
+          }
+        ],
+        startTime: start
+      })
+      showToast('排程已更新')
+      showScheduleDialog.value = false
       onRefresh()
-    } catch (error) {
-      console.error('开始任务失败:', error)
-      showToast(getApiErrorMessage(error, '操作失败'))
+    } catch (err) {
+      console.error('安排排程失败:', err)
+      showToast(getApiErrorMessage(err, '安排排程失败'))
     } finally {
-      startingTaskIds.delete(task.id)
+      scheduling.value = false
     }
   }
 
@@ -772,6 +886,20 @@
         color: var(--color-success-text);
         &:active {
           background: rgba(16, 185, 129, 0.2);
+        }
+      }
+      &.issue {
+        background: rgba(245, 158, 11, 0.12);
+        color: var(--color-warning-text);
+        &:active {
+          background: rgba(245, 158, 11, 0.22);
+        }
+      }
+      &.process {
+        background: var(--bg-secondary, rgba(128, 128, 128, 0.12));
+        color: var(--text-primary);
+        &:active {
+          opacity: 0.8;
         }
       }
       &.report {

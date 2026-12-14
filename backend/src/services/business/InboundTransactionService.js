@@ -920,8 +920,8 @@ class InboundTransactionService {
       );
     }
 
-    // Sales reservations run from INVENTORY_POSTING_APPROVED after the formal
-    // ledger is committed. Business completion alone has no available stock.
+    // 仓库入库确认提交后即由控制器基于实时业务库存（含待财务过账）触发销售订单预留释放，
+    // 财务过账审批通过时也会再次幂等校验兜底。
   }
 }
 

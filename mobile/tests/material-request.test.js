@@ -200,4 +200,34 @@ describe('mobile material applications use one recoverable atomic request', () =
     })
     expect(() => productionClient.createMaterialRequest(7, {}, '')).toThrow('申请重试标识无效')
   })
+
+  it('defective supplement submits defectiveReturn with isolation returnLocationId and verifies both outbound and inbound draft receipts', async () => {
+    await mountTask()
+    wrapper.findAllComponents(Button).find(button => button.text() === '申请补料').vm.$emit('click')
+    await flushPromises()
+    await chooseMaterial('补料物料', '新物料')
+    field(wrapper, '数量').vm.$emit('update:modelValue', '2')
+    field(wrapper, '原因').vm.$emit('update:modelValue', '来料不良')
+    const { Switch } = await import('vant')
+    wrapper.findComponent(Switch).vm.$emit('update:modelValue', true)
+    await flushPromises()
+    wrapper.findComponent(Picker).vm.$emit('confirm', { selectedOptions: [{ text: '退料仓', value: 1 }] })
+    await flushPromises()
+    await wrapper.vm.submitMaterialRequest()
+    expect(productionApi.createMaterialRequest).toHaveBeenCalledTimes(1)
+    expect(productionApi.createMaterialRequest.mock.calls[0][1]).toEqual({
+      requestType: 'supplement',
+      toMaterialId: 22,
+      fromMaterialId: null,
+      toUnitId: 2,
+      fromUnitId: null,
+      quantity: 2,
+      returnLocationId: 1,
+      defectiveReturn: true,
+      reason: '来料不良',
+      remark: ''
+    })
+    expect(wrapper.text()).toContain('OUT-101')
+    expect(wrapper.text()).toContain('IN-102')
+  })
 })

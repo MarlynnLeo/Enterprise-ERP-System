@@ -14,6 +14,18 @@ function isMissingPostingTableError(error) {
 }
 
 /**
+ * 判断错误是否为库存余额表缺失（部分轻量单元测试仅建了 inventory_ledger 表）。
+ */
+function isMissingBalanceTableError(error) {
+  const code = String(error?.code || '').toUpperCase();
+  const message = String(error?.sqlMessage || error?.message || '');
+  return (
+    (code === 'ER_NO_SUCH_TABLE' || /no such table/i.test(message)) &&
+    /inventory_stock_balances/i.test(message)
+  );
+}
+
+/**
  * 优先按“正式库存 + 待财务过账净变动”口径执行查询；
  * 若当前轻量沙箱环境未创建过账表，则自动回退到纯正式库存口径。
  */
@@ -31,18 +43,42 @@ async function executeWithOperationalFallback(executor, buildQuery, method = 'ex
 }
 
 /**
+ * 三级库存兼容执行器：
+ * 1) 正式余额 + 待财务过账变动（生产环境实时业务口径）
+ * 2) 纯正式余额（无过账暂存表的沙箱）
+ * 3) 纯 inventory_ledger（仅建了台账表的极简 SQLite 单测）
+ */
+async function executeWithOperationalAndLedgerFallback(
+  executor,
+  buildOperationalQuery,
+  buildLedgerFallbackQuery,
+  method = 'execute'
+) {
+  try {
+    return await executeWithOperationalFallback(executor, buildOperationalQuery, method);
+  } catch (error) {
+    if (!isMissingBalanceTableError(error) || typeof buildLedgerFallbackQuery !== 'function') {
+      throw error;
+    }
+    const { sql, params = [] } = buildLedgerFallbackQuery();
+    return await executor[method](sql, params);
+  }
+}
+
+/**
  * 按 (material_id, location_id) 聚合业务可用库存子查询（正式余额 + 待财务过账变动）。
  * 业务层（库存列表、批号、出库校验、调拨、生产齐套、销售校验）统一复用此口径。
  */
 function operationalLocationStockSubquery({
   includePending = true,
   withUpdatedAt = false,
+  updatedAtAlias = 'last_updated',
   havingClause = '',
   balanceWhereSql = '',
   pendingWhereSql = '',
 } = {}) {
   const updatedSelect = withUpdatedAt ? ', updated_at' : '';
-  const updatedGroupSelect = withUpdatedAt ? ', MAX(updated_at) AS last_updated' : '';
+  const updatedGroupSelect = withUpdatedAt ? `, MAX(updated_at) AS ${updatedAtAlias}` : '';
   const pendingSelect = includePending
     ? `
     UNION ALL
@@ -177,7 +213,9 @@ function operationalLedgerUnionSubquery({ includePending = true } = {}) {
 
 module.exports = {
   isMissingPostingTableError,
+  isMissingBalanceTableError,
   executeWithOperationalFallback,
+  executeWithOperationalAndLedgerFallback,
   operationalLocationStockSubquery,
   operationalMaterialStockSubquery,
   operationalLedgerUnionSubquery,

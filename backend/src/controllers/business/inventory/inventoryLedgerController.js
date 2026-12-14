@@ -16,6 +16,8 @@ const DataScopeService = require('../../../services/DataScopeService');
 const Precision = require('../../../utils/precision');
 const { toLocalDateString } = require('../../../utils/dateUtils');
 const {
+  isMissingPostingTableError,
+  isMissingBalanceTableError,
   executeWithOperationalFallback,
   operationalLocationStockSubquery,
   operationalMaterialStockSubquery,
@@ -74,10 +76,47 @@ async function resolveLedgerTransactionTypeFilter(transactionType, tableAlias = 
   };
 }
 
-// 统一库存查询子查询（基于 inventory_ledger 单表架构聚合计算当前库存）
-const STOCK_SUBQUERY = `(SELECT material_id, location_id, COALESCE(SUM(quantity), 0) as quantity, MAX(created_at) as updated_at FROM inventory_ledger GROUP BY material_id, location_id)`;
-// DRY: 两处引用相同子查询，统一使用 STOCK_SUBQUERY
+// 统一实时业务库存查询子查询（正式库存余额 + 待财务过账净变动，单测沙箱缺表时自动回退）
+const LEDGER_FALLBACK_STOCK_SUBQUERY = `(SELECT material_id, location_id, COALESCE(SUM(quantity), 0) as quantity, MAX(created_at) as updated_at FROM inventory_ledger GROUP BY material_id, location_id)`;
+const FORMAL_BALANCE_STOCK_SUBQUERY = operationalLocationStockSubquery({
+  includePending: false,
+  withUpdatedAt: true,
+  updatedAtAlias: 'updated_at',
+});
+const STOCK_SUBQUERY = operationalLocationStockSubquery({
+  includePending: true,
+  withUpdatedAt: true,
+  updatedAtAlias: 'updated_at',
+});
 const SIMPLE_STOCK_SUBQUERY = STOCK_SUBQUERY;
+
+async function runReportQueryWithStockFallback(connection, sqlText, params = []) {
+  try {
+    return await connection.query(sqlText, params);
+  } catch (error) {
+    if (isMissingPostingTableError(error)) {
+      const formalSql = sqlText.split(STOCK_SUBQUERY).join(FORMAL_BALANCE_STOCK_SUBQUERY);
+      try {
+        return await connection.query(formalSql, params);
+      } catch (innerError) {
+        if (isMissingBalanceTableError(innerError)) {
+          return await connection.query(
+            sqlText.split(STOCK_SUBQUERY).join(LEDGER_FALLBACK_STOCK_SUBQUERY),
+            params
+          );
+        }
+        throw innerError;
+      }
+    }
+    if (isMissingBalanceTableError(error)) {
+      return await connection.query(
+        sqlText.split(STOCK_SUBQUERY).join(LEDGER_FALLBACK_STOCK_SUBQUERY),
+        params
+      );
+    }
+    throw error;
+  }
+}
 
 async function appendLedgerLocationScope(req, locationColumn, requestedLocationId, conditions, params) {
   const scope = await DataScopeService.getRequestScope(req);
@@ -1095,7 +1134,7 @@ const exportInventoryReport = async (req, res) => {
       `;
     }
 
-    const [rows] = await connection.query(query, params);
+    const [rows] = await runReportQueryWithStockFallback(connection, query, params);
     reportData = rows;
 
     if (reportData.length === 0) {
@@ -1826,8 +1865,8 @@ const getInventoryReport = async (req, res) => {
     }
 
     // 执行查询 - 使用query而不是execute，并确保正确传递参数
-    const [countResult] = await connection.query(countQuery, params); // params 不再包含 limit 和 offset
-    const [items] = await connection.query(query, params);
+    const [countResult] = await runReportQueryWithStockFallback(connection, countQuery, params); // params 不再包含 limit 和 offset
+    const [items] = await runReportQueryWithStockFallback(connection, query, params);
 
     // 处理不同类型的报表数据
     let updatedItems = [];

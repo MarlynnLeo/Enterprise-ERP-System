@@ -49,24 +49,28 @@ function normalizePurchaseOrderQuery(query = {}) {
   };
 }
 
-function purchaseOrderDeadlineStatisticsSql(fromSql, { overdue }) {
+function purchaseOrderDeadlineStatisticsSql(fromSql, { overdue, includeLegacyNg = false }) {
+  const nonLegacyCond = includeLegacyNg ? '1 = 1' : "(o.order_no IS NULL OR o.order_no NOT LIKE 'NG-%')";
   const matches = overdue ? OVERDUE_ORDER_SQL : '1 = 1';
+  const kpiMatches = `(${matches}) AND (${nonLegacyCond})`;
+  const kpiOverdue = `(${OVERDUE_ORDER_SQL}) AND (${nonLegacyCond})`;
   return `SELECT
-    COUNT(*) AS baseMatchCount,
-    COALESCE(SUM(CASE WHEN ${matches} THEN 1 ELSE 0 END), 0) AS total,
-    COALESCE(SUM(CASE WHEN ${matches} AND o.status <> 'cancelled'
+    COUNT(*) AS matchedTableTotal,
+    COALESCE(SUM(CASE WHEN ${nonLegacyCond} THEN 1 ELSE 0 END), 0) AS baseMatchCount,
+    COALESCE(SUM(CASE WHEN ${kpiMatches} THEN 1 ELSE 0 END), 0) AS total,
+    COALESCE(SUM(CASE WHEN ${kpiMatches} AND o.status <> 'cancelled'
       THEN o.total_amount ELSE 0 END), 0) AS totalAmount,
-    COALESCE(SUM(CASE WHEN ${matches} AND o.status = 'pending' THEN 1 ELSE 0 END), 0) AS pendingCount,
-    COALESCE(SUM(CASE WHEN ${matches} AND o.status = 'approved' THEN 1 ELSE 0 END), 0) AS approvedCount,
-    COALESCE(SUM(CASE WHEN ${matches} AND o.status = 'completed' THEN 1 ELSE 0 END), 0) AS completedCount,
-    COALESCE(SUM(CASE WHEN ${OVERDUE_ORDER_SQL} THEN 1 ELSE 0 END), 0) AS overdueCount,
-    COALESCE(SUM(CASE WHEN ${OVERDUE_ORDER_SQL} AND ${HAS_PENDING_DELIVERY_SQL}
+    COALESCE(SUM(CASE WHEN ${kpiMatches} AND o.status = 'pending' THEN 1 ELSE 0 END), 0) AS pendingCount,
+    COALESCE(SUM(CASE WHEN ${kpiMatches} AND o.status = 'approved' THEN 1 ELSE 0 END), 0) AS approvedCount,
+    COALESCE(SUM(CASE WHEN ${kpiMatches} AND o.status = 'completed' THEN 1 ELSE 0 END), 0) AS completedCount,
+    COALESCE(SUM(CASE WHEN ${kpiOverdue} THEN 1 ELSE 0 END), 0) AS overdueCount,
+    COALESCE(SUM(CASE WHEN ${kpiOverdue} AND ${HAS_PENDING_DELIVERY_SQL}
       THEN 1 ELSE 0 END), 0) AS pendingDeliveryOverdueCount,
-    COALESCE(SUM(CASE WHEN ${OVERDUE_ORDER_SQL} AND ${HAS_RECEIVED_ALL_SQL}
+    COALESCE(SUM(CASE WHEN ${kpiOverdue} AND ${HAS_RECEIVED_ALL_SQL}
       THEN 1 ELSE 0 END), 0) AS receivedButOpenOverdueCount,
-    COALESCE(SUM(CASE WHEN ${EFFECTIVE_DELIVERY_DATE_SQL} IS NULL
+    COALESCE(SUM(CASE WHEN (${nonLegacyCond}) AND ${EFFECTIVE_DELIVERY_DATE_SQL} IS NULL
       THEN 1 ELSE 0 END), 0) AS missingDeliveryDateCount,
-    COALESCE(SUM(CASE WHEN ${OPEN_ORDER_SQL} AND ${EFFECTIVE_DELIVERY_DATE_SQL} IS NULL
+    COALESCE(SUM(CASE WHEN (${nonLegacyCond}) AND ${OPEN_ORDER_SQL} AND ${EFFECTIVE_DELIVERY_DATE_SQL} IS NULL
       THEN 1 ELSE 0 END), 0) AS openMissingDeliveryDateCount
     ${fromSql}`;
 }

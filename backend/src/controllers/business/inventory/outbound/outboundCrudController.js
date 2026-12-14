@@ -21,7 +21,6 @@ const {
   normalizeOutboundItem,
   normalizeIssueQuantities,
   STATUS,
-  STOCK_SUBQUERY,
   getStatusText,
   assertOutboundSourceAccess,
 } = require('./outboundHelpers');
@@ -34,6 +33,10 @@ const DataScopeService = require('../../../../services/DataScopeService');
 const BusinessError = require('../../../../utils/BusinessError');
 const { assertShopFloorOutbound } = require('../../../../authorization/shopFloorMaterialRequest');
 const { currentDateString, toLocalDateString } = require('../../../../utils/dateUtils');
+const {
+  executeWithOperationalAndLedgerFallback,
+  operationalMaterialStockSubquery,
+} = require('../../../../utils/operationalStockSql');
 
 // Each source contributes only its latest movement. Pending or rejected
 // supplements keep the whole outbound from being reported as fully approved.
@@ -544,27 +547,61 @@ const getOutboundDetail = async (req, res) => {
       return ResponseHandler.forbidden(res, '无权访问该出库单关联的来源单据');
     }
 
-    // 获取出库单明细（原始需求）
-    const [itemsResult] = await connection.execute(
-      `
-      SELECT
-        oi.*,
-        m.code as material_code,
-        m.name as material_name,
-        m.specs as specification,
-        u.name as unit_name,
-        m.location_id,
-        l.name as location_name,
-        COALESCE(s.quantity, 0) as stock_quantity
-      FROM inventory_outbound_items oi
-      LEFT JOIN materials m ON oi.material_id = m.id
-      LEFT JOIN units u ON oi.unit_id = u.id
-      LEFT JOIN locations l ON m.location_id = l.id
-      LEFT JOIN ${STOCK_SUBQUERY} s ON m.id = s.material_id AND s.location_id = m.location_id
-      WHERE oi.outbound_id = ?
-    `,
-      [id]
-    );
+    // 获取出库单明细（原始需求，统一使用全仓实时业务库存口径）
+    const runOutboundDetailItemsQuery = (selectCols, tableAlias, joinKeyword = 'LEFT JOIN') =>
+      executeWithOperationalAndLedgerFallback(
+        connection,
+        (includePending) => ({
+          sql: `
+            SELECT
+              ${selectCols},
+              m.code as material_code,
+              m.name as material_name,
+              m.specs as specification,
+              u.name as unit_name,
+              m.location_id,
+              l.name as location_name,
+              COALESCE(s.quantity, 0) as stock_quantity
+            FROM inventory_outbound_items ${tableAlias}
+            ${joinKeyword} materials m ON ${tableAlias}.material_id = m.id
+            LEFT JOIN units u ON ${tableAlias}.unit_id = u.id
+            LEFT JOIN locations l ON m.location_id = l.id
+            LEFT JOIN ${operationalMaterialStockSubquery({
+              includePending,
+              respectMaterialLocation: false,
+            })} s ON m.id = s.material_id
+            WHERE ${tableAlias}.outbound_id = ?
+          `,
+          params: [id],
+        }),
+        () => ({
+          sql: `
+            SELECT
+              ${selectCols},
+              m.code as material_code,
+              m.name as material_name,
+              m.specs as specification,
+              u.name as unit_name,
+              m.location_id,
+              l.name as location_name,
+              COALESCE(s.quantity, 0) as stock_quantity
+            FROM inventory_outbound_items ${tableAlias}
+            ${joinKeyword} materials m ON ${tableAlias}.material_id = m.id
+            LEFT JOIN units u ON ${tableAlias}.unit_id = u.id
+            LEFT JOIN locations l ON m.location_id = l.id
+            LEFT JOIN (
+              SELECT material_id, COALESCE(SUM(quantity), 0) as quantity
+              FROM inventory_ledger
+              GROUP BY material_id
+            ) s ON m.id = s.material_id
+            WHERE ${tableAlias}.outbound_id = ?
+          `,
+          params: [id],
+        }),
+        'execute'
+      );
+
+    const [itemsResult] = await runOutboundDetailItemsQuery('oi.*', 'oi', 'LEFT JOIN');
 
     // 如果是生产出库单且明细为空且状态为draft（撤销后的情况），从统一净需求重新生成并保存
     // 注意：completed状态只显示实际出库明细，不再临时展开BOM
@@ -590,24 +627,10 @@ const getOutboundDetail = async (req, res) => {
 
       if (bomResult.success && bomResult.itemCount > 0) {
         // 重新查询已保存的明细（带完整信息）
-        const [savedItems] = await connection.execute(
-          `
-          SELECT
-            ioi.id, ioi.outbound_id, ioi.material_id, ioi.quantity,
-            ioi.planned_quantity, ioi.actual_quantity, ioi.unit_id,
-            m.code as material_code, m.name as material_name,
-            m.specs as specification, u.name as unit_name,
-            m.location_id, l.name as location_name,
-            COALESCE(s.quantity, 0) as stock_quantity
-          FROM inventory_outbound_items ioi
-          JOIN materials m ON ioi.material_id = m.id
-          LEFT JOIN units u ON m.unit_id = u.id
-          LEFT JOIN locations l ON m.location_id = l.id
-          LEFT JOIN ${STOCK_SUBQUERY} s
-            ON m.id = s.material_id AND s.location_id = m.location_id
-          WHERE ioi.outbound_id = ?
-        `,
-          [id]
+        const [savedItems] = await runOutboundDetailItemsQuery(
+          'ioi.id, ioi.outbound_id, ioi.material_id, ioi.quantity, ioi.planned_quantity, ioi.actual_quantity, ioi.unit_id',
+          'ioi',
+          'JOIN'
         );
 
         finalItemsResult = savedItems;

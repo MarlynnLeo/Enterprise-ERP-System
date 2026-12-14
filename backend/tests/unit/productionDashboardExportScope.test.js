@@ -118,3 +118,15 @@ test('shared-plan export preserves plans but reveals only authorized task codes'
   expect(rows.find((row) => row.id === 2).task_codes).toBeNull();
   expect(pool.query.mock.calls[0][1]).toEqual([25, '2026-11-01', 'in_progress']);
 });
+
+test('dashboard plan statistics and trends exclude legacy NG-* imported plans', async () => {
+  fixture.exec(`
+    INSERT INTO production_plans VALUES
+      (3,'NG-PP-20260101','老系统导入计划','2026-11-03','2026-11-04','completed','2026-11-03','2026-11-03',1,50000,25,NULL);
+  `);
+  await dashboard.getDashboardStatistics({ user: { id: 88 } }, {});
+  expect(ResponseHandler.success.mock.calls[0][1].plans).toMatchObject({
+    total: 2,
+    completed: 0,
+  });
+});

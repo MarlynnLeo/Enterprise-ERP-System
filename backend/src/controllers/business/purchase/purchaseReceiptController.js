@@ -1740,6 +1740,13 @@ const updateReceiptStatus = async (req, res) => {
 
     await client.commit();
     DomainEventService.dispatchSoon(domainEventId);
+    if (
+      status === STATUS.PURCHASE_RECEIPT.COMPLETED &&
+      currentStatus !== STATUS.PURCHASE_RECEIPT.COMPLETED
+    ) {
+      const SalesOrderStatusService = require('../../../services/business/SalesOrderStatusService');
+      await SalesOrderStatusService.checkAndReleasePendingOrders();
+    }
 
     return ResponseHandler.success(res, { newStatus: status }, '采购入库单状态更新成功');
   } catch (error) {
@@ -1780,7 +1787,7 @@ const getReceiptStats = async (req, res) => {
       req.query?.endDate
     );
     const scopedReceipts = `FROM purchase_receipts pr ${scope.join || ''}
-      WHERE pr.deleted_at IS NULL ${scope.where || ''}${dateRange.sql}`;
+      WHERE pr.deleted_at IS NULL AND (pr.receipt_no IS NULL OR pr.receipt_no NOT LIKE 'NG-%') ${scope.where || ''}${dateRange.sql}`;
     const scopeParams = [...(scope.params || []), ...dateRange.params];
     // 获取基本统计数据（从明细表计算总金额）
     const statsQuery = `

@@ -122,14 +122,16 @@ describe('Full-Module Full-Chain Deep Audit Regressions', () => {
     expect(db.pool.execute).toHaveBeenCalledWith(expect.any(String), ['8', 'BN-01', 'BN-01', 'BN-01']);
     expect(resBatch.status).not.toHaveBeenCalledWith(400);
 
-    // 2. inventoryStockController.getStockByLocation
-    db.pool.execute.mockResolvedValueOnce([[{ quantity: 35 }]]);
+    // 2. inventoryStockController.getStockByLocation (operational stock = formal + pending)
+    db.pool.execute
+      .mockResolvedValueOnce([[{ current_stock: 30 }]])
+      .mockResolvedValueOnce([[{ pending_stock: 5 }]]);
     const resStock = createMockRes();
     await inventoryStockController.getStockByLocation(
       { query: { materialId: '8', locationId: '2' } },
       resStock
     );
-    expect(db.pool.execute).toHaveBeenLastCalledWith(expect.any(String), ['8', '2']);
+    expect(db.pool.execute).toHaveBeenLastCalledWith(expect.any(String), [8, 2]);
     expect(resStock.json).toHaveBeenCalledWith(
       expect.objectContaining({
         success: true,

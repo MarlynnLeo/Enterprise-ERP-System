@@ -26,9 +26,16 @@ const { _syncProductionStatus } = require('../inventoryConsistencyController');
 const {
   calculateMaterialRequirementsWithStock,
 } = require('../../../../services/business/MaterialCalculationService');
+const {
+  operationalLocationStockSubquery,
+} = require('../../../../utils/operationalStockSql');
 
-// 统一库存查询子查询（基于 inventory_ledger 单表架构聚合计算当前库存）
-const STOCK_SUBQUERY = `(SELECT material_id, location_id, COALESCE(SUM(quantity), 0) as quantity, MAX(created_at) as updated_at FROM inventory_ledger GROUP BY material_id, location_id)`;
+// 统一实时业务库存查询子查询（正式库存余额 + 待财务过账净变动）
+const STOCK_SUBQUERY = operationalLocationStockSubquery({
+  includePending: true,
+  withUpdatedAt: true,
+  updatedAtAlias: 'updated_at',
+});
 
 const PRODUCTION_OUTBOUND_REFERENCE_TYPES = new Set([
   'production_task',

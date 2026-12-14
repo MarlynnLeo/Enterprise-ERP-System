@@ -129,7 +129,8 @@ function transactionStore(status = 'confirmed') {
             ];
           if (sql.includes('COUNT(*)')) return [[{ count: state.items.length }]];
           if (sql.includes('SUM(oi.actual_quantity')) return [[{ total: 0 }]];
-          if (sql.includes('FROM inventory_ledger')) return [[{ total_quantity: state.available }]];
+          if (sql.includes('FROM inventory_ledger') || sql.includes('FROM inventory_stock_balances'))
+            return [[{ total_quantity: state.available }]];
           if (sql.includes('ioi.id as outbound_item_id'))
             return [state.items.filter((item) => item.shortage_quantity > 0).map((item) => ({
               ...structuredClone(item), outbound_item_id: item.id,

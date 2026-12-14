@@ -15,7 +15,7 @@ const appCache = require('../../../utils/appCache');
 const { getConnection } = require('./salesShared');
 
 exports.getSalesStatistics = async (req, res) => {
-  const cacheKey = `dashboard:sales_stats:v2:${req.user?.id || 'anon'}:${appCache.getRequestDataYear(req)}:${req.query?.startDate || ''}:${req.query?.endDate || ''}`;
+  const cacheKey = `dashboard:sales_stats:v3:${req.user?.id || 'anon'}:${appCache.getRequestDataYear(req)}:${req.query?.startDate || ''}:${req.query?.endDate || ''}`;
   const cached = await appCache.get(cacheKey);
   if (cached) {
     return ResponseHandler.success(res, cached);
@@ -56,13 +56,15 @@ exports.getSalesStatistics = async (req, res) => {
       `
       SELECT
         COUNT(*) as total_orders,
-        COUNT(CASE WHEN so.status IN ('${SALES_STATUS_KEYS.DRAFT}', '${SALES_STATUS_KEYS.PENDING}', 'confirmed', 'in_production', 'in_procurement') THEN 1 END) as pending_orders,
+        COUNT(CASE WHEN so.status IN ('${SALES_STATUS_KEYS.DRAFT}', '${SALES_STATUS_KEYS.PENDING}', 'confirmed', 'in_production', 'in_procurement', 'shortage') THEN 1 END) as pending_orders,
         COUNT(CASE WHEN so.status IN ('${SALES_STATUS_KEYS.COMPLETED}', 'shipped', 'delivered') THEN 1 END) as completed_orders,
         COALESCE(SUM(so.total_amount), 0) as total_sales_amount,
         COALESCE(AVG(so.total_amount), 0) as avg_order_amount
       FROM sales_orders so
       ${orderScope.join}
-      WHERE so.deleted_at IS NULL AND (so.status IS NULL OR so.status != 'cancelled') ${orderScope.where}${orderDateRange.sql}
+      WHERE so.deleted_at IS NULL
+        AND (so.order_no IS NULL OR so.order_no NOT LIKE 'NG-%')
+        AND (so.status IS NULL OR so.status != 'cancelled') ${orderScope.where}${orderDateRange.sql}
     `,
       [...orderScope.params, ...orderDateRange.params]
     );
@@ -83,6 +85,7 @@ exports.getSalesStatistics = async (req, res) => {
       FROM sales_orders so
       ${orderScope.join}
       WHERE so.deleted_at IS NULL
+        AND (so.order_no IS NULL OR so.order_no NOT LIKE 'NG-%')
         AND (so.status IS NULL OR so.status != 'cancelled')
         AND so.created_at >= ?
         AND so.created_at < ?
@@ -150,7 +153,9 @@ exports.getSalesStatistics = async (req, res) => {
       FROM sales_orders so
       LEFT JOIN customers c ON so.customer_id = c.id
       ${orderScope.join}
-      WHERE so.deleted_at IS NULL AND (so.status IS NULL OR so.status != 'cancelled') ${orderScope.where}${orderDateRange.sql}
+      WHERE so.deleted_at IS NULL
+        AND (so.order_no IS NULL OR so.order_no NOT LIKE 'NG-%')
+        AND (so.status IS NULL OR so.status != 'cancelled') ${orderScope.where}${orderDateRange.sql}
       GROUP BY so.customer_id, c.name
       HAVING sales > 0
       ORDER BY sales DESC
@@ -169,7 +174,9 @@ exports.getSalesStatistics = async (req, res) => {
       LEFT JOIN materials m ON soi.material_id = m.id
       INNER JOIN sales_orders so ON soi.order_id = so.id
       ${orderScope.join}
-      WHERE so.deleted_at IS NULL AND (so.status IS NULL OR so.status != 'cancelled') ${orderScope.where}${orderDateRange.sql}
+      WHERE so.deleted_at IS NULL
+        AND (so.order_no IS NULL OR so.order_no NOT LIKE 'NG-%')
+        AND (so.status IS NULL OR so.status != 'cancelled') ${orderScope.where}${orderDateRange.sql}
       GROUP BY soi.material_id, m.name, soi.product_code
       HAVING sales > 0
       ORDER BY sales DESC
@@ -252,6 +259,7 @@ exports.getSalesTrend = async (req, res) => {
       FROM sales_orders so
       ${orderScope.join}
       WHERE so.deleted_at IS NULL
+        AND (so.order_no IS NULL OR so.order_no NOT LIKE 'NG-%')
         AND (so.status IS NULL OR so.status != 'cancelled')
         AND so.created_at >= DATE_SUB(NOW(), INTERVAL 12 MONTH)
         ${orderScope.where}

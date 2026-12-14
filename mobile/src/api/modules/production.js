@@ -116,6 +116,10 @@ export const productionApi = {
     return api.put(`/production/tasks/${id}/status`, { status })
   },
 
+  batchSchedule(data) {
+    return api.post('/production/scheduling/batch', data)
+  },
+
   startProductionTask(id) {
     return this.updateProductionTaskStatus(id, 'in_progress')
   },

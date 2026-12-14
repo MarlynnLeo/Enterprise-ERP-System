@@ -10,6 +10,10 @@ const { getConnection } = require('../../config/db');
 const { SALES_STATUS_KEYS } = require('../../constants/systemConstants');
 const Precision = require('../../utils/precision');
 const InventoryReservationService = require('../InventoryReservationService');
+const {
+  executeWithOperationalAndLedgerFallback,
+  operationalMaterialStockSubquery,
+} = require('../../utils/operationalStockSql');
 
 class SalesOrderStatusService {
   /**
@@ -357,15 +361,21 @@ class SalesOrderStatusService {
   }
 
   /**
-   * 检查所有 in_procurement 和 in_production 状态的销售订单，
-   * 如果其物料库存均已满足，则将其状态自动推进为 ready_to_ship。
-   * 这个方法应在采购入库、生产入库等导致库存增加的操作后调用。
+   * 检查所有 in_procurement、in_production 和 shortage 状态的销售订单（排除老系统 NG-* 导入单），
+   * 如果其物料实时业务库存（含待财务过账入库）均已满足，则自动预留并将其状态推进为 ready_to_ship。
+   * 该方法在仓库实物入库完成及财务正式过账后幂等调用。
    *
    * @param {Object} connection - 数据库连接（可选）
    * @param {Object} options - throwOnError 让持久化事件处理器保留失败并重试
    * @returns {Promise<void>}
    */
   static async checkAndReleasePendingOrders(connection = null, { throwOnError = false } = {}) {
+    if (!connection && typeof getConnection !== 'function') {
+      if (throwOnError) {
+        throw new Error('数据库连接池未初始化 getConnection');
+      }
+      return;
+    }
     const client = connection || (await getConnection());
     const shouldRelease = !connection;
 
@@ -375,7 +385,7 @@ class SalesOrderStatusService {
       }
 
       const [pendingOrders] = await client.query(
-        'SELECT id, order_no, status, created_by FROM sales_orders WHERE deleted_at IS NULL AND status IN ("in_procurement", "in_production") ORDER BY id FOR UPDATE'
+        'SELECT id, order_no, status, created_by FROM sales_orders WHERE deleted_at IS NULL AND status IN ("in_procurement", "in_production", "shortage") AND (order_no IS NULL OR order_no NOT LIKE "NG-%") ORDER BY id FOR UPDATE'
       );
 
       if (pendingOrders && pendingOrders.length > 0) {
@@ -400,14 +410,30 @@ class SalesOrderStatusService {
 
         if (materialIds.length > 0) {
           const materialPlaceholders = materialIds.map(() => '?').join(',');
-          const [stockRows] = await client.query(
-            `
-            SELECT material_id, COALESCE(SUM(quantity), 0) as current_stock
-            FROM inventory_ledger
-            WHERE material_id IN (${materialPlaceholders})
-            GROUP BY material_id
-            `,
-            materialIds
+          const [stockRows] = await executeWithOperationalAndLedgerFallback(
+            client,
+            (includePending) => ({
+              sql: `
+                SELECT material_id, quantity as current_stock
+                FROM ${operationalMaterialStockSubquery({
+                  includePending,
+                  respectMaterialLocation: false,
+                  balanceWhereSql: `AND material_id IN (${materialPlaceholders})`,
+                  pendingWhereSql: `AND l.material_id IN (${materialPlaceholders})`,
+                })} op_stock
+              `,
+              params: includePending ? [...materialIds, ...materialIds] : materialIds,
+            }),
+            () => ({
+              sql: `
+                SELECT material_id, COALESCE(SUM(quantity), 0) as current_stock
+                FROM inventory_ledger
+                WHERE material_id IN (${materialPlaceholders})
+                GROUP BY material_id
+              `,
+              params: materialIds,
+            }),
+            'query'
           );
           stockRows.forEach((row) => {
             stockByMaterial.set(Number(row.material_id), parseFloat(row.current_stock || 0));

@@ -428,29 +428,55 @@ async function calculateAndInsertMaterialsForPlan(connection, planId, productId,
 
     const bomId = bomMasters[0].id;
 
-    // 获取BOM明细（只获取一级有效物料）
-    const [bomDetails] = await connection.query(
-      `
-  SELECT
-    bd.material_id,
-    bd.quantity,
-    bd.base_quantity,
-    m.code,
-    m.name,
-    COALESCE(s.quantity, 0) as stock_quantity
-      FROM bom_details bd
-      INNER JOIN materials m ON bd.material_id = m.id AND m.status = 1 AND m.deleted_at IS NULL
-      LEFT JOIN(
-      SELECT il.material_id, SUM(il.quantity) as quantity
-        FROM inventory_ledger il
-        JOIN materials mat ON il.material_id = mat.id AND mat.status = 1 AND mat.deleted_at IS NULL
-        WHERE mat.location_id IS NULL OR il.location_id = mat.location_id
-        GROUP BY il.material_id
-    ) s ON m.id = s.material_id
-      WHERE bd.bom_id = ? AND(bd.level = 1 OR bd.level IS NULL)
-      ORDER BY bd.id ASC
-    `,
-      [bomId]
+    // 获取BOM明细（只获取一级有效物料，统一使用全仓实时业务库存口径）
+    const {
+      executeWithOperationalAndLedgerFallback,
+      operationalMaterialStockSubquery,
+    } = require('../../../utils/operationalStockSql');
+    const [bomDetails] = await executeWithOperationalAndLedgerFallback(
+      connection,
+      (includePending) => ({
+        sql: `
+          SELECT
+            bd.material_id,
+            bd.quantity,
+            bd.base_quantity,
+            m.code,
+            m.name,
+            COALESCE(s.quantity, 0) as stock_quantity
+          FROM bom_details bd
+          INNER JOIN materials m ON bd.material_id = m.id AND m.status = 1 AND m.deleted_at IS NULL
+          LEFT JOIN ${operationalMaterialStockSubquery({
+            includePending,
+            respectMaterialLocation: false,
+          })} s ON m.id = s.material_id
+          WHERE bd.bom_id = ? AND (bd.level = 1 OR bd.level IS NULL)
+          ORDER BY bd.id ASC
+        `,
+        params: [bomId],
+      }),
+      () => ({
+        sql: `
+          SELECT
+            bd.material_id,
+            bd.quantity,
+            bd.base_quantity,
+            m.code,
+            m.name,
+            COALESCE(s.quantity, 0) as stock_quantity
+          FROM bom_details bd
+          INNER JOIN materials m ON bd.material_id = m.id AND m.status = 1 AND m.deleted_at IS NULL
+          LEFT JOIN (
+            SELECT il.material_id, SUM(il.quantity) as quantity
+            FROM inventory_ledger il
+            GROUP BY il.material_id
+          ) s ON m.id = s.material_id
+          WHERE bd.bom_id = ? AND (bd.level = 1 OR bd.level IS NULL)
+          ORDER BY bd.id ASC
+        `,
+        params: [bomId],
+      }),
+      'query'
     );
 
     if (bomDetails.length === 0) {

@@ -287,15 +287,33 @@ class ProductSalesTraceabilityService {
   ) {
     try {
       const InventoryService = require('../InventoryService');
+      const {
+        executeWithOperationalAndLedgerFallback,
+        operationalLocationStockSubquery,
+      } = require('../../utils/operationalStockSql');
 
-      // 先找出有库存的库位并加锁（与 InventoryService.updateStock 同一把锁）
-      const [locationRows] = await connection.execute(
-        `SELECT location_id
-         FROM inventory_ledger
-         WHERE material_id = ? AND location_id IS NOT NULL
-         GROUP BY location_id
-         HAVING COALESCE(SUM(quantity), 0) > 0`,
-        [productId]
+      // 先找出有可用业务库存（含待财务过账入库）的库位并加锁（与 InventoryService.updateStock 同一把锁）
+      const [locationRows] = await executeWithOperationalAndLedgerFallback(
+        connection,
+        (includePending) => ({
+          sql: `SELECT location_id
+                FROM ${operationalLocationStockSubquery({
+                  includePending,
+                  havingClause: 'HAVING COALESCE(SUM(quantity), 0) > 0',
+                  balanceWhereSql: 'AND material_id = ? AND location_id IS NOT NULL',
+                  pendingWhereSql: 'AND l.material_id = ? AND l.location_id IS NOT NULL',
+                })} op_loc`,
+          params: includePending ? [productId, productId] : [productId],
+        }),
+        () => ({
+          sql: `SELECT location_id
+                FROM inventory_ledger
+                WHERE material_id = ? AND location_id IS NOT NULL
+                GROUP BY location_id
+                HAVING COALESCE(SUM(quantity), 0) > 0`,
+          params: [productId],
+        }),
+        'execute'
       );
 
       for (const row of locationRows) {

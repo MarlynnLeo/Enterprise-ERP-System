@@ -1001,6 +1001,10 @@ const approveManualTransaction = async (req, res) => {
     }
 
     await connection.commit();
+    if (action === 'approve' && allRecords.some((item) => item.transaction_type === 'in')) {
+      const SalesOrderStatusService = require('../../../services/business/SalesOrderStatusService');
+      await SalesOrderStatusService.checkAndReleasePendingOrders();
+    }
 
     const message =
       action === 'approve'

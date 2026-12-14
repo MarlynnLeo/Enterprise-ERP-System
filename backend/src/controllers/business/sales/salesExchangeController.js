@@ -1060,21 +1060,74 @@ async function getMaterialsBySourceWithInventoryCheck(items, connection = null) 
       if (result.rows && result.rows.length > 0) {
         const material = result.rows[0];
 
-        // 检查当前库存
-        const stockQuery = `
-          SELECT COALESCE(SUM(quantity), 0) as current_stock
-          FROM inventory_ledger
-          WHERE material_id = ? AND location_id = ?
-        `;
-
-        const stockResult = connection
-          ? {
-              rows: (
-                await connection.query(stockQuery, [item.material_id, material.location_id])
-              )[0],
+        // 检查当前实时业务库存（含待财务过账变动；若物料未配默认仓库则按全仓汇总）
+        const {
+          isMissingPostingTableError,
+          isMissingBalanceTableError,
+          operationalLocationStockSubquery,
+          operationalMaterialStockSubquery,
+        } = require('../../../utils/operationalStockSql');
+        const buildExchangeStockSql = (mode) => {
+          if (mode === 'ledger') {
+            return material.location_id
+              ? {
+                  sql: 'SELECT COALESCE(SUM(quantity), 0) as current_stock FROM inventory_ledger WHERE material_id = ? AND location_id = ?',
+                  params: [item.material_id, material.location_id],
+                }
+              : {
+                  sql: 'SELECT COALESCE(SUM(quantity), 0) as current_stock FROM inventory_ledger WHERE material_id = ?',
+                  params: [item.material_id],
+                };
+          }
+          const includePending = mode === 'operational';
+          if (material.location_id) {
+            return {
+              sql: `SELECT COALESCE(SUM(quantity), 0) as current_stock
+                    FROM ${operationalLocationStockSubquery({
+                      includePending,
+                      balanceWhereSql: 'AND material_id = ? AND location_id = ?',
+                      pendingWhereSql: 'AND l.material_id = ? AND l.location_id = ?',
+                    })} op_ex_stock`,
+              params: includePending
+                ? [item.material_id, material.location_id, item.material_id, material.location_id]
+                : [item.material_id, material.location_id],
+            };
+          }
+          return {
+            sql: `SELECT COALESCE(SUM(quantity), 0) as current_stock
+                  FROM ${operationalMaterialStockSubquery({
+                    includePending,
+                    respectMaterialLocation: false,
+                    balanceWhereSql: 'AND material_id = ?',
+                    pendingWhereSql: 'AND l.material_id = ?',
+                  })} op_ex_mat_stock`,
+            params: includePending ? [item.material_id, item.material_id] : [item.material_id],
+          };
+        };
+        const runExchangeStockQuery = async (mode) => {
+          const { sql: sq, params: sp } = buildExchangeStockSql(mode);
+          return connection
+            ? { rows: (await connection.query(sq, sp))[0] }
+            : await db.query(sq, sp);
+        };
+        let stockResult;
+        try {
+          stockResult = await runExchangeStockQuery('operational');
+        } catch (stockErr) {
+          if (isMissingPostingTableError(stockErr)) {
+            try {
+              stockResult = await runExchangeStockQuery('formal');
+            } catch (innerErr) {
+              if (!isMissingBalanceTableError(innerErr)) throw innerErr;
+              stockResult = await runExchangeStockQuery('ledger');
             }
-          : await db.query(stockQuery, [item.material_id, material.location_id]);
-        const currentStock = parseFloat(stockResult.rows[0].current_stock || 0);
+          } else if (isMissingBalanceTableError(stockErr)) {
+            stockResult = await runExchangeStockQuery('ledger');
+          } else {
+            throw stockErr;
+          }
+        }
+        const currentStock = parseFloat(stockResult.rows?.[0]?.current_stock || 0);
 
         // 获取可用库存（考虑已预留的库存）
         const availableStock = await InventoryReservationService.getAvailableStock(

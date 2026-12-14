@@ -39,6 +39,8 @@ const MODULES = {
   },
 };
 const STATES = ['draft', 'submitted', 'pending', 'approved', 'confirmed', 'completed'];
+const nonLegacyNumberSql = (alias, numberCol) =>
+  `(${alias}.${numberCol} IS NULL OR ${alias}.${numberCol} NOT LIKE 'NG-%')`;
 
 class PurchaseDashboardService {
   constructor() {
@@ -57,7 +59,7 @@ class PurchaseDashboardService {
           AND t.created_at >= DATE_FORMAT(CURDATE(), '%Y-%m-01')
           AND t.created_at < DATE_ADD(DATE_FORMAT(CURDATE(), '%Y-%m-01'), INTERVAL 1 MONTH)), 0) AS completed_this_month
       FROM ${module.table} t ${scope.join}
-      WHERE t.deleted_at IS NULL ${scope.where}`,
+      WHERE t.deleted_at IS NULL AND ${nonLegacyNumberSql('t', module.number)} ${scope.where}`,
       scope.params
     );
     const stats = Object.fromEntries(states.map((state) => [state, Number(row[state])]));
@@ -78,7 +80,7 @@ class PurchaseDashboardService {
         SELECT DATE_FORMAT(t.created_at, '%Y-%m') AS month,
           1 AS requisition_count, 0 AS order_count, 0 AS order_amount
         FROM purchase_requisitions t ${requisitions.join}
-        WHERE t.deleted_at IS NULL ${requisitions.where}
+        WHERE t.deleted_at IS NULL AND ${nonLegacyNumberSql('t', MODULES.requisitions.number)} ${requisitions.where}
           AND t.created_at >= DATE_SUB(DATE_FORMAT(CURDATE(), '%Y-%m-01'), INTERVAL ? MONTH)
           AND t.created_at < DATE_ADD(DATE_FORMAT(CURDATE(), '%Y-%m-01'), INTERVAL 1 MONTH)
         UNION ALL
@@ -86,7 +88,7 @@ class PurchaseDashboardService {
           0 AS requisition_count, 1 AS order_count,
           CASE WHEN t.status <> 'cancelled' THEN COALESCE(t.total_amount, 0) ELSE 0 END AS order_amount
         FROM purchase_orders t ${orders.join}
-        WHERE t.deleted_at IS NULL ${orders.where}
+        WHERE t.deleted_at IS NULL AND ${nonLegacyNumberSql('t', MODULES.orders.number)} ${orders.where}
           AND t.created_at >= DATE_SUB(DATE_FORMAT(CURDATE(), '%Y-%m-01'), INTERVAL ? MONTH)
           AND t.created_at < DATE_ADD(DATE_FORMAT(CURDATE(), '%Y-%m-01'), INTERVAL 1 MONTH)
       ) combined
@@ -112,7 +114,7 @@ class PurchaseDashboardService {
       LEFT JOIN materials m ON poi.material_id = m.id
       LEFT JOIN categories c ON m.category_id = c.id
       ${scope.join}
-      WHERE t.deleted_at IS NULL AND t.status <> 'cancelled' ${scope.where}
+      WHERE t.deleted_at IS NULL AND t.status <> 'cancelled' AND ${nonLegacyNumberSql('t', MODULES.orders.number)} ${scope.where}
         AND t.created_at >= DATE_SUB(DATE_FORMAT(CURDATE(), '%Y-%m-01'), INTERVAL ? MONTH)
         AND t.created_at < DATE_ADD(DATE_FORMAT(CURDATE(), '%Y-%m-01'), INTERVAL 1 MONTH)
       GROUP BY c.id, c.name ORDER BY total_amount DESC LIMIT 6`,
@@ -141,7 +143,7 @@ class PurchaseDashboardService {
         ${key === 'requisitions' ? 'NULL' : 't.supplier_name'} AS supplier,
         ${key === 'orders' ? 't.total_amount' : 'NULL'} AS amount
       FROM ${module.table} t ${scope.join}
-      WHERE t.deleted_at IS NULL AND t.status IN (?, ?) ${scope.where}`;
+      WHERE t.deleted_at IS NULL AND ${nonLegacyNumberSql('t', module.number)} AND t.status IN (?, ?) ${scope.where}`;
     });
     const [rows] = await this.pool.query(
       `${queries.join(' UNION ALL ')} ORDER BY date DESC, number DESC LIMIT 20`,

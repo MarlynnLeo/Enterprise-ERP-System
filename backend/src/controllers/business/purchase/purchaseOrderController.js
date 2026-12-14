@@ -238,15 +238,23 @@ const getOrders = async (req, res) => {
       ? `${EFFECTIVE_DELIVERY_DATE_SQL} ASC, o.id DESC`
       : 'o.created_at DESC, o.id DESC';
 
+    const includeLegacyNg = [keyword, orderNo].some((v) =>
+      /^NG-/i.test(String(v || '').trim())
+    );
+    const nonLegacyPoCond = includeLegacyNg
+      ? '1 = 1'
+      : "(o.order_no IS NULL OR o.order_no NOT LIKE 'NG-%')";
+
     const [[statisticsRows], [rows]] = await Promise.all([
       pool.query(
         deadlineQuery.extended
-          ? purchaseOrderDeadlineStatisticsSql(query, deadlineQuery)
-          : `SELECT COUNT(*) AS total,
-          COALESCE(SUM(CASE WHEN o.status <> 'cancelled' THEN o.total_amount ELSE 0 END), 0) AS totalAmount,
-          COALESCE(SUM(o.status = 'pending'), 0) AS pendingCount,
-          COALESCE(SUM(o.status = 'approved'), 0) AS approvedCount,
-          COALESCE(SUM(o.status = 'completed'), 0) AS completedCount
+          ? purchaseOrderDeadlineStatisticsSql(query, { ...deadlineQuery, includeLegacyNg })
+          : `SELECT COUNT(*) AS matchedTableTotal,
+          COALESCE(SUM(CASE WHEN ${nonLegacyPoCond} THEN 1 ELSE 0 END), 0) AS total,
+          COALESCE(SUM(CASE WHEN (${nonLegacyPoCond}) AND o.status <> 'cancelled' THEN o.total_amount ELSE 0 END), 0) AS totalAmount,
+          COALESCE(SUM(CASE WHEN (${nonLegacyPoCond}) AND o.status = 'pending' THEN 1 ELSE 0 END), 0) AS pendingCount,
+          COALESCE(SUM(CASE WHEN (${nonLegacyPoCond}) AND o.status = 'approved' THEN 1 ELSE 0 END), 0) AS approvedCount,
+          COALESCE(SUM(CASE WHEN (${nonLegacyPoCond}) AND o.status = 'completed' THEN 1 ELSE 0 END), 0) AS completedCount
          ${query}`,
         queryParams
       ),
@@ -256,9 +264,14 @@ const getOrders = async (req, res) => {
         queryParams
       ),
     ]);
-    const statistics = Object.fromEntries(
+    const rawStats = Object.fromEntries(
       Object.entries(statisticsRows[0]).map(([key, value]) => [key, Number(value)])
     );
+    const matchedTableTotal = deadlineQuery.overdue
+      ? rawStats.total
+      : (rawStats.matchedTableTotal ?? rawStats.total);
+    delete rawStats.matchedTableTotal;
+    const statistics = rawStats;
     const overdueSummary = deadlineQuery.extended
       ? purchaseOrderOverdueSummary(statistics, deadlineQuery)
       : null;
@@ -310,7 +323,7 @@ const getOrders = async (req, res) => {
       return api;
     });
 
-    const totalCount = statistics.total;
+    const totalCount = matchedTableTotal;
     await desensitizeDataForUser(orders, req.user, 'view', req.userPermissions);
     await desensitizeDataForUser(statistics, req.user, 'view', req.userPermissions);
 

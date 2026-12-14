@@ -24,8 +24,23 @@ const INBOUND_FINANCE_STATUS_SUBQUERY = `SELECT posting.finance_status FROM inve
     AND (posting.source_id = i.id OR (posting.source_id IS NULL AND posting.source_no = i.inbound_no COLLATE utf8mb4_unicode_ci))
   ORDER BY posting.posting_sequence DESC, posting.id DESC LIMIT 1`;
 
-// 统一库存查询子查询（基于 inventory_ledger 单表架构聚合计算当前库存）
-const STOCK_SUBQUERY = `(SELECT material_id, location_id, COALESCE(SUM(quantity), 0) as quantity, MAX(created_at) as updated_at FROM inventory_ledger GROUP BY material_id, location_id)`;
+// 统一实时业务库存查询子查询（正式库存余额 + 待财务过账净变动，单测缺表自动回退）
+const {
+  isMissingPostingTableError,
+  isMissingBalanceTableError,
+  operationalLocationStockSubquery,
+} = require('../../../utils/operationalStockSql');
+const LEDGER_FALLBACK_STOCK_SUBQUERY = `(SELECT material_id, location_id, COALESCE(SUM(quantity), 0) as quantity, MAX(created_at) as updated_at FROM inventory_ledger GROUP BY material_id, location_id)`;
+const FORMAL_BALANCE_STOCK_SUBQUERY = operationalLocationStockSubquery({
+  includePending: false,
+  withUpdatedAt: true,
+  updatedAtAlias: 'updated_at',
+});
+const STOCK_SUBQUERY = operationalLocationStockSubquery({
+  includePending: true,
+  withUpdatedAt: true,
+  updatedAtAlias: 'updated_at',
+});
 
 // 引入重构后的入库处理服务
 const InboundTransactionService = require('../../../services/business/InboundTransactionService');
@@ -344,9 +359,8 @@ const getInboundDetail = async (req, res) => {
       return ResponseHandler.error(res, '入库单不存在', 'NOT_FOUND', 404);
     }
 
-    // 获取入库单明细
-    const [itemsResult] = await connection.execute(
-      `SELECT
+    // 获取入库单明细（优先实时业务库存口径，沙箱缺表时自动回退）
+    const buildInboundItemsSql = (stockSubquery) => `SELECT
         ii.*,
         m.code as material_code,
         m.name as material_name,
@@ -356,10 +370,38 @@ const getInboundDetail = async (req, res) => {
        FROM inventory_inbound_items ii
        LEFT JOIN materials m ON ii.material_id = m.id
        LEFT JOIN units u ON ii.unit_id = u.id
-       LEFT JOIN ${STOCK_SUBQUERY} s ON m.id = s.material_id AND s.location_id = ?
-       WHERE ii.inbound_id = ?`,
-      [inboundResult[0].location_id, id]
-    );
+       LEFT JOIN ${stockSubquery} s ON m.id = s.material_id AND s.location_id = ?
+       WHERE ii.inbound_id = ?`;
+    const inboundItemsParams = [inboundResult[0].location_id, id];
+    let itemsResult;
+    try {
+      [itemsResult] = await connection.execute(
+        buildInboundItemsSql(STOCK_SUBQUERY),
+        inboundItemsParams
+      );
+    } catch (stockErr) {
+      if (isMissingPostingTableError(stockErr)) {
+        try {
+          [itemsResult] = await connection.execute(
+            buildInboundItemsSql(FORMAL_BALANCE_STOCK_SUBQUERY),
+            inboundItemsParams
+          );
+        } catch (innerErr) {
+          if (!isMissingBalanceTableError(innerErr)) throw innerErr;
+          [itemsResult] = await connection.execute(
+            buildInboundItemsSql(LEDGER_FALLBACK_STOCK_SUBQUERY),
+            inboundItemsParams
+          );
+        }
+      } else if (isMissingBalanceTableError(stockErr)) {
+        [itemsResult] = await connection.execute(
+          buildInboundItemsSql(LEDGER_FALLBACK_STOCK_SUBQUERY),
+          inboundItemsParams
+        );
+      } else {
+        throw stockErr;
+      }
+    }
 
     const inboundDetail = inventoryInboundMap.toApi({
       ...inboundResult[0],
@@ -1231,6 +1273,10 @@ const updateInboundStatus = async (req, res) => {
       }
 
       await connection.commit();
+      if (newStatus === STATUS.INBOUND.COMPLETED) {
+        const SalesOrderStatusService = require('../../../services/business/SalesOrderStatusService');
+        await SalesOrderStatusService.checkAndReleasePendingOrders();
+      }
       return ResponseHandler.success(res, null, '入库单状态更新成功');
     } catch (error) {
       try {

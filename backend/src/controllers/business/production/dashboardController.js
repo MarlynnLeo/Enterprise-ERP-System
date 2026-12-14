@@ -19,7 +19,7 @@ const { currentDateString, toLocalDateString } = require('../../../utils/dateUti
  */
 exports.getDashboardStatistics = async (req, res) => {
   try {
-    const cacheKey = `dashboard:prod_stats:${req.user?.id || 'anon'}:${appCache.getRequestDataYear(req)}:${req.query?.startDate || ''}:${req.query?.endDate || ''}`;
+    const cacheKey = `dashboard:prod_stats:v2:${req.user?.id || 'anon'}:${appCache.getRequestDataYear(req)}:${req.query?.startDate || ''}:${req.query?.endDate || ''}`;
     const cached = await appCache.get(cacheKey);
     if (cached) {
       return ResponseHandler.success(res, cached);
@@ -65,7 +65,7 @@ exports.getDashboardStatistics = async (req, res) => {
         SUM(CASE WHEN pp.status = '${PRODUCTION_STATUS_KEYS.DRAFT}' THEN 1 ELSE 0 END) as draft
       FROM production_plans pp
       ${planScope.join || ''}
-      WHERE pp.deleted_at IS NULL${planScope.where || ''}${planDateRange.sql}
+      WHERE pp.deleted_at IS NULL AND (pp.code IS NULL OR pp.code NOT LIKE 'NG-%')${planScope.where || ''}${planDateRange.sql}
     `,
       [...(planScope.params || []), ...planDateRange.params]
     );
@@ -310,7 +310,7 @@ exports.getDashboardTrends = async (req, res) => {
           SELECT DATE(pp.created_at) AS day, COALESCE(SUM(pp.quantity), 0) AS planned
           FROM production_plans pp
           ${planScope.join || ''}
-          WHERE pp.deleted_at IS NULL AND pp.created_at >= ? AND pp.created_at < ?${planScope.where || ''}
+          WHERE pp.deleted_at IS NULL AND (pp.code IS NULL OR pp.code NOT LIKE 'NG-%') AND pp.created_at >= ? AND pp.created_at < ?${planScope.where || ''}
           GROUP BY DATE(pp.created_at)
           ORDER BY day ASC
         `,
@@ -372,7 +372,7 @@ exports.getDashboardTrends = async (req, res) => {
           SELECT DATE_FORMAT(pp.created_at, '%Y-%m') AS month, COALESCE(SUM(pp.quantity), 0) AS planned
           FROM production_plans pp
           ${planScope.join || ''}
-          WHERE pp.deleted_at IS NULL AND pp.created_at >= DATE_SUB(CURDATE(), INTERVAL 11 MONTH)${planScope.where || ''}
+          WHERE pp.deleted_at IS NULL AND (pp.code IS NULL OR pp.code NOT LIKE 'NG-%') AND pp.created_at >= DATE_SUB(CURDATE(), INTERVAL 11 MONTH)${planScope.where || ''}
           GROUP BY DATE_FORMAT(pp.created_at, '%Y-%m')
           ORDER BY month ASC
         `,

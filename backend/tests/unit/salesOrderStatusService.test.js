@@ -203,4 +203,41 @@ describe('sales fulfillment state protection', () => {
       connection
     );
   });
+
+  test('shortage orders are included in auto-release using operational stock (including pending postings) and excluding NG-* legacy orders', async () => {
+    const connection = {
+      query: jest
+        .fn()
+        .mockResolvedValueOnce([
+          [{ id: 21, order_no: 'SO261214001', status: 'shortage', created_by: 3 }],
+        ])
+        .mockResolvedValueOnce([[{ order_id: 21, material_id: 99, quantity: 10 }]])
+        .mockResolvedValueOnce([[{ material_id: 99, current_stock: 10 }]])
+        .mockResolvedValueOnce([[]])
+        .mockResolvedValueOnce([{ affectedRows: 1 }]),
+      beginTransaction: jest.fn(),
+      commit: jest.fn(),
+      rollback: jest.fn(),
+      release: jest.fn(),
+    };
+    getConnection.mockResolvedValue(connection);
+    Reservation.reserveInventoryForOrder.mockReset().mockResolvedValue({ fullSuccess: true });
+
+    await SalesOrderStatusService.checkAndReleasePendingOrders(null, { throwOnError: true });
+
+    const lockOrdersSql = connection.query.mock.calls[0][0];
+    expect(lockOrdersSql).toContain('"shortage"');
+    expect(lockOrdersSql).toContain('NOT LIKE "NG-%"');
+    const stockQuerySql = connection.query.mock.calls[2][0];
+    expect(stockQuerySql).toContain('inventory_stock_balances');
+    expect(stockQuerySql).toContain('inventory_posting_lines');
+    expect(Reservation.reserveInventoryForOrder).toHaveBeenCalledWith(
+      21,
+      'SO261214001',
+      [{ material_id: 99, quantity: 10 }],
+      3,
+      connection
+    );
+    expect(connection.query.mock.calls[4][0]).toContain('SET status = "ready_to_ship"');
+  });
 });
