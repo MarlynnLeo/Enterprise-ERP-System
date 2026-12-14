@@ -13,6 +13,7 @@ const { INTERNAL_POSTING_TOKEN } = require('./inventoryPostingContext');
 const { toLocalDateString } = require('../utils/dateUtils');
 const { CodeGenerators } = require('../utils/codeGenerator');
 const {
+  isMissingPostingTableError,
   executeWithOperationalFallback,
   operationalMaterialStockSubquery,
 } = require('../utils/operationalStockSql');
@@ -342,7 +343,86 @@ class InventoryService {
          AND batch_number = ?`,
       [materialId, locationId, batchNumber]
     );
-    return this._positiveNumber(rows[0]?.unit_cost);
+    const formalCost = this._positiveNumber(rows[0]?.unit_cost);
+    if (formalCost > 0) return formalCost;
+
+    // 仓库已入库但财务尚未过账时，正式台账无记录，回退读取同批次待过账入库行的冻结加权成本
+    try {
+      const pendingWeightedExpr = `SUM(CASE WHEN l.signed_quantity > 0 THEN l.signed_quantity * COALESCE(NULLIF(l.unit_cost, 0), NULLIF(l.total_value / NULLIF(l.signed_quantity, 0), 0), 0) ELSE 0 END)
+        / NULLIF(SUM(CASE WHEN l.signed_quantity > 0 THEN l.signed_quantity ELSE 0 END), 0)`;
+      if (locationId) {
+        const [pendingLocRows] = await connection.execute(
+          `SELECT ${pendingWeightedExpr} AS unit_cost
+             FROM inventory_posting_lines l
+             JOIN inventory_posting_documents d ON d.id = l.posting_document_id
+            WHERE l.material_id = ?
+              AND l.location_id = ?
+              AND l.batch_number = ?
+              AND d.finance_status = 'pending'
+              AND d.posting_kind = 'movement'
+              AND l.posted_quantity IS NULL
+              AND l.signed_quantity > 0`,
+          [materialId, locationId, batchNumber]
+        );
+        const pendingLocCost = this._positiveNumber(pendingLocRows[0]?.unit_cost);
+        if (pendingLocCost > 0) return pendingLocCost;
+      }
+      const [pendingAnyLocRows] = await connection.execute(
+        `SELECT ${pendingWeightedExpr} AS unit_cost
+           FROM inventory_posting_lines l
+           JOIN inventory_posting_documents d ON d.id = l.posting_document_id
+          WHERE l.material_id = ?
+            AND l.batch_number = ?
+            AND d.finance_status = 'pending'
+            AND d.posting_kind = 'movement'
+            AND l.posted_quantity IS NULL
+            AND l.signed_quantity > 0`,
+        [materialId, batchNumber]
+      );
+      return this._positiveNumber(pendingAnyLocRows[0]?.unit_cost);
+    } catch (error) {
+      if (isMissingPostingTableError(error)) return 0;
+      throw error;
+    }
+  }
+
+  static async _getPendingMaterialUnitCost({ materialId, locationId }, connection) {
+    if (!materialId) return 0;
+    try {
+      const pendingWeightedExpr = `SUM(CASE WHEN l.signed_quantity > 0 THEN l.signed_quantity * COALESCE(NULLIF(l.unit_cost, 0), NULLIF(l.total_value / NULLIF(l.signed_quantity, 0), 0), 0) ELSE 0 END)
+        / NULLIF(SUM(CASE WHEN l.signed_quantity > 0 THEN l.signed_quantity ELSE 0 END), 0)`;
+      if (locationId) {
+        const [locRows] = await connection.execute(
+          `SELECT ${pendingWeightedExpr} AS unit_cost
+             FROM inventory_posting_lines l
+             JOIN inventory_posting_documents d ON d.id = l.posting_document_id
+            WHERE l.material_id = ?
+              AND l.location_id = ?
+              AND d.finance_status = 'pending'
+              AND d.posting_kind = 'movement'
+              AND l.posted_quantity IS NULL
+              AND l.signed_quantity > 0`,
+          [materialId, locationId]
+        );
+        const locCost = this._positiveNumber(locRows[0]?.unit_cost);
+        if (locCost > 0) return locCost;
+      }
+      const [matRows] = await connection.execute(
+        `SELECT ${pendingWeightedExpr} AS unit_cost
+           FROM inventory_posting_lines l
+           JOIN inventory_posting_documents d ON d.id = l.posting_document_id
+          WHERE l.material_id = ?
+            AND d.finance_status = 'pending'
+            AND d.posting_kind = 'movement'
+            AND l.posted_quantity IS NULL
+            AND l.signed_quantity > 0`,
+        [materialId]
+      );
+      return this._positiveNumber(matRows[0]?.unit_cost);
+    } catch (error) {
+      if (isMissingPostingTableError(error)) return 0;
+      throw error;
+    }
   }
 
   static async _getReferenceUnitCost({ materialId, referenceNo, referenceType }, connection) {
@@ -386,7 +466,8 @@ class InventoryService {
       unitCost,
       await this._getBatchUnitCost({ materialId, locationId, batchNumber }, connection),
       await this._getReferenceUnitCost({ materialId, referenceNo, referenceType }, connection),
-      await this._getMaterialCost(materialId, connection)
+      await this._getMaterialCost(materialId, connection),
+      await this._getPendingMaterialUnitCost({ materialId, locationId }, connection)
     );
   }
 
@@ -1124,7 +1205,12 @@ class InventoryService {
 
         if (!(Number(actualUnitCost) > 0)) {
           const materialLabel = await resolveMaterialLabel();
-          throw new Error(`物料“${materialLabel}”库存变动缺少有效成本，请先维护物料成本资料`);
+          const missingCostError = new Error(
+            `物料“${materialLabel}”库存变动缺少有效成本，请先维护物料成本资料`
+          );
+          missingCostError.statusCode = 400;
+          missingCostError.code = 'MISSING_UNIT_COST';
+          throw missingCostError;
         }
 
         // 计算流水账总金额

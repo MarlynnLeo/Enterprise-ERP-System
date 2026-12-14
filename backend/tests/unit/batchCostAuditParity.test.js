@@ -53,3 +53,25 @@ test('reversal preserves original cost and is not repriced at a later batch aver
   expect(audit()).toEqual([]);
   expect((await checks()).passed).toBe(true);
 });
+
+test('_getBatchUnitCost falls back to pending inbound posting lines when formal ledger has not been approved yet', async () => {
+  database.exec(`
+    CREATE TABLE inventory_posting_documents (
+      id INTEGER PRIMARY KEY, finance_status TEXT, posting_kind TEXT
+    );
+    CREATE TABLE inventory_posting_lines (
+      id INTEGER PRIMARY KEY, posting_document_id INTEGER, material_id INTEGER, location_id INTEGER,
+      batch_number TEXT, signed_quantity REAL, unit_cost REAL, total_value REAL, posted_quantity REAL
+    );
+    INSERT INTO inventory_posting_documents VALUES (101, 'pending', 'movement');
+    INSERT INTO inventory_posting_lines VALUES (201, 101, 8067, 3, 'B-PT261210001', 100, 24.7943, 2479.43, NULL);
+  `);
+  const pendingConn = {
+    execute: jest.fn(async (sql, params = []) => [database.prepare(sql).all(...params)]),
+  };
+  const cost = await Inventory._getBatchUnitCost(
+    { materialId: 8067, locationId: 3, batchNumber: 'B-PT261210001' },
+    pendingConn
+  );
+  expect(cost).toBeCloseTo(24.7943, 6);
+});
