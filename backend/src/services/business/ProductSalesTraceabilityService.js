@@ -6,6 +6,10 @@
 const { logger } = require('../../utils/logger');
 const db = require('../../config/db');
 const { resolveActorLabel } = require('../../utils/userUtils');
+const {
+  executeWithOperationalFallback,
+  operationalLedgerUnionSubquery,
+} = require('../../utils/operationalStockSql');
 
 const validationError = (message) =>
   Object.assign(new Error(message), {
@@ -385,9 +389,9 @@ class ProductSalesTraceabilityService {
     const connection = await db.pool.getConnection();
 
     try {
-      // ✅ 从 v_batch_stock 视图获取成品批次信息
-      const [productBatch] = await connection.execute(
-        `
+      // 统一聚合正式台账与待财务过账流水，支持未过账即出库成品批次全链路追溯
+      const [productBatch] = await executeWithOperationalFallback(connection, (includePending) => ({
+        sql: `
         SELECT
           il.material_id,
           il.batch_number,
@@ -398,14 +402,14 @@ class ProductSalesTraceabilityService {
           m.name as material_name,
           m.specs as product_specs,
           u.name as unit
-        FROM inventory_ledger il
+        FROM ${operationalLedgerUnionSubquery({ includePending })} il
         LEFT JOIN materials m ON il.material_id = m.id
         LEFT JOIN units u ON m.unit_id = u.id
         WHERE m.code = ? AND il.batch_number = ?
         GROUP BY il.material_id, il.batch_number, m.code, m.name, m.specs, u.name
           `,
-        [productCode, batchNumber]
-      );
+        params: [productCode, batchNumber],
+      }));
 
       if (!productBatch || productBatch.length === 0) {
         throw new Error(`未找到成品批次: ${productCode} - ${batchNumber}`);
@@ -413,41 +417,54 @@ class ProductSalesTraceabilityService {
 
       const batch = productBatch[0];
 
-      // ✅ 获取原材料（基于 batch_relationships，使用 batch_number）
-      const [rawMaterials] = await connection.execute(
-        `
-        SELECT
-          m.code as raw_material_code,
-          m.name as raw_material_name,
-          m.specs as specification,
-          u.name as unit,
-          br.parent_batch_number as raw_material_batch,
-          (SELECT COALESCE(NULLIF(il_s.supplier_name, ''), s.name)
-           FROM inventory_ledger il_s
-           LEFT JOIN suppliers s ON il_s.supplier_id = s.id
-           WHERE il_s.material_id = m.id
-             AND il_s.batch_number = br.parent_batch_number
-             AND il_s.quantity > 0
-           ORDER BY il_s.created_at ASC
-           LIMIT 1) as supplier_name,
-          (SELECT il_dt.created_at
-           FROM inventory_ledger il_dt
-           WHERE il_dt.material_id = m.id
-             AND il_dt.batch_number = br.parent_batch_number
-             AND il_dt.quantity > 0
-           ORDER BY il_dt.created_at ASC
-           LIMIT 1) as receipt_date,
-          br.consumed_quantity as consumed_quantity
-        FROM batch_relationships br
-        LEFT JOIN materials m ON m.code = br.parent_material_code
-        LEFT JOIN units u ON m.unit_id = u.id
-        WHERE br.child_batch_number = ?
-          AND br.child_material_code = ?
-          AND br.relationship_type = 'consume'
-        ORDER BY receipt_date ASC, m.code ASC
-          `,
-        [batchNumber, productCode]
-      );
+      // 获取原材料（基于 batch_relationships，兼容待财务过账采购入库批次）
+      const [rawMaterials] = await executeWithOperationalFallback(connection, (includePending) => {
+        const ledgerSrc = operationalLedgerUnionSubquery({ includePending });
+        return {
+          sql: `
+          SELECT
+            m.code as raw_material_code,
+            m.name as raw_material_name,
+            m.specs as specification,
+            u.name as unit,
+            br.parent_batch_number as raw_material_batch,
+            COALESCE(
+              (SELECT NULLIF(op_s.supplier_name, '')
+               FROM ${ledgerSrc} op_s
+               WHERE op_s.material_id = m.id
+                 AND op_s.batch_number = br.parent_batch_number
+                 AND op_s.quantity > 0
+                 AND NULLIF(op_s.supplier_name, '') IS NOT NULL
+               ORDER BY op_s.created_at ASC
+               LIMIT 1),
+              (SELECT s.name
+               FROM inventory_ledger il_s
+               JOIN suppliers s ON il_s.supplier_id = s.id
+               WHERE il_s.material_id = m.id
+                 AND il_s.batch_number = br.parent_batch_number
+                 AND il_s.quantity > 0
+               ORDER BY il_s.created_at ASC
+               LIMIT 1)
+            ) as supplier_name,
+            (SELECT il_dt.created_at
+             FROM ${ledgerSrc} il_dt
+             WHERE il_dt.material_id = m.id
+               AND il_dt.batch_number = br.parent_batch_number
+               AND il_dt.quantity > 0
+             ORDER BY il_dt.created_at ASC
+             LIMIT 1) as receipt_date,
+            br.consumed_quantity as consumed_quantity
+          FROM batch_relationships br
+          LEFT JOIN materials m ON m.code = br.parent_material_code
+          LEFT JOIN units u ON m.unit_id = u.id
+          WHERE br.child_batch_number = ?
+            AND br.child_material_code = ?
+            AND br.relationship_type = 'consume'
+          ORDER BY receipt_date ASC, m.code ASC
+            `,
+          params: [batchNumber, productCode],
+        };
+      });
 
       // 获取销售记录（使用batch_number）
       const [salesRecords] = await connection.execute(

@@ -250,28 +250,62 @@
             :aria-busy="batchLoading"
             @row-dblclick="(row, column, event) => handleTableRowView(row, column, event, () => showBatchTransactions(row.batchNumber))"
           >
-            <el-table-column prop="batchNumber" label="批次号" width="200" show-overflow-tooltip>
+            <el-table-column prop="batchNumber" label="批次号" min-width="175" show-overflow-tooltip>
               <template #default="{ row }">
-                <el-tag type="primary" class="cursor-pointer" @click="goToTraceability(row.batchNumber, currentDetail.materialCode)" title="点击跳转至追溯页面">{{ row.batchNumber }}</el-tag>
+                <el-tag
+                  v-if="row.batchNumber && row.batchNumber !== '[无批次]'"
+                  type="primary"
+                  class="cursor-pointer"
+                  @click.stop="goToTraceability(row.batchNumber, currentDetail.materialCode)"
+                  title="点击跳转至批次追溯页面"
+                >
+                  {{ row.batchNumber }}
+                </el-tag>
+                <span v-else class="text-muted">{{ row.batchNumber || '-' }}</span>
               </template>
             </el-table-column>
-            <el-table-column prop="currentQuantity" label="当前数量" width="88">
+            <el-table-column prop="inboundQuantity" label="累计入库" width="90">
               <template #default="{ row }">
-                <span class="text-primary font-weight-700">{{ formatQuantity(row.currentQuantity) }}</span>
+                {{ formatQuantity(row.inboundQuantity ?? row.originalQuantity ?? 0) }}
+              </template>
+            </el-table-column>
+            <el-table-column prop="outboundQuantity" label="累计出库" width="90">
+              <template #default="{ row }">
+                {{ formatQuantity(row.outboundQuantity ?? 0) }}
+              </template>
+            </el-table-column>
+            <el-table-column prop="currentQuantity" label="当前数量" width="118">
+              <template #default="{ row }">
+                <span class="font-weight-700" :class="Number(row.currentQuantity) > 0 ? 'text-primary' : 'text-muted'">
+                  {{ formatQuantity(row.currentQuantity) }}
+                </span>
+                <el-tag v-if="Number(row.currentQuantity) <= 0" type="info" size="small" class="ml-4">已出完</el-tag>
               </template>
             </el-table-column>
             <el-table-column prop="unitName" label="单位" width="56" />
-            <el-table-column prop="firstInDate" label="首次入库时间" width="180">
+            <el-table-column prop="firstInDate" label="首次入库时间" width="165">
               <template #default="{ row }">
                 {{ formatDateTime(row.firstInDate, 'YYYY-MM-DD HH:mm:ss') }}
               </template>
             </el-table-column>
-            <el-table-column prop="lastTransactionDate" label="最后交易时间" min-width="180">
+            <el-table-column prop="lastTransactionDate" label="最后交易时间" width="165">
               <template #default="{ row }">
                 {{ formatDateTime(row.lastTransactionDate, 'YYYY-MM-DD HH:mm:ss') }}
               </template>
             </el-table-column>
-
+            <el-table-column label="操作" width="84" fixed="right" class-name="operation-column" header-class-name="operation-column-header">
+              <template #default="{ row }">
+                <el-button
+                  v-if="row.batchNumber && row.batchNumber !== '[无批次]'"
+                  size="small"
+                  type="primary"
+                  @click.stop="goToTraceability(row.batchNumber, currentDetail.materialCode)"
+                >
+                  追溯
+                </el-button>
+                <span v-else class="text-muted">-</span>
+              </template>
+            </el-table-column>
           </el-table>
         </el-tab-pane>
 
@@ -410,8 +444,26 @@
         <!-- 销售历史标签页 -->
         <el-tab-pane label="销售历史" name="sales" v-if="authStore.hasPermission('sales:outbound:view')">
           <el-table :data="salesHistory" border :aria-busy="salesLoading">
-            <el-table-column prop="outboundNo" label="出库单号" width="130" />
-            <el-table-column prop="customerName" label="客户" width="240" />
+            <el-table-column prop="outboundNo" label="出库单号" width="135" />
+            <el-table-column prop="customerName" label="客户" min-width="200" show-overflow-tooltip />
+            <el-table-column prop="batchNumbers" label="出库批次" min-width="160">
+              <template #default="{ row }">
+                <template v-if="row.batchNumbers">
+                  <el-tag
+                    v-for="batchNo in String(row.batchNumbers).split(',').filter(Boolean)"
+                    :key="batchNo"
+                    type="primary"
+                    size="small"
+                    class="cursor-pointer mr-4"
+                    @click.stop="goToTraceability(batchNo, currentDetail.materialCode)"
+                    title="点击跳转至批次追溯页面"
+                  >
+                    {{ batchNo }}
+                  </el-tag>
+                </template>
+                <span v-else class="text-muted">-</span>
+              </template>
+            </el-table-column>
             <el-table-column prop="quantity" label="数量" width="77">
               <template #default="{ row }">
                 {{ formatQuantity(row.quantity) }}
@@ -956,10 +1008,10 @@ const handleViewDetail = async (row) => {
       throw new Error('库存行缺少物料信息，请刷新列表后重试')
     }
 
-    // 并行获取流水记录、批次库存、采购历史、销售历史
+    // 并行获取流水记录、批次库存（含已出完历史批次，方便追溯）、采购历史、销售历史
     const results = await Promise.allSettled([
       inventoryApi.getMaterialRecords(materialId, { locationId }),
-      inventoryApi.getBatchInventory({ materialId, locationId }),
+      inventoryApi.getBatchInventory({ materialId, locationId, includeZero: true }),
       authStore.hasPermission('purchase:receipts:view')
         ? inventoryApi.getPurchaseHistory(materialId, { page: 1, pageSize: purchasePagination.pageSize, sortField: 'receiptDate', sortOrder: 'DESC' })
         : Promise.resolve(null),
@@ -1123,7 +1175,7 @@ const showBatchTransactions = (batchNumber) => {
 
 // 跳转到批次追溯
 const goToTraceability = (batchNumber, materialCode) => {
-  if (!batchNumber || batchNumber === '-') return
+  if (!batchNumber || batchNumber === '-' || batchNumber === '[无批次]') return
   detailDialogVisible.value = false
   router.push({
     path: '/quality/traceability',

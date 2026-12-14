@@ -7,6 +7,10 @@ const { logger } = require('../../utils/logger');
 const db = require('../../config/db');
 const BatchManagementService = require('./BatchManagementService');
 const { currentDateString } = require('../../utils/dateUtils');
+const {
+  executeWithOperationalFallback,
+  operationalLedgerUnionSubquery,
+} = require('../../utils/operationalStockSql');
 
 const toRows = (result) =>
   Array.isArray(result?.rows) ? result.rows : result?.rows ? [result.rows] : [];
@@ -359,35 +363,50 @@ class InventoryTraceabilityService {
 
       visited.add(batchKey);
 
-      // 查找该批次作为父批次的关系
-      const query = `
-        SELECT
-          br.*,
-          m.code as child_material_code,
-          m.name as child_material_name,
-          b.batch_number as child_batch_number,
-          b.current_quantity as child_quantity,
-          b.receipt_date as child_receipt_date
-        FROM batch_relationships br
-        LEFT JOIN materials m ON m.code = br.child_material_code
-        LEFT JOIN (
-          SELECT
-            il.material_id,
-            il.batch_number,
-            SUM(il.quantity) as current_quantity,
-            COALESCE(MIN(CASE WHEN il.quantity > 0 THEN il.created_at END), MIN(il.created_at)) as receipt_date
-          FROM inventory_ledger il
-          GROUP BY il.material_id, il.batch_number
-        ) b
-          ON b.material_id = m.id
-         AND b.batch_number = br.child_batch_number
-        WHERE br.parent_material_code = ?
-          AND br.parent_batch_number = ?
-        ORDER BY br.created_at ASC
-      `;
-
+      // 查找该批次作为父批次的关系（含待财务过账子批次）
       const relationships = toRows(
-        await db.query(query, [batch.material_code, batch.batch_number])
+        await executeWithOperationalFallback(
+          db,
+          (includePending) => ({
+            sql: `
+              SELECT
+                br.id,
+                br.parent_batch_id,
+                br.child_batch_id,
+                br.parent_batch_number,
+                br.relationship_type,
+                br.consumed_quantity,
+                br.produced_quantity,
+                br.conversion_ratio,
+                br.process_type,
+                br.reference_no,
+                br.created_at,
+                m.code as child_material_code,
+                m.name as child_material_name,
+                COALESCE(b.batch_number, br.child_batch_number) as child_batch_number,
+                b.current_quantity as child_quantity,
+                b.receipt_date as child_receipt_date
+              FROM batch_relationships br
+              LEFT JOIN materials m ON m.code = br.child_material_code
+              LEFT JOIN (
+                SELECT
+                  il.material_id,
+                  il.batch_number,
+                  SUM(il.quantity) as current_quantity,
+                  COALESCE(MIN(CASE WHEN il.quantity > 0 THEN il.created_at END), MIN(il.created_at)) as receipt_date
+                FROM ${operationalLedgerUnionSubquery({ includePending })} il
+                GROUP BY il.material_id, il.batch_number
+              ) b
+                ON b.material_id = m.id
+               AND b.batch_number = br.child_batch_number
+              WHERE br.parent_material_code = ?
+                AND br.parent_batch_number = ?
+              ORDER BY br.created_at ASC
+            `,
+            params: [batch.material_code, batch.batch_number],
+          }),
+          'query'
+        )
       );
 
       for (const rel of relationships) {
@@ -450,35 +469,50 @@ class InventoryTraceabilityService {
 
       visited.add(batchKey);
 
-      // 查找该批次作为子批次的关系
-      const query = `
-        SELECT
-          br.*,
-          m.code as parent_material_code,
-          m.name as parent_material_name,
-          b.batch_number as parent_batch_number,
-          b.current_quantity as parent_quantity,
-          b.receipt_date as parent_receipt_date
-        FROM batch_relationships br
-        LEFT JOIN materials m ON m.code = br.parent_material_code
-        LEFT JOIN (
-          SELECT
-            il.material_id,
-            il.batch_number,
-            SUM(il.quantity) as current_quantity,
-            COALESCE(MIN(CASE WHEN il.quantity > 0 THEN il.created_at END), MIN(il.created_at)) as receipt_date
-          FROM inventory_ledger il
-          GROUP BY il.material_id, il.batch_number
-        ) b
-          ON b.material_id = m.id
-         AND b.batch_number = br.parent_batch_number
-        WHERE br.child_material_code = ?
-          AND br.child_batch_number = ?
-        ORDER BY br.created_at ASC
-      `;
-
+      // 查找该批次作为子批次的关系（含待财务过账父批次）
       const relationships = toRows(
-        await db.query(query, [batch.material_code, batch.batch_number])
+        await executeWithOperationalFallback(
+          db,
+          (includePending) => ({
+            sql: `
+              SELECT
+                br.id,
+                br.parent_batch_id,
+                br.child_batch_id,
+                br.child_batch_number,
+                br.relationship_type,
+                br.consumed_quantity,
+                br.produced_quantity,
+                br.conversion_ratio,
+                br.process_type,
+                br.reference_no,
+                br.created_at,
+                m.code as parent_material_code,
+                m.name as parent_material_name,
+                COALESCE(b.batch_number, br.parent_batch_number) as parent_batch_number,
+                b.current_quantity as parent_quantity,
+                b.receipt_date as parent_receipt_date
+              FROM batch_relationships br
+              LEFT JOIN materials m ON m.code = br.parent_material_code
+              LEFT JOIN (
+                SELECT
+                  il.material_id,
+                  il.batch_number,
+                  SUM(il.quantity) as current_quantity,
+                  COALESCE(MIN(CASE WHEN il.quantity > 0 THEN il.created_at END), MIN(il.created_at)) as receipt_date
+                FROM ${operationalLedgerUnionSubquery({ includePending })} il
+                GROUP BY il.material_id, il.batch_number
+              ) b
+                ON b.material_id = m.id
+               AND b.batch_number = br.parent_batch_number
+              WHERE br.child_material_code = ?
+                AND br.child_batch_number = ?
+              ORDER BY br.created_at ASC
+            `,
+            params: [batch.material_code, batch.batch_number],
+          }),
+          'query'
+        )
       );
 
       for (const rel of relationships) {
@@ -529,27 +563,34 @@ class InventoryTraceabilityService {
    * @returns {Promise<Object>} - 批次记录
    */
   static async findBatchByCodeAndNumber(materialCode, batchNumber) {
-    // 单表架构：从库存台账汇总，保证当前库存为 0 的批次也可以追溯
-    const query = `
-      SELECT
-        CONCAT(m.code, '_', il.batch_number) as id,
-        il.material_id,
-        il.batch_number,
-        SUM(il.quantity) as current_quantity,
-        SUM(CASE WHEN il.quantity > 0 THEN il.quantity ELSE 0 END) as original_quantity,
-        COALESCE(MIN(CASE WHEN il.quantity > 0 THEN il.created_at END), MIN(il.created_at)) as receipt_date,
-        m.code as material_code,
-        m.name as material_name,
-        u.name as unit
-      FROM inventory_ledger il
-      LEFT JOIN materials m ON il.material_id = m.id
-      LEFT JOIN units u ON m.unit_id = u.id
-      WHERE m.code = ? AND il.batch_number = ?
-      GROUP BY il.material_id, il.batch_number, m.code, m.name, u.name
-      LIMIT 1
-    `;
-
-    const rows = toRows(await db.query(query, [materialCode, batchNumber]));
+    // 统一聚合正式台账与待财务过账流水，保证待过账或当前库存为 0 的批次也可以追溯
+    const rows = toRows(
+      await executeWithOperationalFallback(
+        db,
+        (includePending) => ({
+          sql: `
+            SELECT
+              CONCAT(m.code, '_', il.batch_number) as id,
+              il.material_id,
+              il.batch_number,
+              SUM(il.quantity) as current_quantity,
+              SUM(CASE WHEN il.quantity > 0 THEN il.quantity ELSE 0 END) as original_quantity,
+              COALESCE(MIN(CASE WHEN il.quantity > 0 THEN il.created_at END), MIN(il.created_at)) as receipt_date,
+              m.code as material_code,
+              m.name as material_name,
+              u.name as unit
+            FROM ${operationalLedgerUnionSubquery({ includePending })} il
+            LEFT JOIN materials m ON il.material_id = m.id
+            LEFT JOIN units u ON m.unit_id = u.id
+            WHERE m.code = ? AND il.batch_number = ?
+            GROUP BY il.material_id, il.batch_number, m.code, m.name, u.name
+            LIMIT 1
+          `,
+          params: [materialCode, batchNumber],
+        }),
+        'query'
+      )
+    );
     return rows.length > 0 ? rows[0] : null;
   }
 }

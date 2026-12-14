@@ -2070,11 +2070,23 @@ exports.getMaterialSalesHistory = async (req, res) => {
     soi.unit_id,
     u.name as unit,
     soi.quantity,
+    pst_b.batch_numbers,
     COALESCE(NULLIF(soi.price, 0), oi.unit_price, 0) as unit_price,
     COALESCE(NULLIF(soi.amount, 0), ROUND(soi.quantity * COALESCE(NULLIF(soi.price, 0), oi.unit_price, 0), 2)) as total_amount,
     soi.remarks as item_remarks
       FROM sales_outbound so
       INNER JOIN sales_outbound_items soi ON so.id = soi.outbound_id
+      LEFT JOIN (
+        SELECT
+          outbound_id,
+          product_id,
+          GROUP_CONCAT(DISTINCT product_batch_number ORDER BY id ASC SEPARATOR ',') AS batch_numbers
+        FROM product_sales_traceability
+        WHERE product_id = ?
+          AND product_batch_number IS NOT NULL
+          AND product_batch_number <> ''
+        GROUP BY outbound_id, product_id
+      ) pst_b ON pst_b.outbound_id = so.id AND pst_b.product_id = soi.product_id
       LEFT JOIN sales_orders o ON COALESCE(soi.source_order_id, so.order_id) = o.id AND o.deleted_at IS NULL
       LEFT JOIN (
         SELECT
@@ -2096,7 +2108,7 @@ exports.getMaterialSalesHistory = async (req, res) => {
       LIMIT ${actualPageSize} OFFSET ${offset}
   `;
 
-    const [dataResult] = await connection.query(dataQuery, queryParams);
+    const [dataResult] = await connection.query(dataQuery, [materialId, ...queryParams]);
 
     // 返回结果
     return ResponseHandler.paginated(

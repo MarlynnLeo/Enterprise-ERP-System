@@ -787,24 +787,52 @@ const getMaterialRecords = async (req, res) => {
       params.push(locationId);
     }
 
-    const [rows] = await db.pool.query(
-      `SELECT
-         t.id,
-         DATE_FORMAT(COALESCE(t.transaction_date, DATE(t.created_at)), '%Y-%m-%d') AS date,
-         t.transaction_type AS transactionType,
-         t.batch_number AS batchNumber,
-         t.quantity,
-         COALESCE(t.before_quantity, 0) AS beforeQuantity,
-         COALESCE(t.after_quantity, 0) AS afterQuantity,
-         t.reference_no AS referenceNo,
-         t.operator,
-         t.remark
-       FROM inventory_ledger t
-       WHERE t.material_id = ?${locationFilter}
-       ORDER BY COALESCE(t.transaction_date, DATE(t.created_at)) DESC, t.id DESC
-       LIMIT ${pageSize}`,
-      params
-    );
+    const [[balanceRows], [rows]] = await Promise.all([
+      executeWithOperationalFallback(
+        db.pool,
+        (includePending) => ({
+          sql: `SELECT COALESCE(SUM(t.quantity), 0) AS totalQuantity
+                FROM ${operationalLedgerUnionSubquery({ includePending })} t
+                WHERE t.material_id = ?${locationFilter}`,
+          params,
+        }),
+        'query'
+      ),
+      executeWithOperationalFallback(
+        db.pool,
+        (includePending) => ({
+          sql: `SELECT
+                  t.id,
+                  DATE_FORMAT(COALESCE(t.created_at, t.transaction_date), '%Y-%m-%d %H:%i:%s') AS date,
+                  t.transaction_type AS transactionType,
+                  t.batch_number AS batchNumber,
+                  t.quantity,
+                  t.before_quantity AS beforeQuantity,
+                  t.after_quantity AS afterQuantity,
+                  t.reference_no AS referenceNo,
+                  t.reference_type AS referenceType,
+                  t.finance_status AS financeStatus,
+                  t.source_table AS sourceTable,
+                  CASE
+                    WHEN t.operator = 'system' THEN '系统'
+                    ELSE COALESCE(
+                      (SELECT u.real_name FROM users u WHERE u.username = t.operator LIMIT 1),
+                      (SELECT u.username FROM users u WHERE u.username = t.operator LIMIT 1),
+                      t.operator
+                    )
+                  END AS operator,
+                  t.remark
+                FROM ${operationalLedgerUnionSubquery({ includePending })} t
+                WHERE t.material_id = ?${locationFilter}
+                ORDER BY t.created_at DESC,
+                         CASE WHEN t.source_table = 'pending_posting' THEN 0 ELSE 1 END ASC,
+                         ABS(t.id) DESC
+                LIMIT ${pageSize}`,
+          params,
+        }),
+        'query'
+      ),
+    ]);
 
     let inventoryTypeMap = {};
     try {
@@ -813,8 +841,14 @@ const getMaterialRecords = async (req, res) => {
       logger.warn('物料流水加载业务类型失败，回退常量文案:', error.message);
     }
 
+    let runningBalance = Number(balanceRows?.[0]?.totalQuantity || 0);
     const records = rows.map((item) => {
       const operator = item.operator === 'system' ? '系统' : item.operator || '系统';
+      const qty = Number(item.quantity || 0);
+      const afterQuantity = Number(runningBalance.toFixed(4));
+      const beforeQuantity = Number((runningBalance - qty).toFixed(4));
+      runningBalance = beforeQuantity;
+
       return {
         id: item.id,
         date: item.date,
@@ -823,15 +857,16 @@ const getMaterialRecords = async (req, res) => {
           inventoryTypeMap[item.transactionType] ||
           getInventoryTransactionTypeText(item.transactionType),
         batchNumber: item.batchNumber || '',
-        quantity: Number(item.quantity || 0),
-        beforeQuantity: Number(item.beforeQuantity || 0),
-        afterQuantity: Number(item.afterQuantity || 0),
+        quantity: qty,
+        beforeQuantity,
+        afterQuantity,
         referenceNo: item.referenceNo || '',
-        referenceType: 'ledger',
+        referenceType: item.referenceType || 'ledger',
+        financeStatus: item.financeStatus || 'approved',
         operator,
         operatorName: operator,
         remark: item.remark || '',
-        sourceTable: 'ledger',
+        sourceTable: item.sourceTable || 'ledger',
       };
     });
 
@@ -1684,14 +1719,16 @@ const exportStockData = async (req, res) => {
       for (let i = 0; i < allMaterialIds.length; i += BATCH_SIZE) {
         const chunk = allMaterialIds.slice(i, i + BATCH_SIZE);
         const placeholders = chunk.map(() => '?').join(',');
-        const ledgerSql = `
-          SELECT material_id, transaction_type, reference_no, batch_number,
-                 quantity, before_quantity, after_quantity, created_at
-          FROM inventory_ledger
-          WHERE material_id IN (${placeholders})
-          ORDER BY created_at ASC
-        `;
-        const [ledgerRows] = await db.pool.execute(ledgerSql, chunk);
+        const [ledgerRows] = await executeWithOperationalFallback(db.pool, (includePending) => ({
+          sql: `
+            SELECT material_id, transaction_type, reference_no, batch_number,
+                   quantity, before_quantity, after_quantity, created_at
+            FROM ${operationalLedgerUnionSubquery({ includePending })} op_export_ledger
+            WHERE material_id IN (${placeholders})
+            ORDER BY created_at ASC
+          `,
+          params: chunk,
+        }));
         ledgerRows.forEach((rec) => {
           if (!recordsMap[rec.material_id]) recordsMap[rec.material_id] = [];
           recordsMap[rec.material_id].push(rec);

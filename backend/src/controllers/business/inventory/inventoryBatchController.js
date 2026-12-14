@@ -290,6 +290,12 @@ const getBatchInventoryDetail = async (req, res) => {
     const q = mapKeysToSnake(req.query || {});
     const material_id = q.material_id;
     const location_id = q.location_id;
+    const includeZero =
+      q.include_zero === true ||
+      q.include_zero === 'true' ||
+      q.include_zero === '1' ||
+      q.include_depleted === true ||
+      q.include_depleted === 'true';
 
     if (!material_id) {
       return ResponseHandler.error(res, '请选择物料', 'BAD_REQUEST', 400);
@@ -299,7 +305,7 @@ const getBatchInventoryDetail = async (req, res) => {
     if (location_id) params.push(location_id);
     params.push(location_id || null);
 
-    // 统一聚合正式台账与待财务过账批次流水
+    // 统一聚合正式台账与待财务过账批次流水；includeZero=true 时保留已出完的历史批次供库存明细追溯
     const [rows] = await executeWithOperationalFallback(db.pool, (includePending) => ({
       sql: `
         SELECT
@@ -312,34 +318,42 @@ const getBatchInventoryDetail = async (req, res) => {
           vbs.current_quantity,
           vbs.current_quantity as available_quantity,
           0 as reserved_quantity,
-          vbs.current_quantity as original_quantity,
+          vbs.inbound_quantity,
+          vbs.outbound_quantity,
+          vbs.inbound_quantity as original_quantity,
           u.name as unit_name,
           vbs.receipt_date as first_in_date,
           vbs.last_transaction_date,
           vbs.expiry_date,
-          'active' as status,
+          CASE WHEN vbs.current_quantity > 0 THEN 'active' ELSE 'depleted' END as status,
           vbs.unit_cost,
           (vbs.current_quantity * COALESCE(vbs.unit_cost, 0)) as total_cost,
           vbs.supplier_name
         FROM (
           SELECT
             material_id,
-            COALESCE(batch_number, '[无批次]') as batch_number,
+            COALESCE(NULLIF(batch_number, ''), '[无批次]') as batch_number,
             SUM(quantity) as current_quantity,
-            MIN(created_at) as receipt_date,
+            SUM(CASE WHEN quantity > 0 THEN quantity ELSE 0 END) as inbound_quantity,
+            ABS(SUM(CASE WHEN quantity < 0 THEN quantity ELSE 0 END)) as outbound_quantity,
+            COALESCE(MIN(CASE WHEN quantity > 0 THEN created_at END), MIN(created_at)) as receipt_date,
             MAX(created_at) as last_transaction_date,
             MAX(unit_cost) as unit_cost,
             MAX(supplier_name) as supplier_name,
             MAX(expiry_date) as expiry_date
           FROM ${operationalLedgerUnionSubquery({ includePending })} op_ledger
           WHERE material_id = ? ${location_id ? 'AND location_id = ?' : ''}
-          GROUP BY material_id, COALESCE(batch_number, '[无批次]')
-          HAVING SUM(quantity) > 0
+          GROUP BY material_id, COALESCE(NULLIF(batch_number, ''), '[无批次]')
+          ${includeZero ? 'HAVING COUNT(*) > 0' : 'HAVING SUM(quantity) > 0'}
         ) vbs
         LEFT JOIN materials m ON vbs.material_id = m.id
         LEFT JOIN locations wl ON wl.id = ?
         LEFT JOIN units u ON m.unit_id = u.id
-        ORDER BY vbs.receipt_date ASC
+        ${
+          includeZero
+            ? 'ORDER BY CASE WHEN vbs.current_quantity > 0 THEN 0 ELSE 1 END ASC, vbs.last_transaction_date DESC, vbs.receipt_date DESC'
+            : 'ORDER BY vbs.receipt_date ASC'
+        }
       `,
       params,
     }));

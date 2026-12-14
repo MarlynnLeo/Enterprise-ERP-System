@@ -36,7 +36,7 @@ beforeEach(() => {
     if (sql.includes('FROM sales_orders so')) return [orders.filter(order => params.includes(order.id))];
     if (sql.includes('FROM materials')) return [[{ code: 'P9461', name: '测试产品' }]];
     if (sql.includes('FROM customers')) return [[{ name: `客户${params[0]}` }]];
-    if (sql.includes('FROM inventory_ledger')) return [[{ location_id: 1 }]];
+    if (sql.includes('FROM inventory_ledger') || sql.includes('FROM inventory_stock_balances')) return [[{ location_id: 1 }]];
     if (sql.includes('FROM v_batch_stock')) return [[{ batch_number: 'B1', available_quantity: 10000, location_id: 1 }]];
     if (sql.includes('INSERT INTO product_sales_traceability')) return [{ insertId: 1 }];
     throw new Error(`Unexpected SQL: ${sql}`);

@@ -1,66 +1,162 @@
 ﻿<template>
   <div class="unified-traceability module-page">
-    <PageHeader title="批次追溯查询" subtitle="统一追溯查询：输入物料编码和批次号，自动识别物料类型并展示完整追溯链路" />
+    <PageHeader title="批次追溯查询" subtitle="支持输入物料编码、物料名称或直接选择批次号，自动识别成品/原材料并展示完整追溯链路" />
 
     <FinanceQueryCard
       :model="searchForm"
       :loading="loading"
+      :search-loading="loading"
       @search="handleSearch"
       @reset="resetSearch"
     >
       <template #basic>
-          <el-form-item label="物料名称">
-            <el-input
-              v-model="searchForm.materialCode"
-              placeholder="物料名称/编码"
-              clearable
-              @keyup.enter="handleSearch"
-            />
-          </el-form-item>
-      </template>
-      <template #advanced>
-          <el-form-item label="批次号">
-            <el-input
-              v-model="searchForm.batchNumber"
-              placeholder="请输入批次号"
-              clearable
-              @keyup.enter="handleSearch"
-            />
-          </el-form-item>
+        <el-form-item label="物料编码/名称">
+          <el-autocomplete
+            v-model="searchForm.materialCode"
+            :fetch-suggestions="queryMaterialSuggestions"
+            :trigger-on-focus="true"
+            clearable
+            placeholder="输入编码/名称/规格检索（如 105224289）"
+            class="trace-material-input"
+            @select="handleSelectMaterialSuggestion"
+            @clear="handleClearMaterial"
+          >
+            <template #default="{ item }">
+              <div class="trace-suggestion-item">
+                <div class="trace-suggestion-main">
+                  <span class="font-weight-700">{{ item.materialCode }}</span>
+                  <span class="trace-suggestion-name">{{ item.materialName || '-' }}</span>
+                  <span v-if="item.specification" class="text-muted text-sm">({{ item.specification }})</span>
+                </div>
+                <div class="trace-suggestion-sub text-muted text-sm">
+                  共 {{ item.batchCount }} 个批次 · 最新 {{ item.latestBatch }}
+                </div>
+              </div>
+            </template>
+          </el-autocomplete>
+        </el-form-item>
+        <el-form-item label="批次号">
+          <el-select
+            v-model="searchForm.batchNumber"
+            filterable
+            allow-create
+            default-first-option
+            clearable
+            :loading="batchOptionsLoading"
+            placeholder="选择或输入批次号（留空可按物料列出批次）"
+            class="trace-batch-select"
+            @focus="ensureBatchOptionsLoaded"
+            @change="handleBatchSelectChange"
+          >
+            <el-option
+              v-for="opt in batchOptions"
+              :key="`${opt.materialCode}_${opt.batchNumber}`"
+              :label="opt.batchNumber"
+              :value="opt.batchNumber"
+            >
+              <div class="trace-batch-option">
+                <span class="font-weight-700">{{ opt.batchNumber }}</span>
+                <span class="text-muted text-sm">
+                  <template v-if="opt.materialCode && opt.materialCode !== searchForm.materialCode">
+                    {{ opt.materialCode }} ·
+                  </template>
+                  入库 {{ Number(opt.originalQuantity || 0) }} / 当前 {{ Number(opt.currentQuantity || 0) }}
+                </span>
+              </div>
+            </el-option>
+          </el-select>
+        </el-form-item>
       </template>
       <template #actions>
-            <el-button type="success" @click="exportReport" :disabled="!hasData">
-              <el-icon><Download /></el-icon> 导出报告
-            </el-button>
+        <el-button type="success" @click="exportReport" :disabled="!hasData">
+          <el-icon><Download /></el-icon> 导出报告
+        </el-button>
       </template>
     </FinanceQueryCard>
 
-        <!-- 最近批次 -->
-        <div class="test-cases mt-10">
-          <div class="flex-row mb-sm">
-            <span class="text-regular text-sm">最近批次: </span>
-            <el-button
-              size="small"
-              type="success"
-              plain
-              @click="loadLatestBatches"
-              class="ml-sm"
-            >
-              <el-icon><Refresh /></el-icon> 获取最新批次
-            </el-button>
-          </div>
-          <el-button
-            v-for="batch in latestBatches"
-            :key="batch.id"
-            size="small"
-            type="primary"
-            plain
-            class="chip-gap"
-            @click="loadLatestBatch(batch)"
-          >
-            {{ batch.label }}
-          </el-button>
+    <!-- 最近批次 -->
+    <div class="test-cases mt-10">
+      <div class="flex-row mb-sm">
+        <span class="text-regular text-sm">最近批次: </span>
+        <el-button
+          size="small"
+          type="success"
+          plain
+          @click="() => loadLatestBatches({ silent: false })"
+          class="ml-sm"
+        >
+          <el-icon><Refresh /></el-icon> 刷新最新批次
+        </el-button>
+      </div>
+      <el-button
+        v-for="batch in latestBatches"
+        :key="batch.id"
+        size="small"
+        type="primary"
+        plain
+        class="chip-gap"
+        @click="loadLatestBatch(batch)"
+      >
+        {{ batch.label }}
+      </el-button>
+    </div>
+
+    <!-- 按物料/关键字检索到多个批次时的候选选择列表 -->
+    <el-card v-if="candidateBatches.length > 0 && !traceabilityData" class="stack-card mt-10">
+      <template #header>
+        <div class="flex-between">
+          <span>匹配到 {{ candidateBatches.length }} 个可追溯批次（点击「查看追溯」即可展开完整链路）</span>
+          <el-button size="small" @click="candidateBatches = []">收起列表</el-button>
         </div>
+      </template>
+      <el-table :data="candidateBatches" border stripe class="journal-table w-full">
+        <el-table-column prop="materialCode" label="物料编码" width="135" />
+        <el-table-column prop="materialName" label="物料名称" min-width="160" show-overflow-tooltip />
+        <el-table-column prop="specification" label="规格型号" min-width="160" show-overflow-tooltip>
+          <template #default="{ row }">
+            {{ row.specification || '-' }}
+          </template>
+        </el-table-column>
+        <el-table-column prop="batchNumber" label="批次号" min-width="175">
+          <template #default="{ row }">
+            <el-tag type="primary" class="cursor-pointer" @click="selectCandidateBatch(row)">
+              {{ row.batchNumber }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="type" label="类型" width="100">
+          <template #default="{ row }">
+            <el-tag :type="row.type === 'product' ? 'success' : 'info'" size="small">
+              {{ row.type === 'product' ? '成品批次' : '原材料批次' }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="originalQuantity" label="入库数量" width="100">
+          <template #default="{ row }">
+            {{ Number(row.originalQuantity || 0) }} {{ row.unit || '' }}
+          </template>
+        </el-table-column>
+        <el-table-column prop="currentQuantity" label="当前库存" width="115">
+          <template #default="{ row }">
+            <span :class="getQuantityClass(row.currentQuantity)">
+              {{ Number(row.currentQuantity || 0) }} {{ row.unit || '' }}
+            </span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="lastTransactionAt" label="最近流转时间" width="170">
+          <template #default="{ row }">
+            {{ formatDateTime(row.lastTransactionAt || row.createdAt) }}
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="100" fixed="right" class-name="operation-column" header-class-name="operation-column-header">
+          <template #default="{ row }">
+            <el-button size="small" type="primary" @click="selectCandidateBatch(row)">
+              查看追溯
+            </el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+    </el-card>
 
     <!-- 追溯结果展示 -->
     <div v-if="traceabilityData" class="traceability-results">
@@ -265,13 +361,17 @@
     </div>
 
     <!-- 空状态 -->
-    <EmptyState v-else description="请输入物料编码和批次号进行查询" :image-size="200" />
+    <EmptyState
+      v-else-if="candidateBatches.length === 0"
+      description="输入物料编码/名称（无需记忆批次号）或直接点击上方最近批次即可查询追溯"
+      :image-size="200"
+    />
   </div>
 </template>
 
 <script setup>
 import { getApiErrorMessage } from '@/utils/errorHandler'
-import { ref, computed, watch } from 'vue'
+import { ref, computed, watch, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { Refresh, Download } from '@element-plus/icons-vue'
@@ -304,44 +404,199 @@ const traceabilityData = ref(null)
 const hasData = computed(() => !!traceabilityData.value)
 
 const latestBatches = ref([])
+const batchOptions = ref([])
+const batchOptionsLoading = ref(false)
+const candidateBatches = ref([])
 
-// 查询追溯
-const handleSearch = async () => {
-  if (!searchForm.value.materialCode) {
-    ElMessage.warning('请输入物料编码')
-    return
+const normalizeBatchList = (response) => {
+  if (!response) return []
+  if (Array.isArray(response.data)) return response.data
+  if (Array.isArray(response.data?.list)) return response.data.list
+  return []
+}
+
+const fetchTraceableBatches = async (params = {}) => {
+  const response = await qualityApi.traceability.getLatestBatches({ limit: 50, ...params })
+  return normalizeBatchList(response)
+}
+
+const queryMaterialSuggestions = async (queryString, cb) => {
+  try {
+    const kw = String(queryString || '').trim()
+    const list = await fetchTraceableBatches(kw ? { keyword: kw, limit: 40 } : { limit: 25 })
+    const grouped = new Map()
+    for (const row of list) {
+      const code = row.materialCode
+      if (!code) continue
+      if (!grouped.has(code)) {
+        grouped.set(code, {
+          value: code,
+          materialCode: code,
+          materialName: row.materialName || '',
+          specification: row.specification || '',
+          latestBatch: row.batchNumber || '',
+          batchCount: 0,
+          batches: []
+        })
+      }
+      const entry = grouped.get(code)
+      entry.batchCount += 1
+      entry.batches.push(row)
+    }
+    cb([...grouped.values()])
+  } catch {
+    cb([])
   }
-  if (!searchForm.value.batchNumber) {
-    ElMessage.warning('请输入批次号')
+}
+
+const handleSelectMaterialSuggestion = (item) => {
+  if (!item?.materialCode) return
+  searchForm.value.materialCode = item.materialCode
+  batchOptions.value = item.batches || []
+  if (batchOptions.value.length === 1) {
+    searchForm.value.batchNumber = batchOptions.value[0].batchNumber
+    candidateBatches.value = []
+    void handleSearch()
+  } else {
+    if (!batchOptions.value.some((b) => b.batchNumber === searchForm.value.batchNumber)) {
+      searchForm.value.batchNumber = ''
+    }
+    traceabilityData.value = null
+    candidateBatches.value = batchOptions.value
+  }
+}
+
+const handleClearMaterial = () => {
+  batchOptions.value = []
+  candidateBatches.value = []
+}
+
+const ensureBatchOptionsLoaded = async () => {
+  const code = String(searchForm.value.materialCode || '').trim()
+  batchOptionsLoading.value = true
+  try {
+    let batches = []
+    if (code) {
+      batches = await fetchTraceableBatches({ materialCode: code, limit: 50 })
+      if (batches.length === 0) {
+        batches = await fetchTraceableBatches({ keyword: code, limit: 50 })
+      }
+    } else {
+      batches = await fetchTraceableBatches({ limit: 25 })
+    }
+    batchOptions.value = batches
+  } catch {
+    batchOptions.value = []
+  } finally {
+    batchOptionsLoading.value = false
+  }
+}
+
+const handleBatchSelectChange = (selectedBatch) => {
+  if (!selectedBatch) return
+  const matched = batchOptions.value.find((opt) => opt.batchNumber === selectedBatch)
+  if (matched?.materialCode) {
+    searchForm.value.materialCode = matched.materialCode
+  }
+  if (String(searchForm.value.materialCode || '').trim()) {
+    void handleSearch()
+  }
+}
+
+const selectCandidateBatch = (row) => {
+  if (!row?.materialCode || !row?.batchNumber) return
+  searchForm.value.materialCode = row.materialCode
+  searchForm.value.batchNumber = row.batchNumber
+  candidateBatches.value = []
+  void handleSearch()
+}
+
+const executeUnifiedQuery = async (materialCode, batchNumber) => {
+  const response = await qualityApi.traceability.getUnified({
+    materialCode,
+    batchNumber
+  })
+  const resultData = response.data
+  if (resultData) {
+    candidateBatches.value = []
+    parseTraceabilityData(resultData)
+    ElMessage.success(response._message || '追溯查询成功')
+  } else {
+    traceabilityData.value = null
+    ElMessage.error(response._message || '未找到该批次的追溯信息，请检查是否存在或已被消耗。')
+  }
+}
+
+// 查询追溯（支持：1. 编码+批次精确查询；2. 仅填物料编码/名称自动发现批次；3. 仅填批次号反查物料）
+const handleSearch = async () => {
+  const materialInput = String(searchForm.value.materialCode || '').trim()
+  const batchInput = String(searchForm.value.batchNumber || '').trim()
+
+  if (!materialInput && !batchInput) {
+    ElMessage.warning('请输入物料编码/名称或批次号')
     return
   }
 
   loading.value = true
   try {
-    // 使用统一追溯查询接口
-    const params = {
-      materialCode: searchForm.value.materialCode
-    }
-    params.batchNumber = searchForm.value.batchNumber
+    // 场景1：未填写批次号（或未填写物料编码），自动检索匹配的批次
+    if (!batchInput || !materialInput) {
+      let matches = []
+      if (materialInput && !batchInput) {
+        matches = await fetchTraceableBatches({ materialCode: materialInput, limit: 50 })
+        if (matches.length === 0) {
+          matches = await fetchTraceableBatches({ keyword: materialInput, limit: 50 })
+        }
+      } else if (!materialInput && batchInput) {
+        const kwMatches = await fetchTraceableBatches({ keyword: batchInput, limit: 50 })
+        const exactBatch = kwMatches.filter((b) => b.batchNumber === batchInput)
+        matches = exactBatch.length > 0 ? exactBatch : kwMatches
+      }
 
-    // axiosInstance 拦截器会自动补齐 /api 和 Token，这里无需写 /api 前缀
-    // 注意不能以 / 开头，否则 baseURL 结合在一起可能会诱发环境下的直接 404
-    const response = await qualityApi.traceability.getUnified(params)
-    // response.data 已经被拦截器解包为实际业务对象
-    const resultData = response.data
+      if (matches.length === 0) {
+        traceabilityData.value = null
+        candidateBatches.value = []
+        ElMessage.warning(`未找到与「${materialInput || batchInput}」相关的批次流水记录`)
+        return
+      }
 
-    if (resultData) {
-      // 解析追溯数据
-      parseTraceabilityData(resultData)
-      ElMessage.success(response._message || '追溯查询成功')
-    } else {
+      batchOptions.value = matches
+      if (matches.length === 1) {
+        searchForm.value.materialCode = matches[0].materialCode
+        searchForm.value.batchNumber = matches[0].batchNumber
+        await executeUnifiedQuery(matches[0].materialCode, matches[0].batchNumber)
+        return
+      }
+
       traceabilityData.value = null
-      ElMessage.error(response._message || '未找到该批次的追溯信息，请检查是否存在或已被消耗。')
+      candidateBatches.value = matches
+      ElMessage.info(`找到 ${matches.length} 个关联批次，请点击对应批次查看完整追溯`)
+      return
+    }
+
+    // 场景2：物料与批次号均已填写，直接查询（若用户输入的是物料名称而非编码，自动尝试解析为编码）
+    try {
+      await executeUnifiedQuery(materialInput, batchInput)
+    } catch (directError) {
+      if (directError?.response?.status === 404) {
+        const fallbackMatches = await fetchTraceableBatches({ keyword: batchInput, limit: 20 })
+        const matched = fallbackMatches.find(
+          (b) =>
+            b.batchNumber === batchInput &&
+            (b.materialCode === materialInput ||
+              String(b.materialName || '').includes(materialInput))
+        )
+        if (matched) {
+          searchForm.value.materialCode = matched.materialCode
+          await executeUnifiedQuery(matched.materialCode, matched.batchNumber)
+          return
+        }
+      }
+      throw directError
     }
   } catch (error) {
     traceabilityData.value = null
     ElMessage.error(`查询失败：${getApiErrorMessage(error, '请稍后重试')}`)
-    traceabilityData.value = null
   } finally {
     loading.value = false
   }
@@ -563,32 +818,41 @@ const navigateToTrace = (materialCode, batchNumber) => {
 const resetSearch = () => {
   searchForm.value.materialCode = ''
   searchForm.value.batchNumber = ''
+  batchOptions.value = []
+  candidateBatches.value = []
   traceabilityData.value = null
 }
 
 const loadLatestBatch = (batch) => {
   searchForm.value.materialCode = batch.materialCode
   searchForm.value.batchNumber = batch.batchNumber
+  candidateBatches.value = []
   handleSearch()
 }
 
 // 获取最新批次
-const loadLatestBatches = async () => {
+const loadLatestBatches = async ({ silent = false } = {}) => {
   try {
-    const response = await qualityApi.traceability.getLatestBatches({ limit: 5 })
-    const batches = Array.isArray(response.data) ? response.data : (response.data?.list || [])
+    const response = await qualityApi.traceability.getLatestBatches({ limit: 8 })
+    const batches = normalizeBatchList(response)
     if (batches.length) {
       latestBatches.value = batches.map((batch, index) => ({
         id: index + 1,
-        label: `${batch.materialCode} - ${batch.batchNumber}`,
+        label: batch.materialName
+          ? `${batch.materialCode} (${batch.materialName}) - ${batch.batchNumber}`
+          : `${batch.materialCode} - ${batch.batchNumber}`,
         materialCode: batch.materialCode,
         batchNumber: batch.batchNumber
       }))
-      ElMessage.success('已加载最新批次')
+      if (!silent) {
+        ElMessage.success('已加载最新批次')
+      }
     }
   } catch {
     latestBatches.value = []
-    ElMessage.error('获取最新批次失败')
+    if (!silent) {
+      ElMessage.error('获取最新批次失败')
+    }
   }
 }
 
@@ -664,14 +928,13 @@ const getStatusText = (status) => resolveTraceStatusText(status)
 const getStepStatusType = (status) => resolveTraceStatusColor(status)
 const getStepStatusText = (status) => resolveTraceStatusText(status)
 
-// 监听路由参数变化实现自动查询
+// 监听路由参数变化实现自动查询（支持带批次号直接查，或仅带物料编码自动匹配批次）
 watch(
   () => route.query,
   (query) => {
-    if (query.materialCode && query.batchNumber) {
-      searchForm.value.materialCode = query.materialCode
-      searchForm.value.batchNumber = query.batchNumber
-      // 延迟一点等待组件渲染就绪
+    if (query.materialCode || query.batchNumber) {
+      searchForm.value.materialCode = query.materialCode || ''
+      searchForm.value.batchNumber = query.batchNumber || ''
       setTimeout(() => {
         handleSearch()
       }, 100)
@@ -679,6 +942,10 @@ watch(
   },
   { immediate: true }
 )
+
+onMounted(() => {
+  void loadLatestBatches({ silent: true })
+})
 </script>
 
 <style scoped>
@@ -713,6 +980,40 @@ watch(
   padding: 10px;
   background: var(--color-bg-hover);
   border-radius: var(--radius-sm);
+}
+
+.trace-material-input {
+  width: 280px;
+}
+
+.trace-batch-select {
+  width: 280px;
+}
+
+.trace-suggestion-item {
+  padding: 4px 0;
+  line-height: 1.4;
+}
+
+.trace-suggestion-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.trace-suggestion-name {
+  color: var(--color-text-regular);
+}
+
+.trace-suggestion-sub {
+  font-size: 12px;
+}
+
+.trace-batch-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
 }
 
 .quantity-zero {
