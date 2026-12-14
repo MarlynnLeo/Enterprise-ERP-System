@@ -11,23 +11,16 @@ const { roundQuantity } = require('../../utils/quantity');
 const Precision = require('../../utils/precision');
 const BomExplosionService = require('../BomExplosionService');
 const { PRODUCTION_STATUS_KEYS, getProductionStatusText } = require('../../constants/systemConstants');
-const { PURCHASE_STATUS } = require('../../constants/purchaseConstants');
+const { ACTIVE_PURCHASING_ORDER_STATUSES } = require('../../constants/purchaseConstants');
+const {
+  executeWithOperationalFallback,
+  operationalLocationStockSubquery,
+} = require('../../utils/operationalStockSql');
 
 const MATERIAL_ALLOCATION_PLAN_STATUSES = Object.freeze([
   PRODUCTION_STATUS_KEYS.MATERIAL_ISSUED,
   PRODUCTION_STATUS_KEYS.IN_PROGRESS,
   PRODUCTION_STATUS_KEYS.INSPECTION,
-]);
-
-const ACTIVE_PURCHASING_ORDER_STATUSES = Object.freeze([
-  PURCHASE_STATUS.PENDING,
-  PURCHASE_STATUS.CONFIRMED,
-  PURCHASE_STATUS.APPROVED,
-  PURCHASE_STATUS.PARTIAL_RECEIVED,
-  PURCHASE_STATUS.RECEIVED,
-  PURCHASE_STATUS.INSPECTING,
-  PURCHASE_STATUS.INSPECTED,
-  PURCHASE_STATUS.WAREHOUSING,
 ]);
 
 const SKIPPED_SUMMARY_PLAN_STATUSES = new Set([
@@ -111,31 +104,33 @@ async function loadMaterialStockSnapshot(materialIds = [], excludePlanIds = []) 
   }
   queryParams.push(uniqueIds);
 
-  const [stockInfo] = await pool.query(
-    `
-    SELECT m.id as material_id,
-      COALESCE(s.quantity, 0) as stock_quantity,
-      GREATEST(COALESCE(s.quantity, 0) - COALESCE(alloc.allocated_quantity, 0), 0) as available_quantity
-    FROM materials m
-    LEFT JOIN (
-      SELECT il.material_id, SUM(il.quantity) as quantity
-      FROM inventory_ledger il
-      JOIN materials mat ON il.material_id = mat.id
-      WHERE mat.location_id IS NULL OR il.location_id = mat.location_id
-      GROUP BY il.material_id
-    ) s ON m.id = s.material_id
-    LEFT JOIN (
-      SELECT ppm.material_id, SUM(${allocationQuantityExpression}) as allocated_quantity
-      FROM production_plan_materials ppm
-      JOIN production_plans pp ON ppm.plan_id = pp.id
-      WHERE pp.deleted_at IS NULL
-        AND pp.status IN (?)
-        ${allocationExcludeClause}
-      GROUP BY ppm.material_id
-    ) alloc ON m.id = alloc.material_id
-    WHERE m.id IN (?)
-    `,
-    queryParams
+  const [stockInfo] = await executeWithOperationalFallback(
+    pool,
+    (includePending) => ({
+      sql: `
+        SELECT m.id as material_id,
+          COALESCE(s.quantity, 0) as stock_quantity,
+          GREATEST(COALESCE(s.quantity, 0) - COALESCE(alloc.allocated_quantity, 0), 0) as available_quantity
+        FROM materials m
+        LEFT JOIN (
+          SELECT isb.material_id, SUM(isb.quantity) as quantity
+          FROM ${operationalLocationStockSubquery({ includePending })} isb
+          GROUP BY isb.material_id
+        ) s ON m.id = s.material_id
+        LEFT JOIN (
+          SELECT ppm.material_id, SUM(${allocationQuantityExpression}) as allocated_quantity
+          FROM production_plan_materials ppm
+          JOIN production_plans pp ON ppm.plan_id = pp.id
+          WHERE pp.deleted_at IS NULL
+            AND pp.status IN (?)
+            ${allocationExcludeClause}
+          GROUP BY ppm.material_id
+        ) alloc ON m.id = alloc.material_id
+        WHERE m.id IN (?)
+      `,
+      params: queryParams,
+    }),
+    'query'
   );
 
   for (const row of stockInfo) {
@@ -706,4 +701,5 @@ module.exports = {
   calculateAndInsertMaterials,
   resolveBomForProduct,
   summarizePlansMaterialRequirements,
+  loadMaterialPurchasingSnapshot,
 };

@@ -1282,90 +1282,45 @@ const handleMaterialChange = (val) => {
   }
 }
 
-// 提交补料申请
+// 提交补料申请（统一走后端单事务幂等接口，避免补料出库与不良退回入库产生半截单）
 const submitApplyParts = async () => {
   if (applyPartsLoading.value || submittingApply.value || !applyPartsVisible.value) return
   if (!applyPartsFormRef.value) return
 
   await applyPartsFormRef.value.validate(async (valid) => {
-    if (valid) {
-      try {
-        submittingApply.value = true
-
-        // 步骤1：生成补料出库单（新料发出）
-        const payload = {
-          outbound_date: dayjs().format('YYYY-MM-DD'),
-          status: 'draft',
-          outbound_type: 'supplement',
-          production_task_id: applyPartsForm.value.taskId,
-          force_excess: true,
-          issue_reason: applyPartsForm.value.reason,
-          remark: `【补料申请】${applyPartsForm.value.remark || applyPartsForm.value.reason}`,
-          items: [
-            {
-              materialId: applyPartsForm.value.materialId,
-              quantity: applyPartsForm.value.quantity,
-              unitId: applyPartsForm.value.unitId,
-              remark: applyPartsForm.value.remark
+    if (!valid || submittingApply.value) return
+    try {
+      submittingApply.value = true
+      const needsDefectiveReturn = Boolean(
+        isDefectiveReason.value && applyPartsForm.value.returnLocationId
+      )
+      await productionApi.createMaterialRequest(applyPartsForm.value.taskId, {
+        requestType: 'supplement',
+        toMaterialId: applyPartsForm.value.materialId,
+        toUnitId: applyPartsForm.value.unitId || undefined,
+        quantity: applyPartsForm.value.quantity,
+        reason: applyPartsForm.value.reason,
+        remark: applyPartsForm.value.remark || '',
+        ...(needsDefectiveReturn
+          ? {
+              defectiveReturn: true,
+              returnLocationId: applyPartsForm.value.returnLocationId
             }
-          ]
-        }
+          : {})
+      })
 
-        await inventoryApi.createOutbound(payload)
+      const successMsg = needsDefectiveReturn
+        ? '补料申请已提交！补料出库草稿与不良退回入库草稿已生成，等待库管确认后将由品质部门处理。'
+        : '补料申请已提交，生成的出库单为草稿状态，请联系仓库审核。'
 
-        let successMsg = '补料申请已提交，生成的出库单为草稿状态，请联系仓库审核。'
-
-        // 步骤2：来料不良 → 自动生成不良退回入库单（直接退入隔离区）
-        if (isDefectiveReason.value && applyPartsForm.value.returnLocationId) {
-          try {
-            const currentUser = authStore.user?.realName || authStore.user?.name || authStore.realName || ''
-            if (!currentUser) {
-              ElMessage.error('无法识别当前登录用户，请重新登录后再操作')
-              return
-            }
-
-            const inboundPayload = {
-              inbound_date: dayjs().format('YYYY-MM-DD'),
-              location_id: applyPartsForm.value.returnLocationId,
-              status: 'draft',
-              operator: currentUser,
-              inbound_type: 'defective_return',
-              reference_type: 'production_task',
-              reference_id: applyPartsForm.value.taskId,
-              reference_no: applyPartsForm.value.taskCode,
-              remark: `【不良退回】产线退回来料不良物料，关联补料申请。${applyPartsForm.value.remark || ''}`,
-              items: [
-                {
-                  material_id: applyPartsForm.value.materialId,
-                  quantity: applyPartsForm.value.quantity,
-                  unit_id: applyPartsForm.value.unitId,
-                  location_id: applyPartsForm.value.returnLocationId, // 明确把退回舱位传给明细，防止后端只查明细仓位时丢失
-                  remark: `来料不良退回 - ${applyPartsForm.value.remark || '待质检处置'}`
-                }
-              ]
-            }
-
-            await inventoryApi.createInbound(inboundPayload)
-
-            // 新流程：此步骤仅发起退回隔离区的入库单草稿，不越权直接生成 NCP
-            // 等待库管确认收货后，由后端服务自动抛出进料检验单(IQA)，再由检验定性抛出 NCP。
-            successMsg = '补料申请已提交！不良品收货通知已发送至入库管理，等待库管入库后将由品质部门处理。'
-          } catch (returnError) {
-            console.error('创建不良退回单失败:', returnError)
-            successMsg = '补料出库单已生成，但退回单创建失败，请手动到入库管理创建。'
-          }
-        }
-
-        ElMessage.success(successMsg)
-        applyPartsVisible.value = false
-      } catch (error) {
-        console.error('补料申请提交失败:', error)
-        console.error('后端返回:', error.response?.data)
-        const backendMessage = getApiErrorMessage(error, '提交失败')
-        ElMessage.error(backendMessage)
-      } finally {
-        submittingApply.value = false
-      }
+      ElMessage.success(successMsg)
+      applyPartsVisible.value = false
+    } catch (error) {
+      console.error('补料申请提交失败:', error)
+      const backendMessage = getApiErrorMessage(error, '提交失败')
+      ElMessage.error(backendMessage)
+    } finally {
+      submittingApply.value = false
     }
   })
 }

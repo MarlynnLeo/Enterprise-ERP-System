@@ -83,6 +83,12 @@ describe('material shortage summary decimal precision', () => {
 
     await materialController.getMaterialShortageSummary(req, res);
 
+    const executedSql = pool.query.mock.calls[0][0];
+    expect(executedSql).toContain("po.order_no NOT LIKE 'NG-%'");
+    expect(executedSql).toContain('poi.warehoused_quantity');
+    expect(executedSql).toContain("pp.code NOT LIKE 'NG-%'");
+    expect(executedSql).toContain('FROM document_links dl');
+
     expect(res.status).toHaveBeenCalledWith(200);
     const payload = res.json.mock.calls[0][0].data;
     expect(payload.list).toHaveLength(2);

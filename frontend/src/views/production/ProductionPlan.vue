@@ -593,10 +593,14 @@ const confirmSummaryPurchaseRequest = async () => {
 
   summaryPurchaseSubmitting.value = true
   try {
+    const sourcePlanIds = (planMaterialSummaryData.value?.plans || [])
+      .map((plan) => Number(plan?.id))
+      .filter((id) => Number.isInteger(id) && id > 0)
     const response = await purchaseApi.createRequisition({
       requestDate,
       contractCode: String(summaryPurchaseForm.value.contractCode || '').trim() || null,
       remarks: String(summaryPurchaseForm.value.remarks || '').trim(),
+      ...(sourcePlanIds.length ? { sourcePlanIds } : {}),
       materials: items.map((item) => ({
         materialId: item.materialId,
         materialCode: item.materialCode,

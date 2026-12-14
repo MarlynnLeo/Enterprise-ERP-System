@@ -67,6 +67,13 @@
               </span>
             </template>
           </el-table-column>
+          <el-table-column prop="purchasingQty" label="采购中" width="100" align="right">
+            <template #default="{ row }">
+              <span :class="Number(row.purchasingQty) > 0 ? 'font-weight-600' : 'text-muted'">
+                {{ Number(row.purchasingQty || 0).toFixed(2) }}
+              </span>
+            </template>
+          </el-table-column>
           <el-table-column prop="isReady" label="状态" width="80" align="center">
             <template #default="{ row }">
               <el-tag :type="row.isReady ? 'success' : 'danger'" size="small">{{ row.isReady ? '充足' : '缺料' }}</el-tag>

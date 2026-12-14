@@ -91,6 +91,16 @@ export default {
             }
         },
         {
+            path: 'workflow-approvals',
+            name: 'system-workflow-approvals',
+            component: () => import('../../views/system/WorkflowApprovals.vue'),
+            meta: {
+                requiresAuth: true,
+                title: '我的审批',
+                permission: ['system:workflow:use', 'system:workflow']
+            }
+        },
+        {
             path: 'coding-rules',
             name: 'system-coding-rules',
             component: () => import('../../views/system/CodingRules.vue'),

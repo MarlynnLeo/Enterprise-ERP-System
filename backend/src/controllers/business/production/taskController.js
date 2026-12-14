@@ -43,6 +43,10 @@ const ProductProcessTaskService = require('../../../services/business/ProductPro
 const {
   assertTaskQualityReleased,
 } = require('../../../services/business/ProductionQualityHoldService');
+const {
+  executeWithOperationalFallback,
+  operationalLocationStockSubquery,
+} = require('../../../utils/operationalStockSql');
 
 // 状态常量（统一引用 businessConfig，消除硬编码）
 const TASK_STATUS = businessConfig.status.productionTask;
@@ -1443,35 +1447,37 @@ exports.getProductionTaskBom = async (req, res) => {
 
     const bomId = bom.id;
 
-    // 3. 获取BOM明细及当前库存
-    // 关联 inventory_ledger 获取当前库存
-    const query = `
-      SELECT
-        bd.material_id,
-        m.code as material_code,
-        m.name as material_name,
-        m.specs as material_specs,
-        bd.quantity as unit_usage,
-        (bd.quantity * ?) as plan_quantity,
-        u.name as unit_name,
-        u.id as unit_id,
-        COALESCE(s.quantity, 0) as stock_quantity
-      FROM bom_details bd
-      JOIN materials m ON bd.material_id = m.id
-      LEFT JOIN units u ON m.unit_id = u.id
-      LEFT JOIN (
-        SELECT il.material_id, SUM(il.quantity) as quantity
-        FROM inventory_ledger il
-        JOIN materials mat ON il.material_id = mat.id
-        WHERE mat.location_id IS NULL OR il.location_id = mat.location_id
-        GROUP BY il.material_id
-        HAVING SUM(il.quantity) > 0
-      ) s ON m.id = s.material_id
-      WHERE bd.bom_id = ?
-      ORDER BY m.code
-    `;
-
-    const [bomItems] = await pool.query(query, [task.quantity, bomId]);
+    // 3. 获取BOM明细及当前实时业务可用库存（含待财务过账变动，跨库位汇总）
+    const [bomItems] = await executeWithOperationalFallback(
+      pool,
+      (includePending) => ({
+        sql: `
+          SELECT
+            bd.material_id,
+            m.code as material_code,
+            m.name as material_name,
+            m.specs as material_specs,
+            (bd.quantity / COALESCE(NULLIF(bd.base_quantity, 0), 1)) as unit_usage,
+            ((bd.quantity / COALESCE(NULLIF(bd.base_quantity, 0), 1)) * ?) as plan_quantity,
+            u.name as unit_name,
+            u.id as unit_id,
+            COALESCE(s.quantity, 0) as stock_quantity
+          FROM bom_details bd
+          JOIN materials m ON bd.material_id = m.id
+          LEFT JOIN units u ON m.unit_id = u.id
+          LEFT JOIN (
+            SELECT isb.material_id, SUM(isb.quantity) as quantity
+            FROM ${operationalLocationStockSubquery({ includePending })} isb
+            GROUP BY isb.material_id
+            HAVING SUM(isb.quantity) > 0
+          ) s ON m.id = s.material_id
+          WHERE bd.bom_id = ?
+          ORDER BY m.code
+        `,
+        params: [task.quantity, bomId],
+      }),
+      'query'
+    );
 
     ResponseHandler.success(res, bomItems);
   } catch (error) {

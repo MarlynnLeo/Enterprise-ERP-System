@@ -353,5 +353,6 @@
   "20261203000001_operational_stock_include_pending.js": "4a53bc26a75dd5e180a51f6778cdab3ba1de8de9e38981ad916d832b1993d449",
   "20261207103000_unify_cas_chart_and_leaf_accounts.js": "b244e755f53971a1f265cc5aae06dbe99f3def9c47deeae511a3786c13279357",
   "20261207110000_add_order_currency_and_advance_expense_fields.js": "e42754949fa21233e9fc76221c2c16b29e139cf18086016a5f795f12de3ef1f6",
-  "20261207113000_add_receivable_ledger_menu.js": "df5e5657a1dffc670720c247d216b550d1c5ae1600d9bb0807797471af8a3be9"
+  "20261207113000_add_receivable_ledger_menu.js": "df5e5657a1dffc670720c247d216b550d1c5ae1600d9bb0807797471af8a3be9",
+  "20261214103000_reconcile_audit_menus_and_archive_legacy_ng.js": "911f9b9cde5bd18a11562215c70cef855f8d5e21098b88d283338e335369f020"
 }

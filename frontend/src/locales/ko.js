@@ -304,6 +304,7 @@ export default {
     notificationRules: '알림 규칙',
     technicalCommunication: '기술 커뮤니케이션',
     workflow: '워크플로우 관리',
+    workflowApprovals: '내 결재함',
     codingRules: '코딩 규칙',
     documents: '문서 관리',
     businessAlerts: '업무 알림',

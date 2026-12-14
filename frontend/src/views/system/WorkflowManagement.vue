@@ -2,6 +2,7 @@
   <div class="module-page page-container">
     <PageHeader title="工作流模板" subtitle="配置业务单据的审批流程模板">
       <template #actions>
+          <el-button v-permission="'system:workflow:use'" @click="$router?.push('/system/workflow-approvals')">我的审批</el-button>
           <el-button v-permission="'system:workflow:create'" type="primary" @click="openTemplateForm()">新建模板</el-button>
       </template>
     </PageHeader>

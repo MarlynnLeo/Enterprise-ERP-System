@@ -23,11 +23,50 @@ const {
   inventoryCheckMap,
   inventoryCheckItemMap,
 } = require('../../../utils/inventory/inventoryFieldMap');
+const {
+  isMissingPostingTableError,
+  operationalLocationStockSubquery,
+} = require('../../../utils/operationalStockSql');
 
-// 统一库存查询子查询（基于 inventory_ledger 单表架构聚合计算当前库存）
-const STOCK_SUBQUERY = `(SELECT material_id, location_id, COALESCE(SUM(quantity), 0) as quantity, MAX(created_at) as updated_at FROM inventory_ledger GROUP BY material_id, location_id)`;
-// DRY: 两处引用相同子查询，统一使用 STOCK_SUBQUERY
-const SIMPLE_STOCK_SUBQUERY = STOCK_SUBQUERY;
+// 轻量沙箱（仅建了 inventory_ledger）回退用聚合子查询
+const LEGACY_LEDGER_STOCK_SUBQUERY = `(SELECT material_id, location_id, COALESCE(SUM(quantity), 0) as quantity, MAX(created_at) as last_updated FROM inventory_ledger GROUP BY material_id, location_id)`;
+
+function isMissingBalanceTableError(error) {
+  const code = String(error?.code || '').toUpperCase();
+  const message = String(error?.sqlMessage || error?.message || '');
+  return (
+    (code === 'ER_NO_SUCH_TABLE' || /no such table/i.test(message)) &&
+    /inventory_stock_balances/i.test(message)
+  );
+}
+
+/**
+ * 按“正式库存余额 + 待财务过账净变动”读取盘点账面库存快照（与 /inventory/stock 实时业务库存口径一致）；
+ * 若轻量测试环境未建过账表或余额表，则依次降级到纯余额表 / inventory_ledger。
+ */
+async function executeWithCheckStockFallback(executor, buildQuery) {
+  try {
+    const { sql, params = [] } = buildQuery(
+      operationalLocationStockSubquery({ includePending: true, withUpdatedAt: false })
+    );
+    return await executor.execute(sql, params);
+  } catch (error) {
+    if (isMissingPostingTableError(error)) {
+      try {
+        const { sql, params = [] } = buildQuery(
+          operationalLocationStockSubquery({ includePending: false, withUpdatedAt: false })
+        );
+        return await executor.execute(sql, params);
+      } catch (innerError) {
+        if (!isMissingBalanceTableError(innerError)) throw innerError;
+      }
+    } else if (!isMissingBalanceTableError(error)) {
+      throw error;
+    }
+    const { sql, params = [] } = buildQuery(LEGACY_LEDGER_STOCK_SUBQUERY);
+    return await executor.execute(sql, params);
+  }
+}
 
 // 引入库存一致性校验服务
 
@@ -484,13 +523,13 @@ const createCheck = async (req, res) => {
 
     if (selectedItems.length > 0) {
       const placeholders = selectedItems.map(() => '?').join(',');
-      const [materials] = await connection.execute(
-        `SELECT m.id as material_id, m.unit_id, COALESCE(s.quantity, 0) as system_quantity
+      const [materials] = await executeWithCheckStockFallback(connection, (stockSubquery) => ({
+        sql: `SELECT m.id as material_id, m.unit_id, COALESCE(s.quantity, 0) as system_quantity
          FROM materials m
-         LEFT JOIN ${SIMPLE_STOCK_SUBQUERY} s ON s.material_id = m.id AND s.location_id = ?
+         LEFT JOIN ${stockSubquery} s ON s.material_id = m.id AND s.location_id = ?
          WHERE m.id IN (${placeholders}) AND m.deleted_at IS NULL`,
-        [location_id, ...selectedItems.map((item) => item.materialId)]
-      );
+        params: [location_id, ...selectedItems.map((item) => item.materialId)],
+      }));
       if (materials.length !== selectedItems.length) {
         await connection.rollback();
         return ResponseHandler.error(res, '盘点物料不存在，请重新选择', 'VALIDATION_ERROR', 400);
@@ -514,10 +553,10 @@ const createCheck = async (req, res) => {
         );
       }
       if (['full', 'warehouse'].includes(check_type)) {
-        const [stockScope] = await connection.execute(
-          `SELECT material_id FROM ${SIMPLE_STOCK_SUBQUERY} s WHERE s.location_id = ?`,
-          [location_id]
-        );
+        const [stockScope] = await executeWithCheckStockFallback(connection, (stockSubquery) => ({
+          sql: `SELECT material_id FROM ${stockSubquery} s WHERE s.location_id = ?`,
+          params: [location_id],
+        }));
         if (stockScope.some((item) => !byMaterialId.has(Number(item.material_id)))) {
           await connection.rollback();
           return ResponseHandler.error(
@@ -549,16 +588,16 @@ const createCheck = async (req, res) => {
       );
     } else if (shouldPrepopulate) {
       // 为该库位的所有物料创建盘点明细条目
-      const [stockItems] = await connection.execute(
-        `SELECT
+      const [stockItems] = await executeWithCheckStockFallback(connection, (stockSubquery) => ({
+        sql: `SELECT
           s.material_id,
           s.quantity as system_quantity,
           m.unit_id
-        FROM ${SIMPLE_STOCK_SUBQUERY} as s
+        FROM ${stockSubquery} as s
         JOIN materials m ON s.material_id = m.id
         WHERE s.location_id = ?`,
-        [location_id]
-      );
+        params: [location_id],
+      }));
 
       if (stockItems.length > 0) {
         // 账面快照以该库位台账合计为准；同秒多笔的 after_quantity 无法确定末笔。
@@ -677,12 +716,12 @@ const addCheckItem = async (req, res) => {
       );
     }
 
-    const [stockRows] = await connection.execute(
-      `SELECT COALESCE(SUM(quantity), 0) as quantity
-       FROM inventory_ledger
-       WHERE material_id = ? AND location_id = ?`,
-      [materialId, check.location_id]
-    );
+    const [stockRows] = await executeWithCheckStockFallback(connection, (stockSubquery) => ({
+      sql: `SELECT COALESCE(SUM(s.quantity), 0) as quantity
+       FROM ${stockSubquery} s
+       WHERE s.material_id = ? AND s.location_id = ?`,
+      params: [materialId, check.location_id],
+    }));
     const systemQuantity = parseFloat(stockRows[0]?.quantity || 0);
     const material = materialRows[0];
 
@@ -864,12 +903,15 @@ const updateCheck = async (req, res) => {
             await connection.rollback();
             return ResponseHandler.error(res, '盘点明细中存在重复物料', 'DUPLICATE_ITEM', 409);
           }
-          const [materialRows] = await connection.execute(
-            `SELECT m.id as material_id, m.unit_id, COALESCE(s.quantity, 0) as system_quantity
+          const [materialRows] = await executeWithCheckStockFallback(
+            connection,
+            (stockSubquery) => ({
+              sql: `SELECT m.id as material_id, m.unit_id, COALESCE(s.quantity, 0) as system_quantity
              FROM materials m
-             LEFT JOIN ${SIMPLE_STOCK_SUBQUERY} s ON s.material_id = m.id AND s.location_id = ?
+             LEFT JOIN ${stockSubquery} s ON s.material_id = m.id AND s.location_id = ?
              WHERE m.id = ? AND m.deleted_at IS NULL`,
-            [checkLocationId, materialId]
+              params: [checkLocationId, materialId],
+            })
           );
           if (materialRows.length === 0) {
             await connection.rollback();

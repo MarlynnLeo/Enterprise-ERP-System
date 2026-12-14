@@ -408,10 +408,10 @@ const getProductionPlanRequisitionStatus = async (req, res) => {
       .map((id) => toNullableInteger(id))
       .filter(Boolean);
 
-    const queryParams = ['production_plan', planId];
+    const queryParams = ['production_plan', planId, 'production_plan', planId];
     let materialFilter = '';
     if (materialIds.length > 0) {
-      materialFilter = `AND r.source_material_id IN (${materialIds.map(() => '?').join(',')})`;
+      materialFilter = `AND COALESCE(r.source_material_id, ri.material_id) IN (${materialIds.map(() => '?').join(',')})`;
       queryParams.push(...materialIds);
     }
 
@@ -420,20 +420,33 @@ const getProductionPlanRequisitionStatus = async (req, res) => {
          r.id,
          r.requisition_number,
          r.status,
-         r.source_material_id,
+         COALESCE(r.source_material_id, ri.material_id) AS source_material_id,
          r.created_at,
          po.id AS order_id,
          po.order_no,
          po.status AS order_status
        FROM purchase_requisitions r
+       INNER JOIN purchase_requisition_items ri ON ri.requisition_id = r.id
        LEFT JOIN purchase_orders po
          ON po.requisition_id = r.id
         AND po.deleted_at IS NULL
-       WHERE r.source_type = ?
-         AND r.source_id = ?
-         AND r.source_material_id IS NOT NULL
-         AND r.status NOT IN ('cancelled', 'rejected')
+       WHERE r.status NOT IN ('cancelled', 'rejected')
          AND r.deleted_at IS NULL
+         AND (
+           (
+             r.source_type = ?
+             AND r.source_id = ?
+             AND (r.source_material_id IS NULL OR r.source_material_id = ri.material_id)
+           )
+           OR EXISTS (
+             SELECT 1
+             FROM document_links dl
+             WHERE dl.source_type = ?
+               AND dl.source_id = ?
+               AND dl.target_type = 'purchase_requisition'
+               AND dl.target_id = r.id
+           )
+         )
          ${materialFilter}
        ORDER BY r.created_at DESC`,
       queryParams

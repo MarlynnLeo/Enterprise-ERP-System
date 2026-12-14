@@ -14,6 +14,7 @@ const {
 } = require('../../../services/business/MaterialCalculationService');
 const BomExplosionService = require('../../../services/BomExplosionService');
 const { PRODUCTION_STATUS_KEYS } = require('../../../constants/systemConstants');
+const { ACTIVE_PURCHASING_ORDER_STATUSES } = require('../../../constants/purchaseConstants');
 const ScopeGuard = require('../../../authorization/ScopeGuard');
 const Precision = require('../../../utils/precision');
 const { roundQuantity } = require('../../../utils/quantity');
@@ -228,9 +229,21 @@ exports.getMaterialShortageSummary = async (req, res) => {
                 WHERE pri.material_id = m.id
                   AND pr.status NOT IN ('cancelled', 'rejected')
                   AND pr.deleted_at IS NULL
-                  AND pr.source_type = 'production_plan'
-                  AND pr.source_id = pp.id
-                  AND (pr.source_material_id IS NULL OR pr.source_material_id = m.id)
+                  AND (
+                    (
+                      pr.source_type = 'production_plan'
+                      AND pr.source_id = pp.id
+                      AND (pr.source_material_id IS NULL OR pr.source_material_id = m.id)
+                    )
+                    OR EXISTS (
+                      SELECT 1
+                      FROM document_links dl
+                      WHERE dl.source_type = 'production_plan'
+                        AND dl.source_id = pp.id
+                        AND dl.target_type = 'purchase_requisition'
+                        AND dl.target_id = pr.id
+                    )
+                  )
               ) THEN 'requested'
               ELSE 'pending'
             END as purchase_status
@@ -248,23 +261,30 @@ exports.getMaterialShortageSummary = async (req, res) => {
           LEFT JOIN (
             SELECT
               poi.material_id,
-              SUM(GREATEST(COALESCE(poi.quantity, 0) - COALESCE(poi.received_quantity, 0), 0)) as pending_receipt_quantity
+              SUM(GREATEST(COALESCE(poi.quantity, 0) - COALESCE(poi.warehoused_quantity, 0), 0)) as pending_receipt_quantity
             FROM purchase_orders po
             INNER JOIN purchase_order_items poi ON po.id = poi.order_id
-            WHERE po.status IN ('approved', 'partial_received')
+            WHERE po.status IN (?)
               AND po.deleted_at IS NULL
+              AND po.order_no NOT LIKE 'NG-%'
             GROUP BY poi.material_id
           ) po_pending ON po_pending.material_id = ppm.material_id
           ${scopeClause.join || ''}
           WHERE pp.status IN (?)
             AND pp.deleted_at IS NULL
+            AND pp.code NOT LIKE 'NG-%'
             AND ppm.material_id IS NOT NULL
             AND GREATEST(0, COALESCE(ppm.required_quantity, 0) - COALESCE(ppm.issue_quantity, 0)) > 0
             ${scopeClause.where || ''}
             ${searchWhereClause}
           ORDER BY m.id ASC, pp.start_date ASC, pp.created_at ASC, pp.id ASC
         `,
-        params: [activeStatuses, ...(scopeClause.params || []), ...searchParams],
+        params: [
+          ACTIVE_PURCHASING_ORDER_STATUSES,
+          activeStatuses,
+          ...(scopeClause.params || []),
+          ...searchParams,
+        ],
       }),
       'query'
     );

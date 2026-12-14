@@ -121,7 +121,13 @@ const router = createRouter({
         },
         {
           path: 'workflow/approvals',
-          redirect: '/system/workflow'
+          name: 'workflowApprovals',
+          component: () => import('../views/system/WorkflowApprovals.vue'),
+          meta: {
+            requiresAuth: true,
+            title: '我的审批',
+            permission: ['system:workflow:use', 'system:workflow']
+          }
         },
         systemRoute,
         equipmentRoute,

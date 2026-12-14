@@ -230,6 +230,7 @@ const CORE_MENUS = [
     component: 'production/EquipmentMonitoring',
     permission: 'production:equipment',
     sort_order: 6,
+    visible: 0,
     parentPath: '/production',
   },
   {
@@ -358,6 +359,7 @@ const CORE_MENUS = [
     component: 'inventory/ManualTransaction',
     permission: 'inventory:manual-transaction',
     sort_order: 6,
+    visible: 0,
     parentPath: '/inventory',
   },
   {
@@ -593,7 +595,7 @@ const CORE_MENUS = [
     parentPath: '/quality',
   },
   {
-    name: '换货单',
+    name: '供应商换货单',
     path: '/quality/replacement-orders',
     component: 'quality/ReplacementOrders',
     permission: 'quality:replacement',
@@ -1179,6 +1181,14 @@ const CORE_MENUS = [
     parentPath: '/system',
   },
   {
+    name: '我的审批',
+    path: '/system/workflow-approvals',
+    component: 'system/WorkflowApprovals',
+    permission: 'system:workflow:use',
+    sort_order: 8,
+    parentPath: '/system',
+  },
+  {
     name: '编码规则',
     path: '/system/coding-rules',
     component: 'system/CodingRules',
@@ -1208,6 +1218,14 @@ const CORE_MENUS = [
     component: 'system/NotificationRules',
     permission: 'system:notification-rules',
     sort_order: 12,
+    parentPath: '/system',
+  },
+  {
+    name: '数据备份',
+    path: '/system/backup',
+    component: 'system/Backup',
+    permission: 'system:backup:view',
+    sort_order: 13,
     parentPath: '/system',
   },
 ];

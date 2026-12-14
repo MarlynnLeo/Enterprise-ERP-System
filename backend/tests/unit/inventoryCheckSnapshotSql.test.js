@@ -162,6 +162,41 @@ test('soft deleted counts are not returned by the detail query', async () => {
   expect(res.status).toHaveBeenCalledWith(404);
 });
 
+test('includes pending finance-unapproved movements in warehouse book snapshot when operational tables exist', async () => {
+  fixture.exec(`
+    CREATE TABLE inventory_stock_balances (
+      id INTEGER PRIMARY KEY, material_id INTEGER, location_id INTEGER, batch_number TEXT, quantity NUMERIC
+    );
+    CREATE TABLE inventory_posting_documents (
+      id INTEGER PRIMARY KEY, finance_status TEXT, posting_kind TEXT
+    );
+    CREATE TABLE inventory_posting_lines (
+      id INTEGER PRIMARY KEY, posting_document_id INTEGER, material_id INTEGER, location_id INTEGER,
+      signed_quantity NUMERIC, posted_quantity NUMERIC
+    );
+    INSERT INTO inventory_stock_balances VALUES (1, 1, 1, 'B1', 5), (2, 2, 1, 'B2', 7);
+    INSERT INTO inventory_posting_documents VALUES (101, 'pending', 'movement');
+    INSERT INTO inventory_posting_lines VALUES (201, 101, 1, 1, 12, NULL);
+  `);
+  const res = response();
+  await controller.createCheck(
+    request({
+      locationId: 1,
+      checkDate: '2026-10-31',
+      checkType: 'random',
+      items: [{ materialId: 1, bookQuantity: 17, actualQuantity: 17 }],
+    }),
+    res
+  );
+  expect(res.status).toHaveBeenCalledWith(201);
+  const checkId = res.json.mock.calls[0][0].data.id;
+  expect(
+    fixture
+      .prepare('SELECT system_quantity, actual_quantity, difference FROM inventory_check_items WHERE check_id=?')
+      .get(checkId)
+  ).toEqual({ system_quantity: 17, actual_quantity: 17, difference: 0 });
+});
+
 test.each(['addCheckItem', 'submitCheckResult', 'adjustInventory'])('%s denies an inaccessible count before any query or movement', async action => {
   ScopeGuard.assertAccess.mockResolvedValueOnce(false);
   const res = response();

@@ -6,6 +6,7 @@
 const { pool } = require('../../config/db');
 const Precision = require('../../utils/precision');
 const BomExplosionService = require('../BomExplosionService');
+const { ACTIVE_PURCHASING_ORDER_STATUSES } = require('../../constants/purchaseConstants');
 const {
   executeWithOperationalFallback,
   operationalLocationStockSubquery,
@@ -175,6 +176,38 @@ class MaterialReadinessService {
       issuedMap[r.material_id] = Math.max(0, Number(r.net_issued_qty) || 0);
     });
 
+    // 4c. 统计本系统活跃采购订单中的未入库在途数量（与生产计划汇总、缺料统计统一口径）
+    const purchasingMap = {};
+    try {
+      const statusPh = ACTIVE_PURCHASING_ORDER_STATUSES.map(() => '?').join(',');
+      const [purchasingRows] = await pool.query(
+        `SELECT poi.material_id,
+                SUM(GREATEST(COALESCE(poi.quantity, 0) - COALESCE(poi.warehoused_quantity, 0), 0)) AS purchasing_qty
+         FROM purchase_order_items poi
+         INNER JOIN purchase_orders po ON po.id = poi.order_id
+         WHERE poi.material_id IN (${materialPh})
+           AND po.deleted_at IS NULL
+           AND po.order_no NOT LIKE 'NG-%'
+           AND po.status IN (${statusPh})
+         GROUP BY poi.material_id`,
+        [...materialIds, ...ACTIVE_PURCHASING_ORDER_STATUSES]
+      );
+      (purchasingRows || []).forEach((r) => {
+        purchasingMap[r.material_id] = Math.max(0, Number(r.purchasing_qty) || 0);
+      });
+    } catch (error) {
+      const code = String(error?.code || '').toUpperCase();
+      const message = String(error?.sqlMessage || error?.message || '');
+      if (
+        !(
+          (code === 'ER_NO_SUCH_TABLE' || /no such table/i.test(message)) &&
+          /(purchase_orders|purchase_order_items)/i.test(message)
+        )
+      ) {
+        throw error;
+      }
+    }
+
     // 5. 汇总结果
     const details = [...requirements.values()].map((item) => {
       const grossRequiredQty = Precision.mul(item.unit_quantity, task.quantity);
@@ -184,6 +217,7 @@ class MaterialReadinessService {
       if (stockBudget && !stockBudget.has(key)) stockBudget.set(key, stockMap[key] || 0);
       const availableQty = stockBudget ? stockBudget.get(key) : stockMap[key] || 0;
       const shortageQty = Math.max(0, Precision.sub(requiredQty, availableQty));
+      const purchasingQty = purchasingMap[item.material_id] || 0;
       if (stockBudget) stockBudget.set(key, Math.max(0, Precision.sub(availableQty, requiredQty)));
       return {
         bom_detail_id: item.bom_detail_id,
@@ -198,6 +232,7 @@ class MaterialReadinessService {
         required_qty: requiredQty,
         available_qty: availableQty,
         shortage_qty: shortageQty,
+        purchasing_qty: purchasingQty,
         is_ready: shortageQty === 0,
       };
     });

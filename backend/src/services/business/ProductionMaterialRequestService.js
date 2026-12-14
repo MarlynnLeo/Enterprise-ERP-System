@@ -23,6 +23,7 @@ const INPUT_FIELDS = new Set([
   'fromUnitId',
   'quantity',
   'returnLocationId',
+  'defectiveReturn',
   'reason',
   'remark',
 ]);
@@ -60,6 +61,7 @@ function normalizeRequest(taskId, input) {
   )
     throw invalid('申请备注需为1000字以内的文本');
   const exchange = input.requestType === 'exchange';
+  const defectiveReturn = !exchange && Boolean(input.defectiveReturn);
   return {
     taskId: safeParseId(taskId, '生产任务'),
     requestType: input.requestType,
@@ -67,7 +69,9 @@ function normalizeRequest(taskId, input) {
     toUnitId: optionalId(input.toUnitId, '申请物料单位'),
     fromMaterialId: exchange ? safeParseId(input.fromMaterialId, '退回物料') : null,
     fromUnitId: exchange ? optionalId(input.fromUnitId, '退回物料单位') : null,
-    returnLocationId: exchange ? safeParseId(input.returnLocationId, '退回仓库') : null,
+    returnLocationId:
+      exchange || defectiveReturn ? safeParseId(input.returnLocationId, '退回仓库') : null,
+    ...(defectiveReturn ? { defectiveReturn: true } : {}),
     quantity,
     reason: input.reason.trim(),
     remark: input.remark?.trim() || '',
@@ -132,7 +136,7 @@ async function createInTransaction(connection, request, payload) {
     !(await DataScopeService.canAccessLocation(request, toMaterial.location_id))
   )
     throw new BusinessError('无权向该仓库申请物料', null, 'FORBIDDEN', 403);
-  if (payload.requestType === 'exchange') {
+  if (payload.requestType === 'exchange' || payload.defectiveReturn) {
     const [locations] = await connection.execute(
       'SELECT id FROM locations WHERE id = ? AND status = 1 AND deleted_at IS NULL FOR SHARE',
       [payload.returnLocationId]
@@ -183,6 +187,26 @@ async function createInTransaction(connection, request, payload) {
           unitId: Number(materials.get(payload.fromMaterialId).unit_id),
           locationId: payload.returnLocationId,
           remark: payload.reason,
+        },
+      ],
+    });
+  } else if (payload.defectiveReturn) {
+    inbound = await InventoryInboundCreateService.createInTransaction(connection, request, {
+      inboundDate: date,
+      inboundType: 'defective_return',
+      status: 'draft',
+      locationId: payload.returnLocationId,
+      referenceType: 'production_task',
+      referenceId: payload.taskId,
+      referenceNo: task.code,
+      remark: `【不良退回】${outbound.outboundNo}；产线退回来料不良物料，关联补料申请。${payload.remark || payload.reason}`,
+      items: [
+        {
+          materialId: payload.toMaterialId,
+          quantity: payload.quantity,
+          unitId: Number(toMaterial.unit_id),
+          locationId: payload.returnLocationId,
+          remark: `来料不良退回 - ${payload.remark || payload.reason}`,
         },
       ],
     });

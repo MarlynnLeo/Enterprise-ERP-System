@@ -33,6 +33,26 @@ function normalizeSource(data, materials) {
   return { sourceType, sourceId, sourceMaterialId };
 }
 
+function normalizeSourcePlanIds(rawPlanIds) {
+  if (!Array.isArray(rawPlanIds)) return [];
+  const uniqueIds = [];
+  const seen = new Set();
+  for (const raw of rawPlanIds) {
+    const id = normalizeId(raw);
+    if (id !== null && !seen.has(id)) {
+      seen.add(id);
+      uniqueIds.push(id);
+    }
+  }
+  return uniqueIds;
+}
+
+function isMissingDocumentLinksError(error) {
+  const code = String(error?.code || '').toUpperCase();
+  const message = String(error?.sqlMessage || error?.message || '');
+  return (code === 'ER_NO_SUCH_TABLE' || /no such table/i.test(message)) && /document_links/i.test(message);
+}
+
 async function findSourceRequisition(connection, source, lock = false) {
   if (!source) return null;
   const [rows] = await connection.execute(
@@ -112,6 +132,7 @@ const PurchaseRequisitionService = {
         data.materials ?? data.items
       );
       source = normalizeSource(data, materials);
+      const sourcePlanIds = normalizeSourcePlanIds(data.source_plan_ids);
       if (
         source &&
         !(await ScopeGuard.assertAccess(connection, request, source.sourceType, source.sourceId, {
@@ -119,6 +140,39 @@ const PurchaseRequisitionService = {
         }))
       )
         throw forbidden('无权为该来源单据创建采购申请');
+
+      let linkedPlans = [];
+      if (sourcePlanIds.length > 0) {
+        for (const planId of sourcePlanIds) {
+          if (
+            !(await ScopeGuard.assertAccess(connection, request, 'production_plan', planId, {
+              accessMode: 'read',
+            }))
+          ) {
+            throw forbidden('无权为该来源生产计划创建采购申请');
+          }
+        }
+        const placeholders = sourcePlanIds.map(() => '?').join(',');
+        const [planRows] = await connection.execute(
+          `SELECT id, code FROM production_plans WHERE id IN (${placeholders}) AND deleted_at IS NULL`,
+          sourcePlanIds
+        );
+        linkedPlans = planRows || [];
+      }
+
+      if (!source && linkedPlans.length === 1 && materials.length === 1) {
+        source = {
+          sourceType: 'production_plan',
+          sourceId: Number(linkedPlans[0].id),
+          sourceMaterialId: Number(materials[0].material_id),
+        };
+      }
+
+      const effectiveSourceType =
+        source?.sourceType || (linkedPlans.length === 1 ? 'production_plan' : null);
+      const effectiveSourceId =
+        source?.sourceId || (linkedPlans.length === 1 ? Number(linkedPlans[0].id) : null);
+      const effectiveSourceMaterialId = source?.sourceMaterialId || null;
       const existing = await findSourceRequisition(connection, source, true);
       if (existing) {
         if (
@@ -180,9 +234,9 @@ const PurchaseRequisitionService = {
           data.contract_code || null,
           realName,
           remarks,
-          source?.sourceType || null,
-          source?.sourceId || null,
-          source?.sourceMaterialId || null,
+          effectiveSourceType,
+          effectiveSourceId,
+          effectiveSourceMaterialId,
           owner.created_by,
         ]
       );
@@ -202,6 +256,39 @@ const PurchaseRequisitionService = {
             line.quantity,
           ]
         );
+      }
+      const plansToLink = [...linkedPlans];
+      if (
+        source?.sourceType === 'production_plan' &&
+        source?.sourceId &&
+        !plansToLink.some((p) => Number(p.id) === Number(source.sourceId))
+      ) {
+        const [singlePlanRows] = await connection.execute(
+          'SELECT id, code FROM production_plans WHERE id = ? AND deleted_at IS NULL LIMIT 1',
+          [source.sourceId]
+        );
+        if (singlePlanRows[0]) plansToLink.push(singlePlanRows[0]);
+      }
+      if (plansToLink.length > 0) {
+        try {
+          for (const plan of plansToLink) {
+            await connection.execute(
+              `INSERT IGNORE INTO document_links
+               (source_type, source_id, source_code, target_type, target_id, target_code, link_type, remark, created_by)
+               VALUES ('production_plan', ?, ?, 'purchase_requisition', ?, ?, 'generate', ?, ?)`,
+              [
+                Number(plan.id),
+                plan.code || null,
+                result.insertId,
+                requisitionNumber,
+                '生产计划缺料汇总生成采购申请',
+                owner.created_by || null,
+              ]
+            );
+          }
+        } catch (linkError) {
+          if (!isMissingDocumentLinksError(linkError)) throw linkError;
+        }
       }
       const requisition = await this.getById(result.insertId, connection);
       if (ownsTransaction) await connection.commit();

@@ -254,6 +254,44 @@ test('supplement creates one draft and no return document', async () => {
   expect(count('inventory_inbound')).toBe(0);
 });
 
+test('supplement with defectiveReturn creates both supplement outbound and defective_return inbound atomically', async () => {
+  const req = {
+    ...request(),
+    userPermissions: ['production:supplement:create'],
+    headers: { 'idempotency-key': 'supplement-defective-1' },
+  };
+  const result = await service.create(
+    req,
+    8,
+    {
+      requestType: 'supplement',
+      toMaterialId: 302,
+      toUnitId: 1,
+      quantity: 3,
+      defectiveReturn: true,
+      returnLocationId: 10,
+      reason: '来料不良',
+      remark: '外观破损退回隔离仓',
+    },
+    'supplement-defective-1'
+  );
+  expect(result).toMatchObject({
+    status: 'draft',
+    outboundId: 1,
+    outboundNo: 'OUT-1',
+    inboundId: 1,
+    inboundNo: 'IN-2',
+    outboundStatus: 'draft',
+    inboundStatus: 'draft',
+  });
+  expect(
+    database.prepare('SELECT inbound_type, location_id FROM inventory_inbound').get()
+  ).toMatchObject({
+    inbound_type: 'defective_return',
+    location_id: 10,
+  });
+});
+
 test('failure while writing the second document rolls back both documents and the receipt', async () => {
   failInboundItem = true;
   await expect(service.create(request(), 8, body(), 'exchange-1')).rejects.toMatchObject({
