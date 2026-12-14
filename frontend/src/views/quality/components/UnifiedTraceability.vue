@@ -74,33 +74,6 @@
       </template>
     </FinanceQueryCard>
 
-    <!-- 最近批次 -->
-    <div class="test-cases mt-10">
-      <div class="flex-row mb-sm">
-        <span class="text-regular text-sm">最近批次: </span>
-        <el-button
-          size="small"
-          type="success"
-          plain
-          @click="() => loadLatestBatches({ silent: false })"
-          class="ml-sm"
-        >
-          <el-icon><Refresh /></el-icon> 刷新最新批次
-        </el-button>
-      </div>
-      <el-button
-        v-for="batch in latestBatches"
-        :key="batch.id"
-        size="small"
-        type="primary"
-        plain
-        class="chip-gap"
-        @click="loadLatestBatch(batch)"
-      >
-        {{ batch.label }}
-      </el-button>
-    </div>
-
     <!-- 按物料/关键字检索到多个批次时的候选选择列表 -->
     <el-card v-if="candidateBatches.length > 0 && !traceabilityData" class="stack-card mt-10">
       <template #header>
@@ -363,7 +336,7 @@
     <!-- 空状态 -->
     <EmptyState
       v-else-if="candidateBatches.length === 0"
-      description="输入物料编码/名称（无需记忆批次号）或直接点击上方最近批次即可查询追溯"
+      description="输入物料编码/名称或选择批次号即可查询完整追溯链路"
       :image-size="200"
     />
   </div>
@@ -371,10 +344,10 @@
 
 <script setup>
 import { getApiErrorMessage } from '@/utils/errorHandler'
-import { ref, computed, watch, onMounted } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus/es/components/message/index'
-import { Refresh, Download } from '@element-plus/icons-vue'
+import { Download } from '@element-plus/icons-vue'
 import { qualityApi } from '@/api/quality'
 import {
   getCommonStatusText,
@@ -403,7 +376,6 @@ const loading = ref(false)
 const traceabilityData = ref(null)
 const hasData = computed(() => !!traceabilityData.value)
 
-const latestBatches = ref([])
 const batchOptions = ref([])
 const batchOptionsLoading = ref(false)
 const candidateBatches = ref([])
@@ -823,39 +795,6 @@ const resetSearch = () => {
   traceabilityData.value = null
 }
 
-const loadLatestBatch = (batch) => {
-  searchForm.value.materialCode = batch.materialCode
-  searchForm.value.batchNumber = batch.batchNumber
-  candidateBatches.value = []
-  handleSearch()
-}
-
-// 获取最新批次
-const loadLatestBatches = async ({ silent = false } = {}) => {
-  try {
-    const response = await qualityApi.traceability.getLatestBatches({ limit: 8 })
-    const batches = normalizeBatchList(response)
-    if (batches.length) {
-      latestBatches.value = batches.map((batch, index) => ({
-        id: index + 1,
-        label: batch.materialName
-          ? `${batch.materialCode} (${batch.materialName}) - ${batch.batchNumber}`
-          : `${batch.materialCode} - ${batch.batchNumber}`,
-        materialCode: batch.materialCode,
-        batchNumber: batch.batchNumber
-      }))
-      if (!silent) {
-        ElMessage.success('已加载最新批次')
-      }
-    }
-  } catch {
-    latestBatches.value = []
-    if (!silent) {
-      ElMessage.error('获取最新批次失败')
-    }
-  }
-}
-
 // 导出报告
 const exportReport = async () => {
   if (!traceabilityData.value) {
@@ -942,10 +881,6 @@ watch(
   },
   { immediate: true }
 )
-
-onMounted(() => {
-  void loadLatestBatches({ silent: true })
-})
 </script>
 
 <style scoped>
@@ -974,12 +909,6 @@ onMounted(() => {
 
 .search-section {
   padding: 10px 0;
-}
-
-.test-cases {
-  padding: 10px;
-  background: var(--color-bg-hover);
-  border-radius: var(--radius-sm);
 }
 
 .trace-material-input {
