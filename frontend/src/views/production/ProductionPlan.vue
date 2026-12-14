@@ -413,9 +413,10 @@ const filteredSummaryStats = computed(() => {
     (acc, item) => {
       acc.required += Number(item.requiredQuantity) || 0
       acc.shortage += Number(item.shortageQuantity) || 0
+      acc.purchasing += Number(item.purchasingQuantity) || 0
       return acc
     },
-    { required: 0, shortage: 0 }
+    { required: 0, shortage: 0, purchasing: 0 }
   )
 })
 
@@ -452,6 +453,7 @@ const summaryColumnWidths = computed(() => {
     name: calcSummaryColWidth('物料名称', rows.map((r) => r.name || ''), 160, 320),
     specification: calcSummaryColWidth('规格型号', rows.map((r) => r.specification || '-'), 180, 360),
     unit: unitWidth,
+    purchasing: calcSummaryColWidth('采购中', rows.map((r) => formatQuantity(r.purchasingQuantity || 0)), 88, 130),
     planBreakdown: calcSummaryColWidth('涉及计划明细', rows.map((r) => formatPlanBreakdown(r)), 240, 480),
   }
 })
@@ -470,6 +472,11 @@ const getSummaryTableTotals = ({ columns, data }) => {
     }
     if (column.property === 'shortageQuantity') {
       const total = data.reduce((sum, row) => sum + (Number(row.shortageQuantity) || 0), 0)
+      sums[index] = formatQuantity(total)
+      return
+    }
+    if (column.property === 'purchasingQuantity') {
+      const total = data.reduce((sum, row) => sum + (Number(row.purchasingQuantity) || 0), 0)
       sums[index] = formatQuantity(total)
       return
     }
@@ -536,6 +543,7 @@ const openSummaryPurchaseDialog = (rows) => {
         requiredQuantity: requiredQty,
         availableQuantity: Number(row.availableQuantity) || 0,
         shortageQuantity: shortageQty,
+        purchasingQuantity: Number(row.purchasingQuantity) || 0,
         quantity: Math.round(defaultQty * 100) / 100,
       }
     }),
@@ -2674,12 +2682,15 @@ onBeforeUnmount(() => {
               </div>
             </div>
             <div class="summary-kpi-card">
-              <div class="summary-kpi-label">合计缺料</div>
+              <div class="summary-kpi-label">合计缺料 / 采购中</div>
               <div
                 class="summary-kpi-value"
                 :class="(planMaterialSummaryData.summary?.totalShortageQuantity || 0) > 0 ? 'text-danger' : 'text-success'"
               >
                 {{ formatQuantity(planMaterialSummaryData.summary?.totalShortageQuantity || 0) }}
+                <span class="text-secondary summary-kpi-sub">
+                  (采购中 {{ formatQuantity(planMaterialSummaryData.summary?.totalPurchasingQuantity || 0) }})
+                </span>
               </div>
             </div>
           </div>
@@ -2700,7 +2711,8 @@ onBeforeUnmount(() => {
             <span class="summary-filter-meta">
               当前显示 {{ filteredSummaryMaterials.length }} 种物料 ·
               需求合计 <strong>{{ formatQuantity(filteredSummaryStats.required) }}</strong> ·
-              缺料合计 <strong :class="filteredSummaryStats.shortage > 0 ? 'text-danger' : 'text-success'">{{ formatQuantity(filteredSummaryStats.shortage) }}</strong>
+              缺料合计 <strong :class="filteredSummaryStats.shortage > 0 ? 'text-danger' : 'text-success'">{{ formatQuantity(filteredSummaryStats.shortage) }}</strong> ·
+              采购中合计 <strong>{{ formatQuantity(filteredSummaryStats.purchasing) }}</strong>
             </span>
             <el-button
               v-permission="'purchase:requisitions:create'"
@@ -2755,6 +2767,13 @@ onBeforeUnmount(() => {
                 </span>
               </template>
             </el-table-column>
+            <el-table-column prop="purchasingQuantity" label="采购中" :width="summaryColumnWidths.purchasing" align="right" show-overflow-tooltip>
+              <template #default="{ row }">
+                <span :class="Number(row.purchasingQuantity) > 0 ? 'text-primary font-weight-600' : 'text-secondary'">
+                  {{ formatQuantity(row.purchasingQuantity || 0) }}
+                </span>
+              </template>
+            </el-table-column>
             <el-table-column v-if="authStore.hasPermission('purchase:requisitions:create')" label="采购" width="84" align="center">
               <template #default="{ row }">
                 <el-button
@@ -2782,7 +2801,7 @@ onBeforeUnmount(() => {
       v-model="summaryPurchaseDialogVisible"
       title="采购申请确认"
       mode="form"
-      width="min(960px, 92vw)"
+      width="min(1040px, 94vw)"
     >
       <div class="summary-purchase-dialog-body">
         <el-alert
@@ -2840,6 +2859,13 @@ onBeforeUnmount(() => {
             <template #default="{ row }">
               <span :class="Number(row.shortageQuantity) > 0 ? 'text-danger' : 'text-success'">
                 {{ formatQuantity(row.shortageQuantity) }}
+              </span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="purchasingQuantity" label="采购中" width="90" align="right">
+            <template #default="{ row }">
+              <span :class="Number(row.purchasingQuantity) > 0 ? 'text-primary font-weight-600' : 'text-secondary'">
+                {{ formatQuantity(row.purchasingQuantity || 0) }}
               </span>
             </template>
           </el-table-column>

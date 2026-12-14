@@ -11,11 +11,23 @@ const { roundQuantity } = require('../../utils/quantity');
 const Precision = require('../../utils/precision');
 const BomExplosionService = require('../BomExplosionService');
 const { PRODUCTION_STATUS_KEYS, getProductionStatusText } = require('../../constants/systemConstants');
+const { PURCHASE_STATUS } = require('../../constants/purchaseConstants');
 
 const MATERIAL_ALLOCATION_PLAN_STATUSES = Object.freeze([
   PRODUCTION_STATUS_KEYS.MATERIAL_ISSUED,
   PRODUCTION_STATUS_KEYS.IN_PROGRESS,
   PRODUCTION_STATUS_KEYS.INSPECTION,
+]);
+
+const ACTIVE_PURCHASING_ORDER_STATUSES = Object.freeze([
+  PURCHASE_STATUS.PENDING,
+  PURCHASE_STATUS.CONFIRMED,
+  PURCHASE_STATUS.APPROVED,
+  PURCHASE_STATUS.PARTIAL_RECEIVED,
+  PURCHASE_STATUS.RECEIVED,
+  PURCHASE_STATUS.INSPECTING,
+  PURCHASE_STATUS.INSPECTED,
+  PURCHASE_STATUS.WAREHOUSING,
 ]);
 
 const SKIPPED_SUMMARY_PLAN_STATUSES = new Set([
@@ -137,6 +149,43 @@ async function loadMaterialStockSnapshot(materialIds = [], excludePlanIds = []) 
   }
 
   return { dynamicStockMap, originalStockMap };
+}
+
+/**
+ * 统计本系统有效采购订单中的未入库数量（排除老系统导入的 NG-* 历史归档单及草稿/已完成/已取消单）
+ * 按 quantity - warehoused_quantity 计算，确保到货待检尚未入库的物料在入账前持续计入“采购中”。
+ */
+async function loadMaterialPurchasingSnapshot(materialIds = []) {
+  const uniqueIds = [
+    ...new Set((materialIds || []).map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0)),
+  ];
+  const purchasingMap = new Map();
+  if (!uniqueIds.length) {
+    return purchasingMap;
+  }
+
+  const [rows] = await pool.query(
+    `
+    SELECT poi.material_id,
+      SUM(GREATEST(COALESCE(poi.quantity, 0) - COALESCE(poi.warehoused_quantity, 0), 0)) AS purchasing_quantity
+    FROM purchase_order_items poi
+    INNER JOIN purchase_orders po ON po.id = poi.order_id
+    WHERE poi.material_id IN (?)
+      AND po.deleted_at IS NULL
+      AND po.order_no NOT LIKE 'NG-%'
+      AND po.status IN (?)
+    GROUP BY poi.material_id
+    `,
+    [uniqueIds, ACTIVE_PURCHASING_ORDER_STATUSES]
+  );
+
+  for (const row of rows || []) {
+    const qty = roundQuantity(Math.max(Number(row.purchasing_quantity) || 0, 0));
+    if (qty > 0) {
+      purchasingMap.set(Number(row.material_id), qty);
+    }
+  }
+  return purchasingMap;
 }
 
 /**
@@ -373,6 +422,7 @@ async function summarizePlansMaterialRequirements(planIds = []) {
         totalAvailableQuantity: 0,
         totalAllocatedQuantity: 0,
         totalShortageQuantity: 0,
+        totalPurchasingQuantity: 0,
       },
     };
   }
@@ -477,10 +527,11 @@ async function summarizePlansMaterialRequirements(planIds = []) {
   }
 
   const includedPlanIds = includedPlans.map((p) => p.id);
-  const { dynamicStockMap, originalStockMap } = await loadMaterialStockSnapshot(
-    [...allCandidateMaterialIds],
-    includedPlanIds
-  );
+  const candidateMaterialIdList = [...allCandidateMaterialIds];
+  const [{ dynamicStockMap, originalStockMap }, purchasingMap] = await Promise.all([
+    loadMaterialStockSnapshot(candidateMaterialIdList, includedPlanIds),
+    loadMaterialPurchasingSnapshot(candidateMaterialIdList),
+  ]);
 
   const aggregated = new Map();
   const mergePlanMaterial = (plan, matId, req) => {
@@ -571,6 +622,7 @@ async function summarizePlansMaterialRequirements(planIds = []) {
       isLeaf: true,
     };
     const stock = originalStockMap.get(matId) || { stockQuantity: 0, availableQuantity: 0 };
+    const purchasingQuantity = roundQuantity(purchasingMap.get(matId) || 0);
     materials.push({
       materialId: matId,
       code: info.code,
@@ -587,6 +639,7 @@ async function summarizePlansMaterialRequirements(planIds = []) {
       availableQuantity: roundQuantity(stock.availableQuantity),
       allocatedQuantity: item.issueQuantity,
       shortageQuantity: item.shortageQuantity,
+      purchasingQuantity,
       stockStatus: item.shortageQuantity > 0 ? 'shortage' : 'sufficient',
       planCount: item.planBreakdown.length,
       planBreakdown: item.planBreakdown,
@@ -622,6 +675,9 @@ async function summarizePlansMaterialRequirements(planIds = []) {
     ),
     totalShortageQuantity: roundQuantity(
       materials.reduce((acc, m) => Precision.add(acc, m.shortageQuantity), 0)
+    ),
+    totalPurchasingQuantity: roundQuantity(
+      materials.reduce((acc, m) => Precision.add(acc, m.purchasingQuantity), 0)
     ),
   };
 

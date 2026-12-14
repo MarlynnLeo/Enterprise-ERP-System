@@ -762,7 +762,8 @@ describe('production plan detail navigation', () => {
           materialCount: 2,
           shortageMaterialCount: 1,
           totalRequiredQuantity: 180,
-          totalShortageQuantity: 50
+          totalShortageQuantity: 50,
+          totalPurchasingQuantity: 30
         },
         plans: [
           { id: 1, code: 'PP2612001', contractCode: 'HT-001' },
@@ -770,8 +771,8 @@ describe('production plan detail navigation', () => {
         ],
         skippedPlans: [],
         materials: [
-          { id: 101, code: 'M-101', name: '接线端子', specification: '2P', unit: '个', requiredQuantity: 120, stockQuantity: 70, availableQuantity: 70, shortageQuantity: 50, planBreakdown: [] },
-          { id: 102, code: 'M-102', name: '标签', specification: '标准', unit: '张', requiredQuantity: 60, stockQuantity: 100, availableQuantity: 100, shortageQuantity: 0, planBreakdown: [] }
+          { id: 101, code: 'M-101', name: '接线端子', specification: '2P', unit: '个', requiredQuantity: 120, stockQuantity: 70, availableQuantity: 70, shortageQuantity: 50, purchasingQuantity: 30, planBreakdown: [] },
+          { id: 102, code: 'M-102', name: '标签', specification: '标准', unit: '张', requiredQuantity: 60, stockQuantity: 100, availableQuantity: 100, shortageQuantity: 0, purchasingQuantity: 0, planBreakdown: [] }
         ]
       }
     })
@@ -781,13 +782,16 @@ describe('production plan detail navigation', () => {
 
     expect(wrapper.text()).not.toContain('库存状态')
     expect(wrapper.text()).toContain('一键采购申请')
+    expect(wrapper.text()).toContain('采购中')
+    expect(wrapper.text()).toContain('采购中合计 30')
 
-    // 一键采购申请优先带出缺料行，且默认申请数量为「合计」(120)，而不是缺料(50)
+    // 一键采购申请优先带出缺料行，同步带出「采购中」数量供参考，且默认申请数量保持为「合计」(120)
     wrapper.vm.openBatchSummaryPurchaseDialog()
     await flushPromises()
     expect(wrapper.vm.summaryPurchaseDialogVisible).toBe(true)
     expect(wrapper.vm.summaryPurchaseForm.contractCode).toBe('HT-001')
     expect(wrapper.vm.summaryPurchaseForm.items).toHaveLength(1)
+    expect(wrapper.vm.summaryPurchaseForm.items[0].purchasingQuantity).toBe(30)
     expect(wrapper.vm.summaryPurchaseForm.items[0].quantity).toBe(120)
 
     // 用户手工调整数量后提交

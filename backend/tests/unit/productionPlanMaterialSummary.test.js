@@ -172,6 +172,11 @@ describe('multi-plan material & shortage summary', () => {
           ],
         ];
       }
+      if (normalized.includes('FROM purchase_order_items poi')) {
+        expect(normalized).toContain("po.order_no NOT LIKE 'NG-%'");
+        expect(normalized).toContain('poi.warehoused_quantity');
+        return [[{ material_id: 9001, purchasing_quantity: 35 }]];
+      }
       throw new Error(`Unexpected SQL: ${normalized}`);
     });
 
@@ -188,6 +193,7 @@ describe('multi-plan material & shortage summary', () => {
       totalAvailableQuantity: 300, // 100 + 200
       totalAllocatedQuantity: 180, // 100 + 80
       totalShortageQuantity: 40, // 140 - 100 = 40
+      totalPurchasingQuantity: 35,
     });
     expect(result.skippedPlans).toHaveLength(1);
     expect(result.skippedPlans[0]).toMatchObject({ id: 103, code: 'PP2612004' });
@@ -200,6 +206,7 @@ describe('multi-plan material & shortage summary', () => {
       availableQuantity: 100,
       allocatedQuantity: 100,
       shortageQuantity: 40,
+      purchasingQuantity: 35,
       stockStatus: 'shortage',
       planCount: 2,
     });
@@ -226,6 +233,7 @@ describe('multi-plan material & shortage summary', () => {
     expect(housing).toMatchObject({
       requiredQuantity: 80,
       shortageQuantity: 0,
+      purchasingQuantity: 0,
       stockStatus: 'sufficient',
     });
   });
@@ -269,6 +277,9 @@ describe('multi-plan material & shortage summary', () => {
       if (normalized.startsWith('SELECT m.id as material_id')) {
         return [[{ material_id: 9010, stock_quantity: 10, available_quantity: 10 }]];
       }
+      if (normalized.includes('FROM purchase_order_items poi')) {
+        return [[{ material_id: 9010, purchasing_quantity: 20 }]];
+      }
       throw new Error(`Unexpected SQL: ${normalized}`);
     });
 
@@ -277,12 +288,14 @@ describe('multi-plan material & shortage summary', () => {
       includedPlanCount: 1,
       totalRequiredQuantity: 25,
       totalShortageQuantity: 15,
+      totalPurchasingQuantity: 20,
     });
     expect(result.materials[0]).toMatchObject({
       materialId: 9010,
       requiredQuantity: 25,
       availableQuantity: 10,
       shortageQuantity: 15,
+      purchasingQuantity: 20,
     });
   });
 
