@@ -461,17 +461,12 @@
             {{ getStatusText(currentOutbound.status) }}
           </el-tag>
         </el-descriptions-item>
-        <el-descriptions-item v-if="authStore.canViewInventoryApproval && currentOutbound.financeStatus" label="财务审核">
-          <el-tag size="small" :type="getOutboundStatusDisplay(currentOutbound).type">
-            {{ getOutboundStatusDisplay(currentOutbound).text }}
-          </el-tag>
-        </el-descriptions-item>
         <el-descriptions-item label="操作人">{{ currentOutbound.operatorName || currentOutbound.operator
           }}</el-descriptions-item>
-        <el-descriptions-item label="生产计划" v-if="currentOutbound.productionTaskCode || currentOutbound.productionPlanCode">
+        <el-descriptions-item label="生产计划" v-if="currentOutbound.productionTaskCode || currentOutbound.productionPlanCode" :span="2">
           {{ currentOutbound.productionTaskCode || currentOutbound.productionPlanCode }} - {{ currentOutbound.productionTaskProductName || currentOutbound.productionPlanName || '' }}
         </el-descriptions-item>
-        <el-descriptions-item label="备注" :span="(currentOutbound.productionTaskCode || currentOutbound.productionPlanCode) ? 1 : 2">
+        <el-descriptions-item label="备注" :span="1">
           {{ currentOutbound.remarks || '无' }}
         </el-descriptions-item>
       </el-descriptions>

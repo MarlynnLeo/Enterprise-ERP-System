@@ -38,6 +38,10 @@ const column = defineComponent({
 const global = {
   directives: { loading: () => {}, permission: () => {} },
   stubs: {
+    AppDialog: {
+      props: ['modelValue', 'title'],
+      template: '<div v-if="modelValue" data-test="cost-dialog" :data-title="title"><slot /><slot name="footer" /></div>',
+    },
     ElButton: button, ElTag: slot, ElSteps: slot, ElStep: slot, ElTooltip: slot,
     ElTimeline: slot, ElTimelineItem: slot,
     ElTable: table, ElTableColumn: column,
@@ -91,14 +95,17 @@ async function click(text) {
 }
 
 describe('inline inventory finance approval', () => {
-  test('shows source history without mutation controls to a finance reader', async () => {
+  test('shows compact status bar without inline table to a finance reader and opens cost dialog on demand', async () => {
     auth.canApproveInventoryApproval = false
     auth.canReverseInventoryApproval = false
     await openPanel()
     expect(wrapper.text()).toContain('PST-101')
-    expect(wrapper.text()).toContain('业务审核完成')
-    expect(wrapper.findAll('button').map(item => item.text())).toEqual(['刷新'])
+    expect(wrapper.find('[data-test="posting-lines"]').exists()).toBe(false)
+    expect(wrapper.findAll('button').map(item => item.text())).toEqual(['查看成本', '刷新'])
     expect(wrapper.emitted('loaded').at(-1)).toEqual(['pending'])
+    await click('查看成本')
+    expect(wrapper.find('[data-test="cost-dialog"]').exists()).toBe(true)
+    expect(wrapper.text()).toContain('业务审核完成')
   })
 
   test('does not request financial data without view permission', async () => {
@@ -117,22 +124,25 @@ describe('inline inventory finance approval', () => {
     expect(mocks.get).not.toHaveBeenCalled()
   })
 
-  test('loads the exact posting cost details before allowing approval', async () => {
+  test('loads the exact posting cost details before allowing approval and shows lines in cost dialog', async () => {
     const details = deferred()
     mocks.get.mockReturnValueOnce(details.promise)
     await openPanel()
     expect(mocks.get).toHaveBeenCalledExactlyOnceWith(101)
     expect(findButton('财务审核')).toBeUndefined()
+    expect(findButton('查看成本')).toBeUndefined()
     details.resolve({ data: { ...posting(), totalValue: '20.246912', lines: [{
       material_code: 'FROZEN-001', material_name: '已提交物料', material_specs: 'SPEC-B',
       signed_quantity: -2, unit_cost: '10.123456', total_value: '20.246912', batch_number: 'LOT-9',
     }] } })
     await flushPromises()
+    expect(wrapper.find('[data-test="posting-lines"]').exists()).toBe(false)
+    expect(findButton('财务审核').attributes('disabled')).toBeUndefined()
+    await click('查看成本')
     expect(wrapper.find('[data-test="posting-lines"]').text()).toContain('FROZEN-001')
     expect(wrapper.find('[data-column="批次"]').text()).toBe('LOT-9')
     expect(wrapper.find('[data-column="单位成本（元）"]').text()).toBe('10.123456')
     expect(wrapper.find('[data-column="变动金额（元）"]').text()).toBe('-20.25')
-    expect(findButton('财务审核').attributes('disabled')).toBeUndefined()
   })
 
   test.each([
@@ -147,6 +157,7 @@ describe('inline inventory finance approval', () => {
     expect(wrapper.find('[role="alert"]').text()).toContain('不能通过审核')
     if (fields.totalValue === '***') {
       expect(wrapper.text()).toContain('无权限')
+      await click('查看成本')
       expect(wrapper.find('[data-column="单位成本（元）"]').text()).toBe('无权限')
     }
     await click('财务审核')
@@ -241,6 +252,7 @@ describe('inline inventory finance approval', () => {
       { postingDocumentId: '91', eventType: 'finance_approved', fromStatus: 'pending', toStatus: 'approved', actorLabel: '财务丁' },
     ]
     await openPanel()
+    await click('查看成本')
     const history = wrapper.find('.approval-panel__events').text()
     expect(history).toContain('反审核驳回')
     expect(history).toContain('PST-90 · 仓库入库 IN-11-REV-1')
@@ -366,7 +378,7 @@ describe('inline inventory finance approval', () => {
     expect(mocks.getBySource).toHaveBeenCalledTimes(2)
     expect(mocks[kind]).toHaveBeenCalledTimes(1)
     expect(wrapper.text()).toContain('已反审')
-    expect(wrapper.findAll('button').map(item => item.text())).toEqual(['刷新'])
+    expect(wrapper.findAll('button').map(item => item.text())).toEqual(['查看成本', '刷新'])
     expect(wrapper.emitted('changed')).toHaveLength(1)
     expect(mocks.success).not.toHaveBeenCalled()
   })
@@ -407,14 +419,16 @@ describe('inline inventory finance approval', () => {
     expect(wrapper.text()).toContain('待审核：2 笔')
   })
 
-  test('commits events and posting lines together instead of inserting lines above events mid-load', async () => {
+  test('commits events and posting lines together and exposes cost popup only after snapshot commit', async () => {
     const details = deferred()
     mocks.get.mockReturnValueOnce(details.promise)
     await openPanel()
-    expect(wrapper.find('.approval-panel__events').exists()).toBe(false)
-    expect(wrapper.find('.approval-panel__details').exists()).toBe(false)
+    expect(findButton('查看成本')).toBeUndefined()
     details.resolve({ data: { ...posting(), totalValue: '20.246912', lines: [{ material_code: 'LOCKED-1', signed_quantity: 1, unit_cost: 5, total_value: 5 }] } })
     await flushPromises()
+    expect(findButton('查看成本')).toBeDefined()
+    expect(wrapper.find('.approval-panel__details').exists()).toBe(false)
+    await click('查看成本')
     expect(wrapper.find('.approval-panel__details').exists()).toBe(true)
     expect(wrapper.find('.approval-panel__events').exists()).toBe(true)
   })
@@ -428,8 +442,9 @@ describe('inline inventory finance approval', () => {
     })
     expect(mocks.getBySource).toHaveBeenCalledTimes(1)
     expect(mocks.get).toHaveBeenCalledTimes(1)
-    expect(wrapper.find('[data-test="posting-lines"]').text()).toContain('MAT-001')
     expect(findButton('财务审核').attributes('disabled')).toBeUndefined()
+    await click('查看成本')
+    expect(wrapper.find('[data-test="posting-lines"]').text()).toContain('MAT-001')
     await click('刷新')
     expect(mocks.getBySource).toHaveBeenCalledTimes(2)
     expect(mocks.get).toHaveBeenCalledTimes(2)

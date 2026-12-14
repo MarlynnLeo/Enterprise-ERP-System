@@ -517,13 +517,8 @@
             {{ getStatusText(currentInbound.status) }}
           </el-tag>
         </el-descriptions-item>
-        <el-descriptions-item v-if="authStore.canViewInventoryApproval && currentInbound.financeStatus" label="财务审核">
-          <el-tag size="small" :type="getInboundStatusDisplay(currentInbound).type">
-            {{ getInboundStatusDisplay(currentInbound).text }}
-          </el-tag>
-        </el-descriptions-item>
         <el-descriptions-item label="操作人">{{ currentInbound.operatorName || currentInbound.operator || '未知' }}</el-descriptions-item>
-        <el-descriptions-item label="备注" :span="authStore.canViewInventoryApproval && currentInbound.financeStatus ? 1 : 2">{{ currentInbound.remarks }}</el-descriptions-item>
+        <el-descriptions-item label="备注" :span="2">{{ currentInbound.remarks || '-' }}</el-descriptions-item>
       </el-descriptions>
       <el-divider>入库明细</el-divider>
       <el-table :data="currentInbound.items" border class="w-full" table-layout="fixed">
@@ -693,7 +688,6 @@ import { useListDetailNavigation } from '@/composables/useListDetailNavigation'
 import { usePageRequestScope } from '@/composables/usePageRequestScope'
 import { loadLocationOptions } from '@/utils/optionLoaders'
 import {
-  getInboundDisplayStatus as resolveInboundDisplayStatus,
   getInboundSingleStatus,
 } from '@/utils/inventory/outboundDisplayStatus'
 import printService from '@/services/printService'
@@ -925,10 +919,6 @@ const getStatusText = (status) => {
   if (status === 'reversed') return '已冲销'
   return getInboundOutboundStatusText(status) || status
 };
-const getInboundStatusDisplay = (row) => resolveInboundDisplayStatus(row, (status) => ({
-  text: getStatusText(status),
-  type: getStatusType(status),
-}))
 const getSingleStatusDisplay = (row) =>
   getInboundSingleStatus(
     row,

@@ -278,16 +278,6 @@
           <el-descriptions-item label="创建时间" :span="2">{{ formatDate(currentOutbound.createdAt) }}</el-descriptions-item>
         </el-descriptions>
 
-        <InventoryApprovalPanel
-          v-if="currentOutbound?.id || currentOutbound?.outboundNo"
-          source-type="sales_outbound"
-          :active="detailsVisible && !detailsLoading"
-          :source-id="currentOutbound.id"
-          :source-no="currentOutbound.outboundNo"
-          :prefetched="prefetchedOutboundApproval"
-          @changed="handleApprovalChanged"
-        />
-
         <el-divider>出库明细</el-divider>
 
         <el-table :data="currentOutbound.items || []" class="w-full" border stripe table-layout="fixed">
@@ -318,6 +308,16 @@
             </template>
           </el-table-column>
         </el-table>
+
+        <InventoryApprovalPanel
+          v-if="currentOutbound?.id || currentOutbound?.outboundNo"
+          source-type="sales_outbound"
+          :active="detailsVisible && !detailsLoading"
+          :source-id="currentOutbound.id"
+          :source-no="currentOutbound.outboundNo"
+          :prefetched="prefetchedOutboundApproval"
+          @changed="handleApprovalChanged"
+        />
       </div>
       </div>
       <template #footer>

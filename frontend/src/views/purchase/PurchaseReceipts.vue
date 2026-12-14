@@ -198,17 +198,6 @@
           type="error"
           :closable="false"
         />
-        <InventoryApprovalPanel
-          ref="receiptApprovalRef"
-          v-if="viewDialog.receipt?.id || viewDialog.receipt?.receiptNo"
-          source-type="purchase_receipt"
-          :active="viewDialog.show && !detailLoading"
-          :source-id="viewDialog.receipt.id"
-          :source-no="viewDialog.receipt.receiptNo"
-          :prefetched="prefetchedReceiptApproval"
-          @changed="loadReceipts"
-          @loaded="status => viewDialog.receipt.financeStatus = status"
-        />
 
         <el-divider content-position="center">收货物料</el-divider>
         <template v-if="!viewDialog.receipt.items || viewDialog.receipt.items.length === 0">
@@ -267,6 +256,18 @@
             </template>
           </el-table-column>
         </el-table>
+
+        <InventoryApprovalPanel
+          ref="receiptApprovalRef"
+          v-if="viewDialog.receipt?.id || viewDialog.receipt?.receiptNo"
+          source-type="purchase_receipt"
+          :active="viewDialog.show && !detailLoading"
+          :source-id="viewDialog.receipt.id"
+          :source-no="viewDialog.receipt.receiptNo"
+          :prefetched="prefetchedReceiptApproval"
+          @changed="loadReceipts"
+          @loaded="status => viewDialog.receipt.financeStatus = status"
+        />
       </div>
       <template #footer>
         <span class="dialog-footer">

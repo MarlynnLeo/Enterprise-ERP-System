@@ -1,138 +1,139 @@
 <template>
   <section v-if="showApprovalPanel" class="inventory-approval-panel" v-loading="loading">
-    <div class="approval-panel__header">
-      <div>
-        <h4 class="approval-panel__title">财务审核</h4>
-        <p class="approval-panel__subtitle">业务单据完成后，由财务审核确认存货成本与入账凭证</p>
-      </div>
-      <el-button text :loading="loading" @click="refreshApproval">刷新</el-button>
-    </div>
+    <el-alert v-if="loadError" :title="loadError" type="error" :closable="false" show-icon class="approval-panel__alert" />
+    <el-alert v-if="reviewIssue" :title="reviewIssue" type="warning" :closable="false" show-icon class="approval-panel__alert" />
 
-    <el-alert v-if="loadError" :title="loadError" type="error" :closable="false" show-icon />
-
-    <el-steps :active="financeStepActive" finish-status="success" process-status="process" align-center>
-      <el-step title="业务完成" :status="businessStepStatus">
-        <template #description>
-          <span>{{ approval.movement?.businessApprovedBy || '未完成' }}</span>
-          <small v-if="approval.movement?.businessApprovedAt">{{ formatDateTime(approval.movement.businessApprovedAt) }}</small>
-        </template>
-      </el-step>
-      <el-step :title="isReversalPending ? '反审核' : '财务审核'" :status="financeStepStatus">
-        <template #description>
-          <span>{{ financeStepDescription }}</span>
-          <small v-if="reviewTime">{{ formatDateTime(reviewTime) }}</small>
-        </template>
-      </el-step>
-    </el-steps>
-
-    <div v-if="activePosting" class="approval-panel__meta">
-      <el-tag :type="statusType(displayStatus)" size="small">{{ statusLabel(displayStatus) }}</el-tag>
-      <span>过账号：{{ activePosting.postingNo || '-' }}</span>
-      <span v-if="activePosting.postingKind === 'reversal'">原过账号：{{ approval.movement?.postingNo || '-' }}</span>
-      <span v-if="activePosting.postingKind === 'reversal'">反审申请人：{{ activePosting.businessApprovedBy || '-' }}</span>
-      <span v-if="activePosting.sourceType === 'outbound_supplement'">补发单号：{{ activePosting.sourceNo }}</span>
-      <span v-if="outboundPendingCount > 1">待审核：{{ outboundPendingCount }} 笔（含补发）</span>
-      <span v-if="activePosting.financeApprovedLabel">财务审核人：{{ activePosting.financeApprovedLabel }}</span>
-      <span v-if="activePosting.rejectedLabel">驳回人：{{ activePosting.rejectedLabel }}</span>
-      <span v-if="activePosting.remark">意见：{{ activePosting.remark }}</span>
-      <el-tag v-if="approvalSeparationBlocked && activePosting?.financeStatus === 'pending'" type="info" size="small">
-        内控提示：{{ approvalSeparationReason }}
-      </el-tag>
-    </div>
-
-    <div v-if="postingDetail" class="approval-panel__details">
-      <div class="approval-panel__events-title">过账明细核对 · {{ postingDetail.postingNo }}</div>
-      <p class="approval-panel__subtitle">以下数量、单位成本及金额为本次提交的过账数据；入库为正，出库为负。</p>
+    <div class="approval-panel__bar">
       <div class="approval-panel__meta">
-        <span>业务日期：{{ formatDateTime(postingDetail.transactionDate).slice(0, 10) || '-' }}</span>
-        <span>方向：{{ directionLabel(postingDetail.movementDirection) }}</span>
-        <span>过账金额（元）：{{ costLabel(postingDetail.totalValue) }}</span>
+        <span class="approval-panel__label">财务审核</span>
+        <el-tag :type="statusType(displayStatus)" size="small">{{ statusLabel(displayStatus) }}</el-tag>
+        <template v-if="activePosting">
+          <span>过账号：{{ activePosting.postingNo || '-' }}</span>
+          <span v-if="postingDetail">
+            过账总额：{{ postingDetail.totalValue === '***' ? '无权限' : `${costLabel(postingDetail.totalValue)} 元` }}
+          </span>
+          <span v-if="activePosting.postingKind === 'reversal'">原过账号：{{ approval.movement?.postingNo || '-' }}</span>
+          <span v-if="activePosting.postingKind === 'reversal'">反审申请人：{{ activePosting.businessApprovedBy || '-' }}</span>
+          <span v-if="activePosting.sourceType === 'outbound_supplement'">补发单号：{{ activePosting.sourceNo }}</span>
+          <span v-if="outboundPendingCount > 1">待审核：{{ outboundPendingCount }} 笔（含补发）</span>
+          <span v-if="reviewActorSummary">{{ reviewActorSummary }}</span>
+          <span v-if="reviewTime" class="approval-panel__time">{{ formatDateTime(reviewTime) }}</span>
+          <span v-if="activePosting.remark" class="approval-panel__remark">意见：{{ activePosting.remark }}</span>
+          <el-tag v-if="approvalSeparationBlocked && activePosting?.financeStatus === 'pending'" type="info" size="small">
+            内控提示：{{ approvalSeparationReason }}
+          </el-tag>
+        </template>
       </div>
-      <el-alert v-if="reviewIssue" :title="reviewIssue" type="warning" :closable="false" show-icon />
-      <el-table :data="postingDetail.lines" row-key="id" border class="w-full" max-height="320" table-layout="fixed" empty-text="暂无过账明细">
-        <el-table-column prop="lineNo" label="行号" width="65" />
-        <el-table-column prop="materialCode" label="物料编码" min-width="130" show-overflow-tooltip />
-        <el-table-column prop="materialName" label="物料名称" min-width="140" show-overflow-tooltip />
-        <el-table-column prop="materialSpecs" label="规格" min-width="130" show-overflow-tooltip />
-        <el-table-column prop="locationName" label="仓库/库位" min-width="110" show-overflow-tooltip />
-        <el-table-column prop="batchNumber" label="批次" min-width="100" show-overflow-tooltip />
-        <el-table-column prop="unitName" label="单位" width="65" />
-        <el-table-column label="变动数量" min-width="130" align="right">
-          <template #default="{ row }">{{ formatAmount(row.signedQuantity, 6) }}</template>
-        </el-table-column>
-        <el-table-column label="单位成本（元）" min-width="145" align="right">
-          <template #default="{ row }">{{ costLabel(row.unitCost, 6) }}</template>
-        </el-table-column>
-        <el-table-column label="变动金额（元）" min-width="140" align="right">
-          <template #default="{ row }">{{ row.totalValue === '***' ? '无权限' : formatAmount(signedMovementValue(row)) }}</template>
-        </el-table-column>
-      </el-table>
+
+      <div class="approval-panel__actions">
+        <el-button v-if="hasCostOrEvents" size="small" @click="costDialogVisible = true">查看成本</el-button>
+        <el-button size="small" :loading="loading" @click="refreshApproval">刷新</el-button>
+        <template v-if="canReviewPosting">
+          <el-tooltip
+            :disabled="!approvalSeparationBlocked && !reviewIssue"
+            :content="approvalSeparationReason || reviewIssue"
+            placement="top"
+          >
+            <span class="action-btn-wrapper">
+              <el-button
+                v-permission="'finance:inventory:approve'"
+                size="small"
+                type="success"
+                :disabled="approvalSeparationBlocked || Boolean(reviewIssue)"
+                :loading="actionLoading"
+                @click="approve"
+              >
+                {{ isReversalPending ? '通过反审' : '财务审核' }}
+              </el-button>
+            </span>
+          </el-tooltip>
+          <el-tooltip
+            :disabled="!approvalSeparationBlocked"
+            :content="approvalSeparationReason"
+            placement="top"
+          >
+            <span class="action-btn-wrapper">
+              <el-button
+                v-permission="'finance:inventory:approve'"
+                size="small"
+                type="danger"
+                :disabled="approvalSeparationBlocked"
+                :loading="actionLoading"
+                @click="reject"
+              >
+                驳回
+              </el-button>
+            </span>
+          </el-tooltip>
+        </template>
+        <el-button
+          v-if="canReverse"
+          size="small"
+          type="warning"
+          v-permission="'finance:inventory:reverse'"
+          :loading="actionLoading"
+          @click="reverse"
+        >
+          反审
+        </el-button>
+      </div>
     </div>
 
-    <div v-if="approval.events?.length" class="approval-panel__events">
-      <div class="approval-panel__events-title">审核记录</div>
-      <el-timeline>
-        <el-timeline-item
-          v-for="(event, index) in approval.events"
-          :key="event.id ?? `${event.postingDocumentId}-${event.createdAt}-${event.eventType}-${index}`"
-          :type="eventType(event.eventType)"
-          :timestamp="formatDateTime(event.createdAt)"
-        >
-          {{ eventLabel(event) }}
-          <span v-if="event.actorLabel">，{{ event.actorLabel }}</span>
-          <span v-if="event.remark">：{{ event.remark }}</span>
-          <small>{{ eventSource(event) }}<template v-if="event.toStatus"> · {{ statusLabel(event.fromStatus) }} → {{ statusLabel(event.toStatus) }}</template></small>
-        </el-timeline-item>
-      </el-timeline>
-    </div>
+    <AppDialog
+      v-model="costDialogVisible"
+      :title="costDialogTitle"
+      width="980px"
+      mode="view"
+    >
+      <div v-if="postingDetail" class="approval-panel__details">
+        <div class="approval-panel__dialog-meta">
+          <span>过账号：{{ postingDetail.postingNo || '-' }}</span>
+          <span>业务日期：{{ formatDateTime(postingDetail.transactionDate).slice(0, 10) || '-' }}</span>
+          <span>方向：{{ directionLabel(postingDetail.movementDirection) }}</span>
+          <span v-if="approval.movement?.businessApprovedBy">业务经办：{{ approval.movement.businessApprovedBy }}</span>
+          <span>过账金额（元）：{{ costLabel(postingDetail.totalValue) }}</span>
+        </div>
+        <el-table :data="postingDetail.lines" row-key="id" border class="w-full" max-height="360" table-layout="fixed" empty-text="暂无过账明细">
+          <el-table-column prop="lineNo" label="行号" width="65" />
+          <el-table-column prop="materialCode" label="物料编码" min-width="130" show-overflow-tooltip />
+          <el-table-column prop="materialName" label="物料名称" min-width="140" show-overflow-tooltip />
+          <el-table-column prop="materialSpecs" label="规格" min-width="130" show-overflow-tooltip />
+          <el-table-column prop="locationName" label="仓库/库位" min-width="110" show-overflow-tooltip />
+          <el-table-column prop="batchNumber" label="批次" min-width="100" show-overflow-tooltip />
+          <el-table-column prop="unitName" label="单位" width="65" />
+          <el-table-column label="变动数量" min-width="120" align="right">
+            <template #default="{ row }">{{ formatAmount(row.signedQuantity, 6) }}</template>
+          </el-table-column>
+          <el-table-column label="单位成本（元）" min-width="135" align="right">
+            <template #default="{ row }">{{ costLabel(row.unitCost, 6) }}</template>
+          </el-table-column>
+          <el-table-column label="变动金额（元）" min-width="135" align="right">
+            <template #default="{ row }">{{ row.totalValue === '***' ? '无权限' : formatAmount(signedMovementValue(row)) }}</template>
+          </el-table-column>
+        </el-table>
+      </div>
 
-    <div v-if="showActions" class="approval-panel__actions">
-      <template v-if="canReviewPosting">
-        <el-tooltip
-          :disabled="!approvalSeparationBlocked && !reviewIssue"
-          :content="approvalSeparationReason || reviewIssue"
-          placement="top"
-        >
-          <span class="action-btn-wrapper">
-            <el-button
-              v-permission="'finance:inventory:approve'"
-              type="success"
-              :disabled="approvalSeparationBlocked || Boolean(reviewIssue)"
-              :loading="actionLoading"
-              @click="approve"
-            >
-              {{ isReversalPending ? '通过反审' : '财务审核' }}
-            </el-button>
-          </span>
-        </el-tooltip>
-        <el-tooltip
-          :disabled="!approvalSeparationBlocked"
-          :content="approvalSeparationReason"
-          placement="top"
-        >
-          <span class="action-btn-wrapper">
-            <el-button
-              v-permission="'finance:inventory:approve'"
-              type="danger"
-              :disabled="approvalSeparationBlocked"
-              :loading="actionLoading"
-              @click="reject"
-            >
-              驳回
-            </el-button>
-          </span>
-        </el-tooltip>
+      <div v-if="approval.events?.length" class="approval-panel__events">
+        <div class="approval-panel__events-title">审核记录</div>
+        <el-timeline>
+          <el-timeline-item
+            v-for="(event, index) in approval.events"
+            :key="event.id ?? `${event.postingDocumentId}-${event.createdAt}-${event.eventType}-${index}`"
+            :type="eventType(event.eventType)"
+            :timestamp="formatDateTime(event.createdAt)"
+          >
+            {{ eventLabel(event) }}
+            <span v-if="event.actorLabel">，{{ event.actorLabel }}</span>
+            <span v-if="event.remark">：{{ event.remark }}</span>
+            <small>{{ eventSource(event) }}<template v-if="event.toStatus"> · {{ statusLabel(event.fromStatus) }} → {{ statusLabel(event.toStatus) }}</template></small>
+          </el-timeline-item>
+        </el-timeline>
+      </div>
+
+      <template #footer>
+        <el-button @click="costDialogVisible = false">关闭</el-button>
       </template>
-      <el-button
-        v-if="canReverse"
-        type="warning"
-        v-permission="'finance:inventory:reverse'"
-        :loading="actionLoading"
-        @click="reverse"
-      >
-        反审
-      </el-button>
-    </div>
+    </AppDialog>
   </section>
 </template>
 
@@ -140,6 +141,7 @@
 import { computed, onActivated, onBeforeUnmount, onDeactivated, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
+import AppDialog from '@/components/ui/AppDialog.vue'
 import { financeApi } from '@/api/finance'
 import { useAuthStore } from '@/stores/auth'
 import { getApiErrorMessage } from '@/utils/errorHandler'
@@ -167,6 +169,7 @@ const actionLoading = ref(false)
 const loadError = ref('')
 const loadedSourceKey = ref('')
 const postingDetail = ref(null)
+const costDialogVisible = ref(false)
 const approval = reactive(EMPTY_APPROVAL_STATE())
 const authStore = useAuthStore()
 const canViewApproval = computed(() => authStore.canViewInventoryApproval)
@@ -201,6 +204,21 @@ const displayStatus = computed(() => {
 const reviewTime = computed(() => isReversalPending.value
   ? activePosting.value?.businessApprovedAt
   : lastReview(activePosting.value || {}).time)
+const reviewActorSummary = computed(() => {
+  if (isReversalPending.value) return ''
+  const review = lastReview(activePosting.value || {})
+  if (!review?.label) return ''
+  if (displayStatus.value === 'reversed') return `冲销人：${review.label}`
+  if (displayStatus.value === 'rejected') return `驳回人：${review.label}`
+  if (displayStatus.value === 'approved') return `财务审核人：${review.label}`
+  return review.label
+})
+const hasCostOrEvents = computed(() => Boolean(postingDetail.value || approval.events?.length))
+const costDialogTitle = computed(() =>
+  postingDetail.value?.postingNo
+    ? `过账成本明细 · ${postingDetail.value.postingNo}`
+    : '财务审核记录'
+)
 const approvalSeparationReason = computed(() => separationReason({
   ...activePosting.value,
   originalBusinessApprovedById: approval.movement?.businessApprovedById,
@@ -224,9 +242,6 @@ const canReverse = computed(() =>
   approval.movement?.capabilities?.reversalSupported === true &&
   !isActiveStatus(approval.reversal?.financeStatus)
 )
-const showActions = computed(() =>
-  Boolean(canReviewPosting.value || canReverse.value)
-)
 const showApprovalPanel = computed(() =>
   canViewApproval.value && props.active && Boolean(hasApprovalRecord.value || loading.value || loadError.value)
 )
@@ -243,22 +258,6 @@ const outboundPendingCount = computed(() => {
     }
   }
   return [...latest.values()].filter(posting => posting.financeStatus === 'pending').length
-})
-const financeStepActive = computed(() => (approval.movement ? 1 : 0))
-const businessStepStatus = computed(() => (approval.movement ? 'success' : 'process'))
-const financeStepStatus = computed(() => {
-  if (!approval.movement) return 'wait'
-  if (displayStatus.value === 'approved' || displayStatus.value === 'reversed') return 'success'
-  if (displayStatus.value === 'rejected') return 'error'
-  return 'process'
-})
-const financeStepDescription = computed(() => {
-  if (isReversalPending.value) return '反审待审核'
-  if (approval.reversal?.financeStatus === 'approved') return '已反审'
-  if (approval.movement?.financeStatus === 'reversed') return '已反审'
-  if (approval.movement?.financeStatus === 'approved') return '已审'
-  if (approval.movement?.financeStatus === 'rejected') return '已驳回'
-  return '未审核'
 })
 
 const statusLabel = (status) => ({
@@ -442,6 +441,7 @@ function invalidateContext() {
   loadError.value = ''
   loadedSourceKey.value = ''
   postingDetail.value = null
+  costDialogVisible.value = false
   Object.assign(approval, EMPTY_APPROVAL_STATE())
 }
 watch(() => [sourceKey.value, actorKey.value, canViewApproval.value, props.active, props.prefetched], () => {
@@ -458,50 +458,68 @@ defineExpose({ refresh: refreshApproval })
 
 <style scoped>
 .inventory-approval-panel {
-  margin-top: 20px;
-  padding-top: 18px;
-  border-top: 1px solid var(--el-border-color-lighter);
+  margin-top: 14px;
+  padding: 10px 14px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: var(--radius-sm, 6px);
+  background: var(--color-bg-hover, var(--el-fill-color-light));
 }
 
-.approval-panel__header,
-.approval-panel__meta,
-.approval-panel__actions {
+.approval-panel__alert {
+  margin-bottom: 10px;
+}
+
+.approval-panel__bar {
   display: flex;
   align-items: center;
-  gap: 12px;
-}
-
-.approval-panel__header {
   justify-content: space-between;
-  margin-bottom: 16px;
-}
-
-.approval-panel__title {
-  margin: 0;
-  font-size: 16px;
-  color: var(--el-text-color-primary);
-}
-
-.approval-panel__subtitle {
-  margin: 4px 0 0;
-  color: var(--el-text-color-secondary);
-  font-size: 13px;
+  gap: 12px;
+  flex-wrap: wrap;
 }
 
 .approval-panel__meta {
+  display: flex;
+  align-items: center;
   flex-wrap: wrap;
-  margin-top: 16px;
+  gap: 8px 14px;
+  color: var(--el-text-color-regular);
+  font-size: 13px;
+  min-width: 0;
+  flex: 1;
+}
+
+.approval-panel__label {
+  font-weight: 600;
+  color: var(--el-text-color-primary);
+}
+
+.approval-panel__time {
+  color: var(--el-text-color-secondary);
+}
+
+.approval-panel__remark {
+  color: var(--el-text-color-primary);
+}
+
+.approval-panel__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.approval-panel__dialog-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  margin-bottom: 12px;
   color: var(--el-text-color-regular);
   font-size: 13px;
 }
 
-.approval-panel__events,
-.approval-panel__details {
+.approval-panel__events {
   margin-top: 18px;
-}
-
-.approval-panel__details :deep(.el-table) {
-  margin-top: 12px;
 }
 
 .approval-panel__events-title {
@@ -519,10 +537,5 @@ defineExpose({ refresh: refreshApproval })
   display: block;
   margin-top: 3px;
   color: var(--el-text-color-secondary);
-}
-
-.approval-panel__actions {
-  justify-content: flex-end;
-  margin-top: 16px;
 }
 </style>
